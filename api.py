@@ -1022,27 +1022,36 @@ def _fetch_web_details(detail_path: str) -> Tuple[Optional[Dict[str, Any]], List
             if not m:
                 continue
             nuxt_data = json.loads(m.group(1))
+
+            def _deref_nuxt(val: Any, depth: int = 0) -> Any:
+                if depth > 10 or val is None:
+                    return val
+                if isinstance(val, int) and 0 <= val < len(nuxt_data):
+                    return _deref_nuxt(nuxt_data[val], depth + 1)
+                if isinstance(val, dict):
+                    # Do not recurse into Nuxt internal reactive state / SSR descriptors
+                    if any(k in val for k in ("$sresData", "ShallowReactive", "$sseoTdkMeta", "serverRendered")):
+                        return None
+                    return {k: _deref_nuxt(v, depth + 1) for k, v in val.items()}
+                if isinstance(val, list):
+                    return [_deref_nuxt(x, depth + 1) for x in val]
+                return val
+
             subject = None
             for item in nuxt_data:
                 if isinstance(item, dict) and "subjectId" in item and "dubs" in item:
-                    resolved = {}
-                    for k, v in item.items():
-                        resolved[k] = nuxt_data[v] if isinstance(v, int) and 0 <= v < len(nuxt_data) else v
-                    subject = resolved
+                    subject = {k: _deref_nuxt(v) for k, v in item.items()}
                     break
             if subject:
                 raw_dubs = subject.get("dubs", [])
-                if isinstance(raw_dubs, int) and 0 <= raw_dubs < len(nuxt_data):
-                    raw_dubs = nuxt_data[raw_dubs]
                 resolved_dubs = []
                 if isinstance(raw_dubs, list):
                     for d_ref in raw_dubs:
-                        d_obj = nuxt_data[d_ref] if isinstance(d_ref, int) and 0 <= d_ref < len(nuxt_data) else d_ref
+                        d_obj = _deref_nuxt(d_ref)
                         if isinstance(d_obj, dict):
-                            res_d = {}
-                            for dk, dv in d_obj.items():
-                                res_d[dk] = nuxt_data[dv] if isinstance(dv, int) and 0 <= dv < len(nuxt_data) else dv
-                            resolved_dubs.append(res_d)
+                            orig_val = d_obj.get("original")
+                            d_obj["original"] = True if orig_val is True or orig_val == "true" or orig_val == 1 else False
+                            resolved_dubs.append(d_obj)
                 return subject, resolved_dubs
         except Exception:
             pass
@@ -1706,8 +1715,8 @@ class MovieBoxEngine:
             "country": data.get("countryName"),
             "language": data.get("language"),
             "subtitles_available": subs_avail or data.get("subtitles"),
-            "cover": normalize_cover((data.get("cover", {}).get("url") if isinstance(data.get("cover"), dict) else data.get("cover")) or data.get("poster") or data.get("posters") or data.get("backdrop")),
-            "backdrop": normalize_cover((data.get("stills", {}).get("url") if isinstance(data.get("stills"), dict) else data.get("stills")) or data.get("backdrop") or data.get("cover")),
+            "cover": normalize_cover(data.get("cover")) or normalize_cover(data.get("poster")) or normalize_cover(data.get("posters")) or normalize_cover(data.get("backdrop")),
+            "backdrop": normalize_cover(data.get("stills")) or normalize_cover(data.get("backdrop")) or normalize_cover(data.get("cover")),
             "director": ", ".join(directors) if directors else None,
             "cast": ", ".join(actors[:6]) if actors else None,
             "trailer_url": trailer_url,
@@ -2719,12 +2728,19 @@ def _unwrap_proxy_url(cover: str) -> str:
         break
     return cover
 
-def normalize_cover(cover: Optional[str]) -> Optional[str]:
+def normalize_cover(cover: Optional[Any]) -> Optional[str]:
     """Force images from pbcdn.aoneroom.com through /api/image proxy. Unwraps any existing nesting first."""
-    if not cover or not isinstance(cover, str):
-        return cover
+    if not cover:
+        return None
+    if isinstance(cover, dict):
+        cover = cover.get("url") or cover.get("link") or cover.get("uri")
+    if not isinstance(cover, str):
+        return None
+    cover_clean = cover.strip()
+    if not cover_clean or cover_clean.isdigit() or len(cover_clean) < 6 or not ("http" in cover_clean or cover_clean.startswith("/api/")):
+        return None
     # First unwrap any existing nested proxy URL to get back the raw image URL
-    real_cover = _unwrap_proxy_url(cover)
+    real_cover = _unwrap_proxy_url(cover_clean)
     # Only wrap if the real URL points to a known CDN that needs proxying
     if real_cover.startswith("http") and ("pbcdn.aoneroom.com" in real_cover or "pbcdnw.aoneroom.com" in real_cover):
         return f"/api/image?url={urllib.parse.quote(real_cover, safe='')}"

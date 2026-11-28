@@ -16,6 +16,8 @@ import {
   Linking,
   Platform,
   Alert,
+  BackHandler,
+  Image,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { adManager } from '../../services/adManager';
@@ -30,6 +32,60 @@ export const CineCoinModal: React.FC<CineCoinModalProps> = ({ visible, onClose }
   const [coins, setCoins] = useState(0);
   const [isAdFree, setIsAdFree] = useState(false);
   const [dailyClaimed, setDailyClaimed] = useState(false);
+  const [watchingVideoAd, setWatchingVideoAd] = useState(false);
+  const [videoCountdown, setVideoCountdown] = useState(15);
+  const [activeVideoCampaign, setActiveVideoCampaign] = useState(AD_CAMPAIGNS[0]);
+
+  useEffect(() => {
+    if (!watchingVideoAd) return;
+
+    const timer = setInterval(() => {
+      setVideoCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          setWatchingVideoAd(false);
+          adManager.earnCoins(2, 'rewarded_video');
+          Alert.alert('🎉 Reward Complete! 🪙', '+2 CineCoins have been added to your balance.');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      promptExitVideoAd();
+      return true;
+    });
+
+    return () => {
+      clearInterval(timer);
+      backHandler.remove();
+    };
+  }, [watchingVideoAd]);
+
+  const promptExitVideoAd = () => {
+    Alert.alert(
+      'Exit Rewarded Ad?',
+      'If you exit before the 15-second timer finishes, you will lose your +2 CineCoins reward.',
+      [
+        { text: 'Keep Watching', style: 'cancel' },
+        {
+          text: 'Exit Anyway',
+          style: 'destructive',
+          onPress: () => {
+            setWatchingVideoAd(false);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleStartRewardedVideo = () => {
+    const camp = AD_CAMPAIGNS[Math.floor(Math.random() * AD_CAMPAIGNS.length)];
+    setActiveVideoCampaign(camp);
+    setVideoCountdown(15);
+    setWatchingVideoAd(true);
+  };
 
   useEffect(() => {
     if (!visible) return;
@@ -65,11 +121,7 @@ export const CineCoinModal: React.FC<CineCoinModalProps> = ({ visible, onClose }
   };
 
   const handleVisitSponsor = (campaign = AD_CAMPAIGNS[0]) => {
-    adManager.recordClick(campaign.id);
-    adManager.earnCoins(AD_CONFIG.COINS_PER_SPONSOR_VISIT, 'sponsor_visit');
-    if (campaign.monetagUrl) {
-      Linking.openURL(campaign.monetagUrl).catch(() => {});
-    }
+    adManager.visitSponsorWithVerification(campaign, AD_CONFIG.COINS_PER_SPONSOR_VISIT);
   };
 
   const handleRedeemAdFree = async () => {
@@ -171,6 +223,24 @@ export const CineCoinModal: React.FC<CineCoinModalProps> = ({ visible, onClose }
               </View>
             </TouchableOpacity>
 
+            {/* Watch Rewarded Video Ad */}
+            <TouchableOpacity
+              style={[styles.earnCard, { borderColor: 'rgba(56, 189, 248, 0.25)', backgroundColor: 'rgba(56, 189, 248, 0.08)' }]}
+              onPress={handleStartRewardedVideo}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.perkIconWrap, { backgroundColor: 'rgba(56, 189, 248, 0.2)' }]}>
+                <Ionicons name="videocam" size={22} color="#38BDF8" />
+              </View>
+              <View style={styles.perkInfo}>
+                <Text style={styles.perkTitle}>Watch 15s Cinema Sponsor</Text>
+                <Text style={styles.perkDesc}>Full video ad · Guaranteed verified reward</Text>
+              </View>
+              <View style={[styles.earnBadge, { backgroundColor: 'rgba(56, 189, 248, 0.25)' }]}>
+                <Text style={[styles.earnBadgeText, { color: '#38BDF8' }]}>+2 🪙</Text>
+              </View>
+            </TouchableOpacity>
+
             {/* Visit Sponsors */}
             {AD_CAMPAIGNS.slice(0, 2).map((camp) => (
               <TouchableOpacity
@@ -196,6 +266,63 @@ export const CineCoinModal: React.FC<CineCoinModalProps> = ({ visible, onClose }
           </ScrollView>
         </View>
       </View>
+
+      {/* Full-Screen Verified Rewarded Video Modal */}
+      {watchingVideoAd && (
+        <Modal visible={true} transparent={false} animationType="fade" onRequestClose={promptExitVideoAd}>
+          <View style={styles.videoModalContainer}>
+            <View style={styles.videoTopBar}>
+              <View style={styles.videoBadge}>
+                <Text style={styles.videoBadgeText}>SPONSORED REWARD</Text>
+              </View>
+              <View style={styles.videoTimerBadge}>
+                <Ionicons name="time-outline" size={14} color="#FBBF24" />
+                <Text style={styles.videoTimerText}>Reward in {videoCountdown}s</Text>
+              </View>
+              <TouchableOpacity onPress={promptExitVideoAd} style={styles.videoCloseBtn}>
+                <Ionicons name="close" size={20} color="#94A3B8" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.videoContent}>
+              <Image
+                source={{ uri: activeVideoCampaign.posterUri }}
+                style={styles.videoPoster}
+                resizeMode="cover"
+              />
+              <View style={styles.videoProgressTrack}>
+                <View
+                  style={[
+                    styles.videoProgressFill,
+                    { width: `${((15 - videoCountdown) / 15) * 100}%` },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.videoCardBody}>
+                <View style={styles.videoTitleRow}>
+                  <Text style={styles.videoSponsorTitle}>{activeVideoCampaign.title}</Text>
+                  <Text style={styles.videoRewardTag}>🪙 +2 Coins</Text>
+                </View>
+                <Text style={styles.videoSponsorSub}>{activeVideoCampaign.subtitle}</Text>
+
+                <TouchableOpacity
+                  style={styles.videoCtaBtn}
+                  onPress={() => {
+                    if (activeVideoCampaign.monetagUrl) {
+                      Linking.openURL(activeVideoCampaign.monetagUrl).catch(() => {});
+                    }
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.videoCtaText}>{activeVideoCampaign.ctaText}</Text>
+                  <Ionicons name="open-outline" size={16} color="#080A0F" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
     </Modal>
   );
 };
@@ -378,6 +505,124 @@ const styles = StyleSheet.create({
   earnBadgeText: {
     color: '#F59E0B',
     fontSize: 12,
+    fontWeight: '800',
+  },
+  videoModalContainer: {
+    flex: 1,
+    backgroundColor: '#080A0F',
+    paddingTop: Platform.OS === 'ios' ? 44 : 20,
+    paddingHorizontal: 20,
+    justifyContent: 'space-between',
+    paddingBottom: 40,
+  },
+  videoTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+  },
+  videoBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  videoBadgeText: {
+    color: '#94A3B8',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  videoTimerBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(251, 191, 36, 0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+  },
+  videoTimerText: {
+    color: '#FBBF24',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  videoCloseBtn: {
+    padding: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 16,
+  },
+  videoContent: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginVertical: 20,
+  },
+  videoPoster: {
+    width: '100%',
+    height: 360,
+    borderRadius: 16,
+    backgroundColor: '#1E2230',
+  },
+  videoProgressTrack: {
+    width: '100%',
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    marginTop: 8,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  videoProgressFill: {
+    height: '100%',
+    backgroundColor: '#38BDF8',
+  },
+  videoCardBody: {
+    width: '100%',
+    backgroundColor: '#121520',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  videoTitleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  videoSponsorTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+    flex: 1,
+  },
+  videoRewardTag: {
+    color: '#FBBF24',
+    fontSize: 12,
+    fontWeight: '900',
+    marginLeft: 8,
+  },
+  videoSponsorSub: {
+    color: '#94A3B8',
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 16,
+  },
+  videoCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FBBF24',
+    borderRadius: 12,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  videoCtaText: {
+    color: '#080A0F',
+    fontSize: 14,
     fontWeight: '800',
   },
 });

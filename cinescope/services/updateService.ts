@@ -73,10 +73,13 @@ export async function checkForAppUpdate(ignoreDismissal: boolean = false): Promi
     const nativeCode = Number(downloaderConstants.nativeVersionCode) || 0;
     const nativeVersion = downloaderConstants.nativeVersionName || '';
 
-    const currentVersion = nativeVersion || CONFIG.APP_VERSION || '1.4.3';
-    const currentCode = nativeCode > 0 ? nativeCode : (Number(CONFIG.APP_BUILD) || 27);
+    const jsVersion = CONFIG.APP_VERSION || '1.4.8';
+    const jsCode = Number(CONFIG.APP_BUILD) || 32;
 
-    // A newer version exists ONLY if remote build code is higher,
+    const currentVersion = nativeVersion && isNewer(nativeVersion, jsVersion) ? nativeVersion : jsVersion;
+    const currentCode = Math.max(nativeCode, jsCode);
+
+    // A newer version exists ONLY if remote build code is strictly higher than both native & JS code,
     // or if remote code is omitted/0 and semantic version is higher
     const hasNewVersion =
       remoteCode > currentCode ||

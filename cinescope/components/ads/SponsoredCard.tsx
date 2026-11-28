@@ -42,14 +42,10 @@ export const SponsoredCard: React.FC<SponsoredCardProps> = React.memo(({
   }, [campaign.id]);
 
   const handlePress = () => {
-    adManager.recordClick(campaign.id);
-    // Award +1 CineCoin for visiting sponsor
-    adManager.earnCoins(1, 'sponsored_card_visit');
-
     if (onPress) {
       onPress();
-    } else if (campaign.monetagUrl) {
-      Linking.openURL(campaign.monetagUrl).catch(() => {});
+    } else {
+      adManager.visitSponsorWithVerification(campaign, 1);
     }
   };
 

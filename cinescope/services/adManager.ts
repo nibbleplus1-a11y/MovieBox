@@ -5,6 +5,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Linking, Alert } from 'react-native';
 import { AD_CAMPAIGNS, AD_CONFIG, AdCampaign } from '../constants/ads';
 
 const COINS_KEY = '@cinescope_cinecoins_v1';
@@ -221,6 +222,43 @@ class AdManagerService {
       stats[campaignId].click += 1;
       await AsyncStorage.setItem(STATS_KEY, JSON.stringify(stats));
     } catch {}
+  }
+
+  /**
+   * Opens sponsor URL and enforces genuine dwell time (min 8 seconds) before awarding coins.
+   * Prevents instant back-button bypass exploit.
+   */
+  public visitSponsorWithVerification(campaign: AdCampaign, coinsToReward: number = 1): void {
+    const url = campaign.monetagUrl;
+    if (!url) return;
+
+    this.recordClick(campaign.id);
+    const startTime = Date.now();
+    let handled = false;
+
+    const subscription = AppState.addEventListener('change', async (nextState) => {
+      if (nextState === 'active' && !handled) {
+        handled = true;
+        subscription.remove();
+        const dwellSeconds = (Date.now() - startTime) / 1000;
+        if (dwellSeconds >= 8) {
+          await this.earnCoins(coinsToReward, 'verified_sponsor_visit');
+          Alert.alert(
+            'Reward Verified! 🪙',
+            `+${coinsToReward} CineCoin added to your balance for checking out ${campaign.title.split('·')[0].trim()}!`
+          );
+        } else {
+          Alert.alert(
+            'Visit Incomplete ⏱️',
+            'You returned too quickly. Please view the sponsor offer for at least 8 seconds to receive your CineCoin reward.'
+          );
+        }
+      }
+    });
+
+    Linking.openURL(url).catch(() => {
+      subscription.remove();
+    });
   }
 }
 

@@ -1,15 +1,18 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, FlatList, Image,
   TouchableOpacity, StyleSheet, ActivityIndicator,
   Keyboard, ScrollView,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../config';
 import { api, SearchResult, resolvePoster } from '../services/api';
+
+const SEARCH_HISTORY_KEY = '@cinescope_search_history_v1';
 
 const TRENDING_SEARCHES = [
   'Inception', 'Breaking Bad', 'The Batman', 'Oppenheimer',
@@ -21,20 +24,58 @@ export default function SearchScreen() {
   const navigation = useNavigation<any>();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [history, setHistory] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const inputRef = useRef<any>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Load search history on mount
+  useEffect(() => {
+    AsyncStorage.getItem(SEARCH_HISTORY_KEY).then((raw) => {
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setHistory(parsed);
+        } catch {}
+      }
+    });
+  }, []);
+
+  const saveToHistory = useCallback((term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    setHistory((prev) => {
+      const updated = [clean, ...prev.filter((h) => h.toLowerCase() !== clean.toLowerCase())].slice(0, 10);
+      AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+  }, []);
+
+  const removeHistoryItem = useCallback((term: string) => {
+    setHistory((prev) => {
+      const updated = prev.filter((h) => h !== term);
+      AsyncStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+  }, []);
+
+  const clearAllHistory = useCallback(() => {
+    setHistory([]);
+    AsyncStorage.removeItem(SEARCH_HISTORY_KEY).catch(() => {});
+  }, []);
+
   const doSearch = useCallback(async (q: string) => {
-    if (!q.trim()) {
+    const trimmed = q.trim();
+    if (!trimmed) {
       setResults([]);
       setSearched(false);
       return;
     }
+    saveToHistory(trimmed);
     setLoading(true);
     try {
-      const data = await api.search(q);
+      const data = await api.search(trimmed);
       setResults(data.results || []);
     } catch {
       setResults([]);
@@ -42,7 +83,7 @@ export default function SearchScreen() {
       setLoading(false);
       setSearched(true);
     }
-  }, []);
+  }, [saveToHistory]);
 
   const onChangeText = (text: string) => {
     setQuery(text);
@@ -117,8 +158,47 @@ export default function SearchScreen() {
           <Text style={styles.loadingText}>Searching…</Text>
         </View>
       ) : !searched ? (
-        /* Trending Discovery Section */
+        /* Discovery Section: History & Trending */
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+          {history.length > 0 && (
+            <View style={styles.historySection}>
+              <View style={styles.historyHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="time-outline" size={15} color="#38BDF8" />
+                  <Text style={styles.historyLabel}>RECENT SEARCHES</Text>
+                </View>
+                <TouchableOpacity onPress={clearAllHistory} activeOpacity={0.7}>
+                  <Text style={styles.clearHistoryText}>Clear All</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.historyChips}>
+                {history.map((term) => (
+                  <View key={`hist_${term}`} style={styles.historyChip}>
+                    <TouchableOpacity
+                      style={styles.historyChipMain}
+                      onPress={() => {
+                        setQuery(term);
+                        doSearch(term);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Ionicons name="search-outline" size={12} color="#94A3B8" style={{ marginRight: 5 }} />
+                      <Text style={styles.historyChipText} numberOfLines={1}>{term}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.historyChipRemove}
+                      onPress={() => removeHistoryItem(term)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons name="close" size={13} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
           <View style={styles.trendingSection}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
               <Ionicons name="trending-up-outline" size={15} color="#e50914" />
@@ -304,9 +384,62 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  trendingSection: {
+  historySection: {
     paddingHorizontal: 16,
     paddingTop: 8,
+    paddingBottom: 14,
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  historyLabel: {
+    color: '#38BDF8',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  clearHistoryText: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  historyChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  historyChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(56, 189, 248, 0.08)',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.25)',
+    paddingLeft: 10,
+    paddingRight: 6,
+    paddingVertical: 5,
+  },
+  historyChipMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  historyChipText: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '600',
+    maxWidth: 150,
+  },
+  historyChipRemove: {
+    padding: 3,
+    marginLeft: 4,
+  },
+
+  trendingSection: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
     paddingBottom: 16,
   },
   trendingLabel: {

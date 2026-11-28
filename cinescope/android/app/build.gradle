@@ -87,13 +87,26 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
+    // Dynamically read version & versionCode from app.json to prevent release desync
+    def appJsonFile = file(new File(projectDir, "../../app.json"))
+    def parsedAppJson = null
+    try {
+        if (appJsonFile.exists()) {
+            parsedAppJson = new groovy.json.JsonSlurper().parseText(appJsonFile.text)
+        }
+    } catch (Exception e) {
+        parsedAppJson = null
+    }
+    def dynamicVersionName = (parsedAppJson?.expo?.version ?: "1.4.8").toString()
+    def dynamicVersionCode = (parsedAppJson?.expo?.android?.versionCode ? parsedAppJson.expo.android.versionCode.toInteger() : 32)
+
     namespace 'com.cinescope.guide'
     defaultConfig {
         applicationId 'com.cinescope.guide'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 30
-        versionName "1.4.6"
+        versionCode dynamicVersionCode
+        versionName dynamicVersionName
 
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""

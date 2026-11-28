@@ -109,11 +109,7 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
   };
 
   const handleOpenSponsor = () => {
-    adManager.recordClick(campaign.id);
-    adManager.earnCoins(AD_CONFIG.COINS_PER_SPONSOR_VISIT, 'preroll_click');
-    if (campaign.monetagUrl) {
-      Linking.openURL(campaign.monetagUrl).catch(() => {});
-    }
+    adManager.visitSponsorWithVerification(campaign, AD_CONFIG.COINS_PER_SPONSOR_VISIT);
   };
 
   return (
