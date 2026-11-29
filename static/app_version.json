@@ -1,9 +1,9 @@
 {
-  "version": "1.4.9",
-  "version_code": 33,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "cdn_download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "fallback_url": "https://movieverse.click/cinescope.apk",
-  "changelog": "🚀 v1.4.9: Fixed Detail screen missing posters via Nuxt 3 recursive dereferencing, resolved Android APK versionCode desync, added persistent search history with quick delete, and implemented verified rewarded ads with dwell-time and locked countdown.",
+  "version": "1.5.0",
+  "version_code": 34,
+  "download_url": "https://expo.dev/artifacts/eas/U7ftj-VszXWw9kd4ocd5Mvq4h5u4Del4v0HeFzvxIR4.apk",
+  "cdn_download_url": "https://expo.dev/artifacts/eas/U7ftj-VszXWw9kd4ocd5Mvq4h5u4Del4v0HeFzvxIR4.apk",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
+  "changelog": "✨ v1.5.0: Redesigned Downloads screen with animated progress bars & glassmorphism cards. Fixed subtitle blurriness and bottom-clipping in fullscreen. Fixed Detail/Search connection errors with retry logic. Smoother streaming start.",
   "force_update": false
 }

@@ -93,12 +93,29 @@ export interface SearchResult {
   genre?: string;
 }
 
-const get = async <T>(path: string): Promise<T> => {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Accept': 'application/json' },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<T>;
+const get = async <T>(path: string, retries = 3): Promise<T> => {
+  let lastErr: any;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000); // 12-second timeout
+      const res = await fetch(`${BASE}${path}`, {
+        headers: { 'Accept': 'application/json' },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json() as Promise<T>;
+    } catch (err: any) {
+      lastErr = err;
+      // Don't retry on 4xx client errors — only network/timeout/5xx
+      if (err?.message?.startsWith('HTTP 4')) throw err;
+      if (attempt < retries - 1) {
+        await new Promise(r => setTimeout(r, 500 * Math.pow(2, attempt))); // 500ms, 1s, 2s
+      }
+    }
+  }
+  throw lastErr;
 };
 
 export const api = {

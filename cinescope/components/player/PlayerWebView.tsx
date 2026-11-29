@@ -164,22 +164,17 @@ export const buildPlayerHTML = (
       filter: contrast(1.10) saturate(1.12) brightness(1.02);
     }
     video::cue {
-      background: transparent !important;
-      background-color: transparent !important;
+      background: rgba(0,0,0,0.6) !important;
+      background-color: rgba(0,0,0,0.6) !important;
       color: #ffffff;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 16px;
-      font-weight: 700;
-      line-height: 1.4;
-      text-shadow:
-        -1.5px -1.5px 0 #000,
-        1.5px -1.5px 0 #000,
-        -1.5px 1.5px 0 #000,
-        1.5px 1.5px 0 #000,
-        0 0 3px #000,
-        0 2px 5px rgba(0,0,0,0.95);
-      border-radius: 0;
-      padding: 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.45;
+      /* Single-layer shadow — sharp and legible without blur bleed */
+      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+      border-radius: 3px;
+      padding: 2px 6px;
     }
   </style>
   ${hlsScriptTag}
@@ -292,7 +287,9 @@ export const buildPlayerHTML = (
               for (var i = 0; i < t.cues.length; i++) {
                 var c = t.cues[i];
                 c.snapToLines = false;
-                c.line = 80;
+                c.line = 88;
+                c.position = 50;
+                c.align = 'center';
               }
             }
           } catch(e) {}
@@ -312,7 +309,9 @@ export const buildPlayerHTML = (
               if (this.activeCues) {
                 for (var i = 0; i < this.activeCues.length; i++) {
                   this.activeCues[i].snapToLines = false;
-                  this.activeCues[i].line = 80;
+                  this.activeCues[i].line = 88;
+                  this.activeCues[i].position = 50;
+                  this.activeCues[i].align = 'center';
                 }
               }
             } catch(e) {}
