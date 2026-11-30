@@ -164,17 +164,15 @@ export const buildPlayerHTML = (
       filter: contrast(1.10) saturate(1.12) brightness(1.02);
     }
     video::cue {
-      background: rgba(0,0,0,0.6) !important;
-      background-color: rgba(0,0,0,0.6) !important;
-      color: #ffffff;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 15px;
-      font-weight: 600;
-      line-height: 1.45;
-      /* Single-layer shadow — sharp and legible without blur bleed */
-      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
-      border-radius: 3px;
-      padding: 2px 6px;
+      background: transparent !important;
+      background-color: transparent !important;
+      color: #FFFFFF !important;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+      font-size: 16px !important;
+      font-weight: 700 !important;
+      line-height: 1.4 !important;
+      text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 0 2px #000, 0 2px 4px rgba(0,0,0,0.95) !important;
+      padding: 0 6px !important;
     }
   </style>
   ${hlsScriptTag}

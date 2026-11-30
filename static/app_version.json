@@ -1,9 +1,9 @@
 {
-  "version": "1.5.0",
-  "version_code": 34,
-  "download_url": "https://expo.dev/artifacts/eas/U7ftj-VszXWw9kd4ocd5Mvq4h5u4Del4v0HeFzvxIR4.apk",
-  "cdn_download_url": "https://expo.dev/artifacts/eas/U7ftj-VszXWw9kd4ocd5Mvq4h5u4Del4v0HeFzvxIR4.apk",
+  "version": "1.5.1",
+  "version_code": 35,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.1/MovieVerse.apk",
+  "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.0: Redesigned Downloads screen with animated progress bars & glassmorphism cards. Fixed subtitle blurriness and bottom-clipping in fullscreen. Fixed Detail/Search connection errors with retry logic. Smoother streaming start.",
+  "changelog": "✨ v1.5.1: Automatic subtitle downloads alongside video on phone and web. Restored 5 backup streaming mirrors (VidLink, AutoEmbed, MultiEmbed, etc.) for zero stream errors. Pure white (#FFFFFF) high-contrast subtitles. Faster subtitle loading & optimized cloud server caching.",
   "force_update": false
 }

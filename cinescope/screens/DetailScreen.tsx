@@ -212,7 +212,10 @@ export default function DetailScreen() {
 
   const handleDownload = async (season = 0, ep = 0) => {
     try {
-      const data = await api.streams(id, season, ep, detail?.detail_path);
+      const [data, capData] = await Promise.all([
+        api.streams(id, season, ep, detail?.detail_path).catch(() => null),
+        api.captions(id, season, ep).catch(() => null),
+      ]);
       const playable = (data?.streams || []).filter(s => s && s.url && !s.url.includes('.mpd'));
       const targetStream = playable.find(s => s.quality === '1080p') || playable[0];
       if (targetStream?.url) {
@@ -223,6 +226,16 @@ export default function DetailScreen() {
         const episodeTitle = season > 0 ? `Season ${season} • Episode ${ep}` : undefined;
         const dlUrl = api.proxyUrl(targetStream.url, targetStream.headers?.Referer) + `&download=true&filename=${encodeURIComponent(filename)}`;
 
+        // Automatically resolve English or top subtitle to download alongside video
+        const capList = capData?.captions || [];
+        const engSub = capList.find((c: any) => (c.language || '').toLowerCase().includes('eng')) || capList[0];
+        let subUrl: string | undefined = undefined;
+        let subLang: string | undefined = undefined;
+        if (engSub?.url) {
+          subUrl = engSub.url.startsWith('http') ? engSub.url : `${CONFIG.APP_URL}${engSub.url}`;
+          subLang = engSub.language || 'English';
+        }
+
         const downloadParams = {
           url: dlUrl,
           filename,
@@ -231,6 +244,8 @@ export default function DetailScreen() {
           episodeTitle,
           season,
           episode: ep,
+          subtitleUrl: subUrl,
+          subtitleLang: subLang,
         };
 
         // 3-in-1 Ad Quota: If quota available, download IMMEDIATELY without showing any ad!

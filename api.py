@@ -23,8 +23,10 @@ from urllib.parse import urlsplit, urlparse, parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Depends, Header, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 import httpx
 
 try:
@@ -52,6 +54,9 @@ app = FastAPI(
     openapi_url=None
 )
 
+# ── GZip: compress all JSON/text responses > 1KB (saves 60-70% bandwidth) ──
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -65,6 +70,18 @@ app.add_middleware(
     allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
     allow_headers=["*"],
 )
+
+# ── HTTP Cache-Control helper ─────────────────────────────────────────────────
+# Call this inside any endpoint to add browser + CDN edge caching headers.
+def add_cache_headers(response: Response, max_age: int = 300, stale_while_revalidate: int = 60) -> None:
+    """Instruct browsers and CDN to cache the response.
+    max_age: seconds before browser must revalidate
+    stale_while_revalidate: serve stale while fetching fresh in background
+    """
+    response.headers["Cache-Control"] = (
+        f"public, max-age={max_age}, stale-while-revalidate={stale_while_revalidate}"
+    )
+    response.headers["Vary"] = "Accept-Encoding"
 
 _file_state_lock = threading.Lock()
 _deploy_lock = threading.Lock()
@@ -335,7 +352,7 @@ async def report_crash(request: Request):
     return {"status": "ok"}
 
 class SimpleCache:
-    def __init__(self, maxsize: int = 500, default_ttl: int = 600):
+    def __init__(self, maxsize: int = 1000, default_ttl: int = 600):
         self.maxsize = maxsize
         self.default_ttl = default_ttl
         self.cache = OrderedDict()
@@ -2925,7 +2942,8 @@ def _format_runtime(dur_val: Any) -> Optional[str]:
 
 @app.get("/detail/{subject_id}")
 @app.get("/api/detail/{subject_id}")
-def get_detail(subject_id: str, title: Optional[str] = Query(None), _bust: Optional[str] = Query(None)):
+def get_detail(subject_id: str, response: Response, title: Optional[str] = Query(None), _bust: Optional[str] = Query(None)):
+    add_cache_headers(response, max_age=600, stale_while_revalidate=120)
     if not subject_id or subject_id == "None":
         raise HTTPException(status_code=400, detail="Invalid subject ID")
     if _bust:
@@ -3158,8 +3176,77 @@ def resolve_imdb_id(title: str, year: Optional[str] = None, is_series: bool = Fa
     return None
 
 def get_backup_servers(imdb_id: str, is_series: bool = False, season: int = 0, episode: int = 0) -> List[Dict[str, str]]:
-    # Server 2-6 removed: MovieVerse exclusively uses high-speed Server 1 Direct 1080p CDN streams
-    return []
+    if not imdb_id or not str(imdb_id).startswith("tt"):
+        return []
+    clean_id = str(imdb_id).strip()
+    s = max(1, season)
+    e = max(1, episode)
+    if is_series:
+        return [
+            {
+                "name": "Server 2 (VidLink HD)",
+                "id": "vidlink",
+                "type": "iframe",
+                "url": f"https://vidlink.pro/tv/{clean_id}/{s}/{e}",
+            },
+            {
+                "name": "Server 3 (AutoEmbed VIP)",
+                "id": "autoembed",
+                "type": "iframe",
+                "url": f"https://autoembed.co/tv/imdb/{clean_id}-{s}-{e}",
+            },
+            {
+                "name": "Server 4 (MultiEmbed Global)",
+                "id": "multiembed",
+                "type": "iframe",
+                "url": f"https://multiembed.mov/?video_id={clean_id}&s={s}&e={e}",
+            },
+            {
+                "name": "Server 5 (2Embed Cinema)",
+                "id": "twoembed",
+                "type": "iframe",
+                "url": f"https://www.2embed.cc/embedtv/{clean_id}&s={s}&e={e}",
+            },
+            {
+                "name": "Server 6 (VidSrc Pro)",
+                "id": "vidsrcto",
+                "type": "iframe",
+                "url": f"https://vidsrc.to/embed/tv/{clean_id}/{s}/{e}",
+            },
+        ]
+    else:
+        return [
+            {
+                "name": "Server 2 (VidLink HD)",
+                "id": "vidlink",
+                "type": "iframe",
+                "url": f"https://vidlink.pro/movie/{clean_id}",
+            },
+            {
+                "name": "Server 3 (AutoEmbed VIP)",
+                "id": "autoembed",
+                "type": "iframe",
+                "url": f"https://autoembed.co/movie/imdb/{clean_id}",
+            },
+            {
+                "name": "Server 4 (MultiEmbed Global)",
+                "id": "multiembed",
+                "type": "iframe",
+                "url": f"https://multiembed.mov/?video_id={clean_id}",
+            },
+            {
+                "name": "Server 5 (2Embed Cinema)",
+                "id": "twoembed",
+                "type": "iframe",
+                "url": f"https://www.2embed.cc/embed/{clean_id}",
+            },
+            {
+                "name": "Server 6 (VidSrc Pro)",
+                "id": "vidsrcto",
+                "type": "iframe",
+                "url": f"https://vidsrc.to/embed/movie/{clean_id}",
+            },
+        ]
 
 @app.get("/api/fallback-sources")
 def get_fallback_sources(
@@ -3170,7 +3257,26 @@ def get_fallback_sources(
     episode: int = Query(0),
     subject_id: Optional[str] = Query(None)
 ):
-    return {"title": title, "servers": []}
+    imdb_id = None
+    if subject_id and str(subject_id).startswith("tt"):
+        imdb_id = str(subject_id).strip()
+    if not imdb_id and subject_id:
+        cached_det = app_cache.get(f"details:{subject_id}")
+        if cached_det and cached_det.get("imdb_id"):
+            imdb_id = str(cached_det["imdb_id"]).strip()
+    if not imdb_id:
+        clean_name = re.sub(r'[\[\(].*?[\]\)]', '', str(title)).strip()
+        cache_key_imdb = f"imdb_id:{clean_name}:{year or ''}:{is_series}"
+        imdb_id = app_cache.get(cache_key_imdb)
+    if not imdb_id and title:
+        try:
+            imdb_id = resolve_imdb_id(title, year=year, is_series=is_series)
+            if imdb_id:
+                app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
+        except Exception:
+            pass
+    servers = get_backup_servers(imdb_id, is_series=is_series, season=season, episode=episode) if imdb_id else []
+    return {"title": title, "imdb_id": imdb_id, "servers": servers}
 
 @app.get("/api/probe-servers")
 async def probe_stream_servers(
@@ -3412,8 +3518,18 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             # Fast path B: details already carries the imdb_id (from Cinemeta detail fetch)
             if not imdb_id and details and str(details.get("imdb_id", "")).startswith("tt"):
                 imdb_id = details["imdb_id"]
-                app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
-        fallback_servers = []
+            if imdb_id:
+                fallback_servers = get_backup_servers(imdb_id, is_series=is_ser, season=local_se, episode=local_ep)
+            elif len(streams) == 0:
+                try:
+                    imdb_id = await loop.run_in_executor(_bg_executor, lambda: resolve_imdb_id(title, year=det_release, is_series=is_ser))
+                    if imdb_id:
+                        app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
+                        fallback_servers = get_backup_servers(imdb_id, is_series=is_ser, season=local_se, episode=local_ep)
+                except Exception:
+                    fallback_servers = []
+        else:
+            fallback_servers = []
 
         resolved_detail_path = detail_path or app_cache.get(f"detail_path:{subject_id}")
         if not resolved_detail_path:
@@ -3479,23 +3595,34 @@ def get_engine_token():
         return {"token": "", "ok": False, "error": str(e)}
 
 @app.get("/api/stream/{subject_id}/captions")
-async def get_captions(subject_id: str, se: int = 0, ep: int = 0, stream_id: Optional[str] = None):
+async def get_captions(response: Response, subject_id: str, se: int = 0, ep: int = 0, stream_id: Optional[str] = None):
+    add_cache_headers(response, max_age=86400, stale_while_revalidate=3600)
+    cache_key = f"captions:{subject_id}:{se}:{ep}"
+    cached = app_cache.get(cache_key)
+    if cached is not None and isinstance(cached, dict) and cached.get("count", 0) > 0:
+        return cached
+
     loop = asyncio.get_event_loop()
-    raw_subs = await loop.run_in_executor(_bg_executor, lambda: engine.get_subtitles(subject_id, stream_id=stream_id, season=se, episode=ep))
     subs = []
-    for s in (raw_subs or []):
-        u = s.get("url") or ""
-        if "/other/" in u or "aa348f2541d13ffe" in u:
-            continue
-        try:
-            sz = int(s.get("size") or 0)
-            if 0 < sz < 500:
+    try:
+        raw_subs = await asyncio.wait_for(
+            loop.run_in_executor(_bg_executor, lambda: engine.get_subtitles(subject_id, stream_id=stream_id, season=se, episode=ep)),
+            timeout=4.0
+        )
+        for s in (raw_subs or []):
+            u = s.get("url") or ""
+            if "/other/" in u or "aa348f2541d13ffe" in u:
                 continue
-        except Exception:
-            pass
-        subs.append(s)
-    
-    # Check if a genuine English subtitle exists
+            try:
+                sz = int(s.get("size") or 0)
+                if 0 < sz < 500:
+                    continue
+            except Exception:
+                pass
+            subs.append(s)
+    except Exception:
+        pass
+
     def is_genuine_eng(s):
         lang = (s.get("language") or "").lower()
         code = (s.get("code") or "").lower()
@@ -3506,12 +3633,26 @@ async def get_captions(subject_id: str, se: int = 0, ep: int = 0, stream_id: Opt
     has_english = any(is_genuine_eng(s) for s in subs)
     if not has_english:
         try:
-            details = await loop.run_in_executor(_bg_executor, lambda: engine.get_details(subject_id))
-            title = details.get("title") or ""
-            year = str(details.get("release_date") or "")[:4] or None
-            imdb_id = details.get("imdb_id")
+            cached_det = app_cache.get(f"details:{subject_id}")
+            title = (cached_det.get("title") if cached_det else None)
+            year = str(cached_det.get("release_date") or "")[:4] if cached_det and cached_det.get("release_date") else None
+            imdb_id = cached_det.get("imdb_id") if cached_det else None
+
+            if not title:
+                details = await asyncio.wait_for(
+                    loop.run_in_executor(_bg_executor, lambda: engine.get_details(subject_id)),
+                    timeout=3.0
+                )
+                if details:
+                    title = details.get("title")
+                    year = str(details.get("release_date") or "")[:4] or None
+                    imdb_id = details.get("imdb_id")
+
             if title:
-                online_res = await loop.run_in_executor(_bg_executor, lambda: search_online_subtitles(title=title, year=year, imdb_id=imdb_id, se=se, ep=ep, lang="en"))
+                online_res = await asyncio.wait_for(
+                    loop.run_in_executor(_bg_executor, lambda: search_online_subtitles(title=title, year=year, imdb_id=imdb_id, se=se, ep=ep, lang="en")),
+                    timeout=4.0
+                )
                 online_subs = (online_res or {}).get("subtitles") or []
                 if online_subs:
                     best = online_subs[0]
@@ -3525,13 +3666,16 @@ async def get_captions(subject_id: str, se: int = 0, ep: int = 0, stream_id: Opt
         except Exception:
             pass
 
-    return {
+    res = {
         "subject_id": subject_id,
         "season": se,
         "episode": ep,
         "count": len(subs),
         "captions": subs
     }
+    if len(subs) > 0:
+        app_cache.set(cache_key, res, ttl=86400)
+    return res
 
 @app.get("/api/subtitles/online")
 def search_online_subtitles(title: str = Query(..., min_length=1), year: Optional[str] = None, imdb_id: Optional[str] = None, se: int = 0, ep: int = 0, lang: Optional[str] = None):
@@ -3638,7 +3782,8 @@ def search_online_subtitles(title: str = Query(..., min_length=1), year: Optiona
 
 @app.get("/api/feed")
 @app.get("/api/feed/home-curated")
-def get_home_curated(_bust: Optional[str] = None):
+def get_home_curated(response: Response, _bust: Optional[str] = None):
+    add_cache_headers(response, max_age=300, stale_while_revalidate=60)
     if _bust:
         app_cache.delete("feed:home_curated")
     return engine.get_curated_feed()
@@ -3933,7 +4078,8 @@ async def trigger_setup_ssl(
 app.include_router(admin_router)
 
 @app.get("/api/hero-trending")
-def get_hero_trending():
+def get_hero_trending(response: Response):
+    add_cache_headers(response, max_age=1800, stale_while_revalidate=300)
     cache_key = "feed:hero_daily_trending"
     cached = app_cache.get(cache_key)
     if cached is not None:

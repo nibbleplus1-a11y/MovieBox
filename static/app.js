@@ -4963,8 +4963,8 @@ function downloadCurrentStream() {
     const ref = currentPlayingStream.headers?.Referer || 'https://123moviesfree.club/';
     const downloadUrl = `/api/proxy/stream?url=${encodeURIComponent(currentPlayingStream.url)}&referer=${encodeURIComponent(ref)}&download=true&filename=${encodeURIComponent(filename)}`;
 
-    // Show pre-download interstitial ad, then trigger browser save
-    const startDownload = () => {
+    // Show pre-download interstitial ad, then trigger browser save for video + subtitles
+    const startDownload = async () => {
         showToast(`⬇ Downloading: ${filename}…`, 'info');
         const a = document.createElement('a');
         a.href = downloadUrl;
@@ -4972,6 +4972,37 @@ function downloadCurrentStream() {
         document.body.appendChild(a);
         a.click();
         setTimeout(() => a.remove(), 200);
+
+        // Download matching subtitles alongside video (.vtt / .srt)
+        try {
+            let subUrl = currentSelectedCaption;
+            if (!subUrl && activeCaptionList && activeCaptionList.length > 0) {
+                const eng = activeCaptionList.find(c => (c.language || '').toLowerCase().includes('eng')) || activeCaptionList[0];
+                subUrl = eng ? eng.url : '';
+            }
+            if (!subUrl && currentPlayingSubjectId) {
+                const capRes = await fetch(`/api/stream/${currentPlayingSubjectId}/captions?se=${currentSeason}&ep=${currentEpisode}`).then(r => r.json()).catch(() => null);
+                const list = (capRes && capRes.captions) || [];
+                const eng = list.find(c => (c.language || '').toLowerCase().includes('eng')) || list[0];
+                subUrl = eng ? eng.url : '';
+            }
+            if (subUrl) {
+                const subExt = subUrl.includes('.srt') ? '.srt' : '.vtt';
+                const subFilename = `${cleanTitle}_(${quality})${subExt}`;
+                setTimeout(() => {
+                    const subLink = document.createElement('a');
+                    subLink.href = subUrl;
+                    subLink.download = subFilename;
+                    subLink.target = '_blank';
+                    document.body.appendChild(subLink);
+                    subLink.click();
+                    setTimeout(() => subLink.remove(), 200);
+                    showToast(`⬇ Subtitles downloaded: ${subFilename}`, 'success');
+                }, 1000);
+            }
+        } catch (e) {
+            console.warn('Subtitle auto-download error:', e);
+        }
     };
 
     if (typeof AdEngine !== 'undefined' && AdEngine.canShowPreroll()) {
