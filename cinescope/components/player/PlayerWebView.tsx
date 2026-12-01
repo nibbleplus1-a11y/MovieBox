@@ -129,10 +129,11 @@ export const buildPlayerHTML = (
     } else {
       post({ type: 'error', error: 'HLS not supported on this device' });
     }`
-    : `if (v.readyState >= 2) { post({ type: 'canplay' }); }
+    : `v.src = '${videoSrc}';
+    v.load();
+    if (v.readyState >= 2) { post({ type: 'canplay' }); }
     tryPlay();`;
 
-  const videoSrcAttr = isHls ? '' : `src="${videoSrc}"`;
   const subTrackTag = activeSubtitleUrl
     ? `<track id="playerSubTrack" kind="subtitles" label="${activeSubtitleLang || 'Subtitles'}" srclang="en" src="${activeSubtitleUrl}" default />`
     : '';
@@ -181,7 +182,6 @@ export const buildPlayerHTML = (
   <video
     id="videoPlayer"
     class="ai-enhanced"
-    ${videoSrcAttr}
     autoplay
     playsinline
     webkit-playsinline
@@ -476,8 +476,20 @@ export const buildPlayerHTML = (
       handleSourceError(v);
     });
 
-    // HLS.js or native fallback
+    // Startup stall watchdog: if direct CDN hasn't buffered metadata within 6.5s, fail over to proxy
+    if (!${isOffline} && !'${videoSrc}'.includes('/api/proxy/stream')) {
+      setTimeout(function() {
+        if (!hasFallenBackToProxy && v.readyState === 0 && !v.error) {
+          handleSourceError(v);
+        }
+      }, 6500);
+    }
+
+    // Attach stream source AFTER error listener so early HTTP 403/429 errors are never missed
     ${hlsInit}
+    if (v.error) {
+      handleSourceError(v);
+    }
   <\/script>
 </body>
 </html>`;
@@ -524,7 +536,7 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
   const prevSubUrlRef = useRef(activeSubtitleUrl);
   const prevSubLangRef = useRef(activeSubtitleLang);
 
-  const refererBase = referer || 'https://movieboxonline.net/';
+  const refererBase = (!referer || referer.includes('aoneroom.com')) ? 'https://movie-box.co/' : referer;
 
   // ── playerHTML only depends on stream identity, NOT on subtitle state ──────
   // Subtitle changes are handled imperatively below via webViewRef.injectJavaScript,

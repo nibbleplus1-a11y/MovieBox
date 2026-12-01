@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { CONFIG } from '../config';
 import { api, DetailData, resolvePoster } from '../services/api';
 import { WatchlistService } from '../services/watchlist';
 import { WatchProgressService, WatchProgressItem } from '../services/watchProgress';
@@ -20,6 +21,9 @@ const BACKDROP_H = 340;
 
 // Module-level persistent cache: keeps user on their selected season when switching tabs or reopening show
 const lastSelectedSeasonCache = new Map<string, number>();
+// Module-level 5-minute in-memory detail cache for instant screen re-entry
+const detailMemoryCache = new Map<string, { detail: DetailData; seasons: any[]; ts: number }>();
+const DETAIL_CACHE_TTL_MS = 5 * 60 * 1000;
 
 // ── Duration formatter ────────────────────────────────────────────────────────
 function formatDuration(raw: any): string | null {
@@ -103,70 +107,104 @@ export default function DetailScreen() {
   const { id: rawId, subjectId, title: initTitle, cover: initCover, autoPlay } = route.params || {};
   const id = rawId || subjectId;
 
-  const [detail, setDetail]                   = useState<DetailData | null>(null);
-  const [loading, setLoading]                 = useState(true);
+  const cachedEntry = detailMemoryCache.get(id);
+  const freshCache = cachedEntry && (Date.now() - cachedEntry.ts < DETAIL_CACHE_TTL_MS) ? cachedEntry : null;
+
+  const [detail, setDetail]                   = useState<DetailData | null>(freshCache?.detail ?? null);
+  const [loading, setLoading]                 = useState(!freshCache && !initTitle);
+  const [metaLoading, setMetaLoading]         = useState(!freshCache);
   const [error, setError]                     = useState<string | null>(null);
   const [inWatchlist, setInWatchlist]         = useState(false);
   const [savedProgress, setSavedProgress]     = useState<WatchProgressItem | null>(null);
-  const [seasonsData, setSeasonsData]         = useState<any[]>([]);
+  const [seasonsData, setSeasonsData]         = useState<any[]>(freshCache?.seasons ?? []);
   const [selectedSeason, setSelectedSeason]   = useState(() => lastSelectedSeasonCache.get(id) ?? 1);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
-  const fadeIn = useRef(new Animated.Value(0)).current;
+  const fadeIn = useRef(new Animated.Value(freshCache || initTitle ? 1 : 0)).current;
 
   // Sponsored Download states
   const [showDownloadAd, setShowDownloadAd]   = useState<boolean>(false);
   const [pendingDownload, setPendingDownload] = useState<any | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true); setError(null);
-    try {
-      const [d, wl, progress] = await Promise.all([
-        api.detail(id),
-        WatchlistService.has(id).catch(() => false),
-        WatchProgressService.get(id).catch(() => null),
-      ]);
-      setDetail(d);
-      setInWatchlist(Boolean(wl));
-      setSavedProgress(progress);
+  const applySeasonsList = useCallback((seasonsList: any[], progress: WatchProgressItem | null) => {
+    if (!seasonsList || seasonsList.length === 0) return;
+    setSeasonsData(seasonsList);
+    const cachedSeason = lastSelectedSeasonCache.get(id);
+    if (cachedSeason && seasonsList.some((s: any) => s.season === cachedSeason)) {
+      setSelectedSeason(cachedSeason);
+    } else if (progress && progress.season > 0) {
+      const restored = progress.season;
+      setSelectedSeason(restored);
+      lastSelectedSeasonCache.set(id, restored);
+    } else {
+      const first = seasonsList[0].season || 1;
+      setSelectedSeason(first);
+      lastSelectedSeasonCache.set(id, first);
+    }
+  }, [id]);
 
-      // Pre-warm stream in background so tapping "Play Now" starts instantly (< 100ms)
+  const loadData = useCallback(async () => {
+    const cached = detailMemoryCache.get(id);
+    const hasFresh = cached && (Date.now() - cached.ts < DETAIL_CACHE_TTL_MS);
+    if (hasFresh) {
+      setDetail(cached.detail);
+      if (cached.seasons.length > 0) setSeasonsData(cached.seasons);
+      setLoading(false);
+      setMetaLoading(false);
+    } else if (!initTitle) {
+      setLoading(true);
+    } else {
+      setMetaLoading(true);
+    }
+    setError(null);
+
+    // Load local storage flags immediately (sub-10ms)
+    const [wl, progress] = await Promise.all([
+      WatchlistService.has(id).catch(() => false),
+      WatchProgressService.get(id).catch(() => null),
+    ]);
+    setInWatchlist(Boolean(wl));
+    setSavedProgress(progress);
+
+    if (hasFresh) return;
+
+    try {
+      const d = await api.detail(id);
+      setDetail(d);
+      setLoading(false);
+      setMetaLoading(false);
+
+      // Pre-warm stream in background so tapping "Play Now" starts fast
       if (d && !d.coming_soon) {
         api.streams(id, progress?.season || 0, progress?.episode || 0, d.detail_path).catch(() => {});
       }
 
-      const hasSeriesType = d?.type === 'Series' || d?.type === 'TV Series';
-      if (hasSeriesType || (progress && progress.season > 0)) {
-        // Reuse seasons already returned by detail endpoint if available, avoiding extra blocking network call
-        const directSeasons = (d as any)?.seasons;
-        let seasonsList = directSeasons && directSeasons.length > 0 ? directSeasons : null;
-        if (!seasonsList) {
-          const ep = await api.episodes(id).catch(() => ({ seasons: [] }));
-          seasonsList = ep?.seasons || [];
-        }
-
-        if (seasonsList && seasonsList.length > 0) {
-          setSeasonsData(seasonsList);
-          const cachedSeason = lastSelectedSeasonCache.get(id);
-          if (cachedSeason && seasonsList.some((s: any) => s.season === cachedSeason)) {
-            setSelectedSeason(cachedSeason);
-          } else if (progress && progress.season > 0) {
-            const restored = progress.season;
-            setSelectedSeason(restored);
-            lastSelectedSeasonCache.set(id, restored);
-          } else {
-            const first = seasonsList[0].season || 1;
-            setSelectedSeason(first);
-            lastSelectedSeasonCache.set(id, first);
-          }
+      const directSeasons = (d as any)?.seasons || [];
+      if (directSeasons.length > 0) {
+        applySeasonsList(directSeasons, progress);
+        detailMemoryCache.set(id, { detail: d, seasons: directSeasons, ts: Date.now() });
+      } else {
+        detailMemoryCache.set(id, { detail: d, seasons: [], ts: Date.now() });
+        const hasSeriesType = d?.type === 'Series' || d?.type === 'TV Series';
+        if (hasSeriesType || (progress && progress.season > 0)) {
+          // Fetch episodes non-blockingly so detail header/synopsis are already interactive
+          api.episodes(id).then((ep) => {
+            const list = ep?.seasons || [];
+            if (list.length > 0) {
+              applySeasonsList(list, progress);
+              detailMemoryCache.set(id, { detail: d, seasons: list, ts: Date.now() });
+            }
+          }).catch(() => {});
         }
       }
-      Animated.timing(fadeIn, { toValue: 1, duration: 300, useNativeDriver: true }).start();
+      Animated.timing(fadeIn, { toValue: 1, duration: 250, useNativeDriver: true }).start();
     } catch {
-      setError('Could not load details. Please check your connection.');
-    } finally {
+      setMetaLoading(false);
+      if (!initTitle) {
+        setError('Could not load details. Please check your connection.');
+      }
       setLoading(false);
     }
-  }, [id]);
+  }, [id, initTitle, applySeasonsList, fadeIn]);
 
   // Defer heavy data load until after initial animation frame
   // so the slide-in transition stays perfectly smooth
@@ -471,6 +509,14 @@ export default function DetailScreen() {
                   <Text style={S.readMore}>{synopsisExpanded ? 'Show Less ▲' : 'Read More ▼'}</Text>
                 </TouchableOpacity>
               )}
+            </Section>
+          ) : metaLoading ? (
+            <Section title="STORYLINE">
+              <View style={{ gap: 8 }}>
+                <ShimmerBox w="100%" h={13} />
+                <ShimmerBox w="92%" h={13} />
+                <ShimmerBox w="74%" h={13} />
+              </View>
             </Section>
           ) : null}
 

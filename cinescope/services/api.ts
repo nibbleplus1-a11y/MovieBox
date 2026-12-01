@@ -93,12 +93,12 @@ export interface SearchResult {
   genre?: string;
 }
 
-const get = async <T>(path: string, retries = 3): Promise<T> => {
+const get = async <T>(path: string, retries = 3, timeoutMs = 15000): Promise<T> => {
   let lastErr: any;
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000); // 12-second timeout
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
       const res = await fetch(`${BASE}${path}`, {
         headers: { 'Accept': 'application/json' },
         signal: controller.signal,
@@ -111,7 +111,7 @@ const get = async <T>(path: string, retries = 3): Promise<T> => {
       // Don't retry on 4xx client errors — only network/timeout/5xx
       if (err?.message?.startsWith('HTTP 4')) throw err;
       if (attempt < retries - 1) {
-        await new Promise(r => setTimeout(r, 500 * Math.pow(2, attempt))); // 500ms, 1s, 2s
+        await new Promise(r => setTimeout(r, 400 * Math.pow(2, attempt))); // 400ms, 800ms
       }
     }
   }
@@ -126,9 +126,11 @@ export const api = {
 
   detail: (id: string) => get<DetailData>(`/detail/${id}`),
 
-  streams: (id: string, season = 0, ep = 0, detailPath?: string) =>
+  streams: (id: string, season = 0, ep = 0, detailPath?: string, bust = false) =>
     get<StreamData>(
-      `/api/stream/${id}?se=${season}&ep=${ep}${detailPath ? `&detail_path=${encodeURIComponent(detailPath)}` : ''}`
+      `/api/stream/${id}?se=${season}&ep=${ep}${detailPath ? `&detail_path=${encodeURIComponent(detailPath)}` : ''}${bust ? `&_bust=${Date.now()}` : ''}`,
+      2,
+      15000
     ),
 
   episodes: (id: string) =>
@@ -145,7 +147,7 @@ export const api = {
     ),
 
   proxyUrl: (streamUrl: string, referer?: string) => {
-    const ref = referer || 'https://movie-box.co/';
+    const ref = (!referer || referer.includes('aoneroom.com')) ? 'https://movie-box.co/' : referer;
     return `${BASE}/api/proxy/stream?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(ref)}`;
   },
 

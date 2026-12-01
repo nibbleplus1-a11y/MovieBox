@@ -53,6 +53,25 @@ interface RouteParams {
 export const isPlayableStream = (s: StreamSource): boolean =>
   s.format !== 'DASH' && !s.url.includes('.mpd');
 
+/** Sanitize referer: hakunaymatata CDN rejects aoneroom.com with 429 */
+export const sanitizeReferer = (raw?: string): string => {
+  if (!raw || raw.includes('aoneroom.com')) return 'https://movie-box.co/';
+  return raw;
+};
+
+/** Pick best mobile-friendly MP4 stream (prefer 1080p H.264 -> 1080p -> 720p -> others) */
+export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
+  const isH264 = (s: StreamSource) => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
+  return (
+    streams.find(s => s.quality === '1080p' && isH264(s)) ||
+    streams.find(s => s.quality === '1080p') ||
+    streams.find(s => s.quality === '720p' && isH264(s)) ||
+    streams.find(s => s.quality === '720p') ||
+    streams.find(s => s.quality === '480p') ||
+    streams[0]
+  );
+};
+
 export function usePlayerState() {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
@@ -100,11 +119,16 @@ export function usePlayerState() {
   const [currentId, setCurrentId]               = useState<string>(initialId || '');
   const [currentSeason, setCurrentSeason]       = useState<number>(initialSeason);
   const [currentEpisode, setCurrentEpisode]     = useState<number>(initialEpisode);
-  const [streamReferer, setStreamReferer]       = useState<string>('https://movieboxonline.net/');
+  const [streamReferer, setStreamReferer]       = useState<string>('https://movie-box.co/');
   const [streamData, setStreamData]             = useState<StreamData | null>(null);
   const [activeStream, setActiveStream]         = useState<StreamSource | null>(null);
   const [selectedServer, setSelectedServer]     = useState<string>('direct');
   const [streamUrl, setStreamUrl]               = useState<string>('');
+  const activeStreamRef                         = useRef<StreamSource | null>(null);
+  const streamUrlRef                            = useRef<string>('');
+  const playableStreamsRef                      = useRef<StreamSource[]>([]);
+  const failedStreamUrlsRef                     = useRef<Set<string>>(new Set());
+  const hasBustedStreamRef                      = useRef<boolean>(false);
   const [useIframe, setUseIframe]               = useState<boolean>(false);
   const [iframeServerName, setIframeServerName] = useState<string>('');
   const [loading, setLoading]                   = useState<boolean>(true);
@@ -235,7 +259,7 @@ export function usePlayerState() {
     resetControlsTimer();
   }, [isFullscreen, resetControlsTimer]);
 
-  const loadStreams = useCallback(async (subjectId: string, se = 0, ep = 0) => {
+  const loadStreams = useCallback(async (subjectId: string, se = 0, ep = 0, bust = false) => {
     // FIX P4 #25: cancel any previous in-flight load
     const token = Symbol();
     loadTokenRef.current = token;
@@ -244,21 +268,28 @@ export function usePlayerState() {
     setIsBuffering(true);
     setHasEnded(false);
     setIsPlaying(false); // FIX P2 #12: reset while loading
+    if (!bust) {
+      failedStreamUrlsRef.current.clear();
+      hasBustedStreamRef.current = false;
+    }
 
     try {
-      const data = await api.streams(subjectId, se, ep, detailPath);
+      const data = await api.streams(subjectId, se, ep, detailPath, bust);
       if (loadTokenRef.current !== token) return; // stale — discard
       setStreamData(data);
 
       let playable = (data.streams || []).filter(isPlayableStream);
       if (playable.length === 0) {
         // Direct stream resolution from web CDN (bypasses datacenter VPS block on phone)
-        const dPath = detailPath || data.detail_path || '';
-        const clientCandidateDomains = ['https://sflix.film', 'https://movieboxonline.net', 'https://movie-box.co'];
+        const dPath = detailPath || data.detail_path || `subject-${subjectId}`;
+        const clientCandidateDomains = ['https://movie-box.co', 'https://sflix.film', 'https://movieboxonline.net'];
         for (const dom of clientCandidateDomains) {
           try {
+            const ctrl = new AbortController();
+            const tmr = setTimeout(() => ctrl.abort(), 5000);
             const playUrl = `${dom}/wefeed-h5api-bff/subject/play?subjectId=${subjectId}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(dPath)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`;
             const cRes = await fetch(playUrl, {
+              signal: ctrl.signal,
               headers: {
                 'Accept': 'application/json',
                 'x-client-info': '{"timezone":"Asia/Calcutta"}',
@@ -266,6 +297,7 @@ export function usePlayerState() {
                 'x-source': 'moviebox'
               }
             });
+            clearTimeout(tmr);
             if (cRes.ok) {
               const cJson = await cRes.json();
               const cRaw = cJson.data?.streams || [];
@@ -302,22 +334,25 @@ export function usePlayerState() {
         }
       }
 
+      playableStreamsRef.current = playable;
       if (playable.length > 0) {
-        // High quality first (1080p -> 720p -> 480p)
-        const best = playable[0];
+        const best = pickBestDirectStream(playable);
+        const ref = sanitizeReferer(best.headers?.Referer);
+        activeStreamRef.current = best;
+        streamUrlRef.current = best.url;
         setActiveStream(best);
         setSelectedServer('direct');
         setUseIframe(false);
         setIframeServerName('');
-        const rawRef = best.headers?.Referer || 'https://sflix.film/';
-        const ref = rawRef.includes('aoneroom.com') ? 'https://sflix.film/' : rawRef;
         setStreamReferer(ref);
-        // Play directly from ultra-fast CDN edge (starts in < 500ms instead of 40s VPS proxy bottleneck!)
+        // Play directly from ultra-fast CDN edge; handleWebViewMessage fails over to proxy on error/stall
         setStreamUrl(best.url);
         setIsPlaying(true);
       } else if (data.fallback_servers && data.fallback_servers.length > 0) {
         // FIX P2 #7: DASH-only streams auto-fallback to first iframe server
         const srv = data.fallback_servers[0];
+        activeStreamRef.current = null;
+        streamUrlRef.current = srv.url;
         setSelectedServer(srv.id);
         setIframeServerName(srv.name || srv.id);
         setStreamUrl(srv.url);
@@ -449,10 +484,12 @@ export function usePlayerState() {
   };
 
   const switchQuality = (stream: StreamSource) => {
+    const ref = sanitizeReferer(stream.headers?.Referer);
+    activeStreamRef.current = stream;
+    streamUrlRef.current = stream.url;
     setActiveStream(stream);
     setSelectedServer('direct');
     setUseIframe(false);
-    const ref = stream.headers?.Referer || 'https://movieboxonline.net/';
     setStreamReferer(ref);
     setStreamUrl(stream.url);
     setBottomSheet('none');
@@ -500,11 +537,13 @@ export function usePlayerState() {
           sendVideoCommand(`if(window.setAudioTrack) window.setAudioTrack(${adTrack.id});`);
         } else if (useIframe && playableStreams.length > 0) {
           const directStream = playableStreams[0];
+          const ref = sanitizeReferer(directStream.headers?.Referer);
+          activeStreamRef.current = directStream;
+          streamUrlRef.current = directStream.url;
           setActiveStream(directStream);
           setSelectedServer('direct');
           setUseIframe(false);
           setIframeServerName('');
-          const ref = directStream.headers?.Referer || 'https://movieboxonline.net/';
           setStreamReferer(ref);
           setStreamUrl(directStream.url);
           setIsPlaying(true);
@@ -519,25 +558,31 @@ export function usePlayerState() {
       setSelectedServer('direct');
       setUseIframe(false);
       setIframeServerName('');
-      if (activeStream) {
-        const ref = activeStream.headers?.Referer || 'https://sflix.film/';
+      if (activeStreamRef.current || activeStream) {
+        const cur = activeStreamRef.current || activeStream!;
+        const ref = sanitizeReferer(cur.headers?.Referer);
+        activeStreamRef.current = cur;
+        streamUrlRef.current = cur.url;
         setStreamReferer(ref);
-        setStreamUrl(activeStream.url);
+        setStreamUrl(cur.url);
         setIsPlaying(true);
       } else if (playableStreams && playableStreams.length > 0) {
-        const first = playableStreams[0];
+        const first = pickBestDirectStream(playableStreams);
+        const ref = sanitizeReferer(first.headers?.Referer);
+        activeStreamRef.current = first;
+        streamUrlRef.current = first.url;
         setActiveStream(first);
-        const ref = first.headers?.Referer || 'https://sflix.film/';
         setStreamReferer(ref);
         setStreamUrl(first.url);
         setIsPlaying(true);
       } else {
         // Re-resolve S1 Direct stream natively
-        loadStreams(currentId, currentSeason, currentEpisode);
+        loadStreams(currentId, currentSeason, currentEpisode, true);
       }
     } else {
       const srv = streamData?.fallback_servers?.find(s => s.id === serverId);
       if (srv) {
+        streamUrlRef.current = srv.url;
         setSelectedServer(srv.id);
         setIframeServerName(srv.name || srv.id);
         setUseIframe(true);
@@ -707,25 +752,43 @@ export function usePlayerState() {
             break;
           }
           case 'cdn_fallback':
-            if (activeStream && !streamUrl.includes('/api/proxy/stream')) {
-              console.log('Direct CDN error, failing over to VPS proxy stream');
-              const rawRef = activeStream.headers?.Referer || 'https://movieboxonline.net/';
-              const ref = rawRef.includes('aoneroom.com') ? 'https://movieboxonline.net/' : rawRef;
-              setStreamUrl(api.proxyUrl(activeStream.url, ref));
+          case 'error': {
+            if (msg.type === 'error') {
+              console.warn('Video error from player:', msg.error);
+              setIsBuffering(false);
             }
-            break;
-          case 'error':
-            console.warn('Video error from player:', msg.error);
-            setIsBuffering(false);
-            if (activeStream && !streamUrl.includes('/api/proxy/stream')) {
-              console.log('Direct CDN error, failing over to VPS proxy stream');
-              const rawRef = activeStream.headers?.Referer || 'https://movieboxonline.net/';
-              const ref = rawRef.includes('aoneroom.com') ? 'https://movieboxonline.net/' : rawRef;
-              setStreamUrl(api.proxyUrl(activeStream.url, ref));
+            const curStream = activeStreamRef.current;
+            const curUrl = streamUrlRef.current;
+            if (curStream && curUrl && !curUrl.includes('/api/proxy/stream')) {
+              console.log('Direct CDN error/stall, failing over to proxy stream');
+              const ref = sanitizeReferer(curStream.headers?.Referer);
+              const pxUrl = api.proxyUrl(curStream.url, ref) + `&subject_id=${encodeURIComponent(currentId)}`;
+              streamUrlRef.current = pxUrl;
+              setStreamReferer(ref);
+              setStreamUrl(pxUrl);
             } else {
-              setError(msg.error || 'Playback stalled. Please tap retry or change quality.');
+              // Proxy failed or no active proxy fallback — try next playable stream quality before erroring
+              if (curStream) failedStreamUrlsRef.current.add(curStream.url);
+              const nextStream = playableStreamsRef.current.find(s => !failedStreamUrlsRef.current.has(s.url));
+              if (nextStream) {
+                console.log('Trying next stream mirror/quality:', nextStream.quality, nextStream.source);
+                const ref = sanitizeReferer(nextStream.headers?.Referer);
+                activeStreamRef.current = nextStream;
+                streamUrlRef.current = nextStream.url;
+                setActiveStream(nextStream);
+                setStreamReferer(ref);
+                setStreamUrl(nextStream.url);
+              } else if (!hasBustedStreamRef.current) {
+                hasBustedStreamRef.current = true;
+                failedStreamUrlsRef.current.clear();
+                loadStreams(currentId, currentSeason, currentEpisode, true);
+              } else {
+                setIsBuffering(false);
+                setError(msg.error || 'Playback stalled. Please tap retry or switch server.');
+              }
             }
             break;
+          }
           default:
             break;
         }

@@ -54,8 +54,27 @@ app = FastAPI(
     openapi_url=None
 )
 
-# ── GZip: compress all JSON/text responses > 1KB (saves 60-70% bandwidth) ──
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+# ── Selective GZip: compress JSON/text/HTML/VTT > 1KB, NEVER touch binary video/image/APK streams ──
+_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/image", "/api/proxy/image", "/download/app")
+
+class SelectiveGZipMiddleware:
+    def __init__(self, app, minimum_size: int = 1024):
+        self.app = app
+        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            if path.startswith(_GZIP_SKIP_PREFIXES):
+                await self.app(scope, receive, send)
+                return
+            for k, v in scope.get("headers", []):
+                if k == b"range":
+                    await self.app(scope, receive, send)
+                    return
+        await self.gzip_app(scope, receive, send)
+
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1029,10 +1048,10 @@ def _fetch_web_details(detail_path: str) -> Tuple[Optional[Dict[str, Any]], List
         "User-Agent": WEB_USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
-    for domain in ["https://moviebox01.com", "https://movie-box.co", "https://movieboxonline.net"]:
+    for domain in ["https://movie-box.co", "https://movieboxonline.net", "https://sflix.film"]:
         url = f"{domain}/detail/{detail_path}"
         try:
-            r = httpx.get(url, headers=headers, follow_redirects=True, timeout=8)
+            r = httpx.get(url, headers=headers, follow_redirects=True, timeout=4)
             if r.status_code != 200:
                 continue
             m = re.search(r'<script[^>]*id="__NUXT_DATA__"[^>]*>(.*?)</script>', r.text)
@@ -1358,6 +1377,10 @@ class MovieBoxEngine:
             return []
 
         main_id = str(subject_id)
+        cached_dubs = app_cache.get(f"unified_dubs:{main_id}")
+        if cached_dubs and app_cache.get(f"unified_dubs_done:{main_id}"):
+            return cached_dubs
+
         if data is None:
             data = {}
             try:
@@ -1399,130 +1422,141 @@ class MovieBoxEngine:
                     "type": 0
                 }
 
-        # --- SOURCE 2: Web Details (__NUXT_DATA__) ---
+        # --- SOURCE 2 & 3 CONCURRENTLY: Web Details (__NUXT_DATA__) + Sibling Search Discovery ---
         d_path = detail_path or _extract_detail_path(data) or app_cache.get(f"detail_path:{main_id}")
         if not d_path:
             card = app_cache.get(f"card:{main_id}")
             if card and card.get("detail_path"):
                 d_path = card["detail_path"]
 
-        if d_path:
-            try:
-                web_sub, web_dubs = _fetch_web_details(d_path)
-                if web_sub and not data.get("title"):
-                    for k, v in web_sub.items():
-                        if k not in data or not data[k]:
-                            data[k] = v
-                if isinstance(web_dubs, list):
-                    for wd in web_dubs:
-                        if not isinstance(wd, dict):
-                            continue
-                        # Exclude subtitle-only versions (type == 1) from audio tracks
-                        if wd.get("type") == 1:
-                            continue
-                        raw_lang = str(wd.get("lanName") or wd.get("language") or wd.get("lanCode") or "")
-                        if "sub" in raw_lang.lower() and "dub" not in raw_lang.lower():
-                            continue
-                        wsid = str(wd.get("subjectId") or wd.get("subject_id") or "")
-                        if not wsid:
-                            continue
-                        is_orig = bool(wd.get("original"))
-                        lang_code = wd.get("lanCode") or wd.get("language") or raw_lang or "en"
-                        if is_orig:
-                            disp = "Original Audio"
-                            original_subject_id = wsid
-                        else:
-                            disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code) or f"{str(raw_lang).capitalize()} Dub"
-                        w_dpath = wd.get("detailPath") or wd.get("detail_path") or ""
-                        if w_dpath:
-                            app_cache.set(f"detail_path:{wsid}", w_dpath, ttl=86400)
-                        if wsid not in collected_dubs:
-                            collected_dubs[wsid] = {
-                                "subject_id": wsid,
-                                "lang_name": disp,
-                                "language": str(lang_code).lower(),
-                                "original": is_orig,
-                                "type": 0,
-                                "detail_path": w_dpath or None
-                            }
-                        elif w_dpath and not collected_dubs[wsid].get("detail_path"):
-                            collected_dubs[wsid]["detail_path"] = w_dpath
-            except Exception:
-                pass
-
-        # --- SOURCE 3: Sibling Search Discovery ---
         raw_title = data.get("title") or ""
         clean_title = _clean_base_title(raw_title)
         subject_type = data.get("subjectType")
         rel_year = str(data.get("releaseDate") or "")[:4]
 
+        search_queries: List[str] = []
         if clean_title:
-            # Always probe base title + common dub language queries so that
-            # subjects that only differ by their `language` metadata field (and
-            # have no language word in their title) are found.
-            search_queries = [clean_title]
+            search_queries.append(clean_title)
             existing_dub_names = {str(d.get("lang_name") or "").lower() for d in collected_dubs.values()}
             for regional_lang in ["hindi", "tamil", "telugu"]:
                 if not any(regional_lang in n for n in existing_dub_names):
                     search_queries.append(f"{clean_title} {regional_lang}")
 
+        def _run_sibling_search(sq: str, pg: int):
+            try:
+                return self.search(sq, page=pg, per_page=20)
+            except Exception:
+                return []
+
+        web_sub, web_dubs = None, []
+        all_search_hits: List[Dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            web_fut = pool.submit(_fetch_web_details, d_path) if d_path else None
+            search_futs = [pool.submit(_run_sibling_search, sq, 1) for sq in search_queries]
+            if web_fut:
+                try:
+                    web_sub, web_dubs = web_fut.result()
+                except Exception:
+                    web_sub, web_dubs = None, []
+            for fut in as_completed(search_futs):
+                try:
+                    s_res = fut.result()
+                    if s_res:
+                        all_search_hits.extend(s_res)
+                except Exception:
+                    pass
+
+        if web_sub and not data.get("title"):
+            for k, v in web_sub.items():
+                if k not in data or not data[k]:
+                    data[k] = v
+        if isinstance(web_dubs, list):
+            for wd in web_dubs:
+                if not isinstance(wd, dict):
+                    continue
+                if wd.get("type") == 1:
+                    continue
+                raw_lang = str(wd.get("lanName") or wd.get("language") or wd.get("lanCode") or "")
+                if "sub" in raw_lang.lower() and "dub" not in raw_lang.lower():
+                    continue
+                wsid = str(wd.get("subjectId") or wd.get("subject_id") or "")
+                if not wsid:
+                    continue
+                is_orig = bool(wd.get("original"))
+                lang_code = wd.get("lanCode") or wd.get("language") or raw_lang or "en"
+                if is_orig:
+                    disp = "Original Audio"
+                    original_subject_id = wsid
+                else:
+                    disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code) or f"{str(raw_lang).capitalize()} Dub"
+                w_dpath = wd.get("detailPath") or wd.get("detail_path") or ""
+                if w_dpath:
+                    app_cache.set(f"detail_path:{wsid}", w_dpath, ttl=86400)
+                if wsid not in collected_dubs:
+                    collected_dubs[wsid] = {
+                        "subject_id": wsid,
+                        "lang_name": disp,
+                        "language": str(lang_code).lower(),
+                        "original": is_orig,
+                        "type": 0,
+                        "detail_path": w_dpath or None
+                    }
+                elif w_dpath and not collected_dubs[wsid].get("detail_path"):
+                    collected_dubs[wsid]["detail_path"] = w_dpath
+
+        if clean_title and all_search_hits:
+
             seen_sibling_sids: set = set()
-            for sq in search_queries:
-                # Scan two pages so we don't miss dubs that fall outside the first 20.
-                for pg in (1, 2):
-                    try:
-                        s_results = self.search(sq, page=pg, per_page=20)
-                        if not s_results:
-                            break  # No more pages for this query
-                        for r in s_results:
-                            r_sid = str(r.get("subject_id") or "")
-                            if not r_sid or r_sid == main_id or r_sid in seen_sibling_sids:
-                                continue
-                            seen_sibling_sids.add(r_sid)
-                            r_type = r.get("subject_type")
-                            if subject_type and r_type and subject_type != r_type:
-                                continue
-                            r_title = r.get("title") or ""
-                            if not _is_sibling_title_match(raw_title, r_title):
-                                continue
-                            # Extract audio tag for this sibling item
-                            r_audio, r_code = _extract_subject_audio(r, r_title)
-                            # Year guard: only skip if years differ significantly (>8 years) AND sibling doesn't have an explicit dub tag
-                            r_year = str(r.get("release_date") or "")[:4]
-                            if rel_year and r_year and abs(int(rel_year) - int(r_year)) > 8 and (not r_audio or r_audio == "Original Audio"):
-                                continue
-                            # Collect any inner dubs from sibling (exclude subtitles)
-                            for idub in r.get("dubs", []):
-                                if idub.get("type") == 1:
-                                    continue
-                                isid = str(idub.get("subject_id") or "")
-                                if isid:
-                                    idub_path = idub.get("detail_path") or idub.get("detailPath")
-                                    if idub_path:
-                                        app_cache.set(f"detail_path:{isid}", idub_path, ttl=86400)
-                                    if isid not in collected_dubs:
-                                        collected_dubs[isid] = idub
-                            if r_audio and r_audio != "Original Audio":
-                                if "(subtitles)" in r_audio.lower() or "sub dub" in r_audio.lower() or ("sub" in r_audio.lower() and "dub" not in r_audio.lower()):
-                                    continue
-                                r_dpath = r.get("detail_path") or r.get("detailPath")
-                                if r_dpath:
-                                    app_cache.set(f"detail_path:{r_sid}", r_dpath, ttl=86400)
-                                if r_sid not in collected_dubs:
-                                    collected_dubs[r_sid] = {
-                                        "subject_id": r_sid,
-                                        "lang_name": r_audio,
-                                        "language": r_code or "dub",
-                                        "original": False,
-                                        "type": 0,
-                                        "detail_path": r_dpath or None
-                                    }
-                                    app_cache.set(f"dub_parent:{r_sid}", original_subject_id, ttl=7200)
-                            elif not r_audio or r_audio == "Original Audio":
-                                if original_subject_id == main_id and not any(d.get("original") for d in collected_dubs.values()):
-                                    original_subject_id = r_sid
-                    except Exception:
-                        pass
+            for r in all_search_hits:
+                try:
+                    r_sid = str(r.get("subject_id") or "")
+                    if not r_sid or r_sid == main_id or r_sid in seen_sibling_sids:
+                        continue
+                    seen_sibling_sids.add(r_sid)
+                    r_type = r.get("subject_type")
+                    if subject_type and r_type and subject_type != r_type:
+                        continue
+                    r_title = r.get("title") or ""
+                    if not _is_sibling_title_match(raw_title, r_title):
+                        continue
+                    # Extract audio tag for this sibling item
+                    r_audio, r_code = _extract_subject_audio(r, r_title)
+                    # Year guard: only skip if years differ significantly (>8 years) AND sibling doesn't have an explicit dub tag
+                    r_year = str(r.get("release_date") or "")[:4]
+                    if rel_year and r_year and abs(int(rel_year) - int(r_year)) > 8 and (not r_audio or r_audio == "Original Audio"):
+                        continue
+                    # Collect any inner dubs from sibling (exclude subtitles)
+                    for idub in r.get("dubs", []):
+                        if idub.get("type") == 1:
+                            continue
+                        isid = str(idub.get("subject_id") or "")
+                        if isid:
+                            idub_path = idub.get("detail_path") or idub.get("detailPath")
+                            if idub_path:
+                                app_cache.set(f"detail_path:{isid}", idub_path, ttl=86400)
+                            if isid not in collected_dubs:
+                                collected_dubs[isid] = idub
+                    if r_audio and r_audio != "Original Audio":
+                        if "(subtitles)" in r_audio.lower() or "sub dub" in r_audio.lower() or ("sub" in r_audio.lower() and "dub" not in r_audio.lower()):
+                            continue
+                        r_dpath = r.get("detail_path") or r.get("detailPath")
+                        if r_dpath:
+                            app_cache.set(f"detail_path:{r_sid}", r_dpath, ttl=86400)
+                        if r_sid not in collected_dubs:
+                            collected_dubs[r_sid] = {
+                                "subject_id": r_sid,
+                                "lang_name": r_audio,
+                                "language": r_code or "dub",
+                                "original": False,
+                                "type": 0,
+                                "detail_path": r_dpath or None
+                            }
+                            app_cache.set(f"dub_parent:{r_sid}", original_subject_id, ttl=7200)
+                    elif not r_audio or r_audio == "Original Audio":
+                        if original_subject_id == main_id and not any(d.get("original") for d in collected_dubs.values()):
+                            original_subject_id = r_sid
+                except Exception:
+                    pass
 
         # --- SOURCE 4: Parent Relationship Link ---
         parent_id = app_cache.get(f"dub_parent:{main_id}")
@@ -1609,16 +1643,13 @@ class MovieBoxEngine:
                     app_cache.set(f"detail_path:{dsid}", d["detail_path"], ttl=86400)
 
         app_cache.set(f"unified_dubs:{main_id}", final_dubs, ttl=1800)
+        app_cache.set(f"unified_dubs_done:{main_id}", True, ttl=1800)
         return final_dubs
 
     def get_details(self, subject_id: str) -> Dict[str, Any]:
         cache_key = f"details:{subject_id}"
         cached = app_cache.get(cache_key)
-        # Treat cached results as incomplete when the dubs list is empty OR
-        # contains only the original-audio placeholder (len==1). This forces a
-        # rediscovery pass that merges all sources and prevents 30-minute
-        # caching of a dub list that was populated from a single source.
-        if cached is not None and cached.get("dubs") and len(cached.get("dubs", [])) > 1:
+        if cached is not None and cached.get("title"):
             return cached
 
         url = f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}"
@@ -1649,8 +1680,24 @@ class MovieBoxEngine:
                     data = web_sub
                     detail_path = d_path
 
-        # Discover all available audio dubs from all sources
-        dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path)
+        # Discover all available audio dubs and episodes concurrently (for series)
+        ep_main_id = str(data.get("subjectId") or subject_id or "")
+        is_series_subj = bool(data.get("subjectType") and data.get("subjectType") != 1 and ep_main_id and ep_main_id != "None")
+        seasons_res: List[Dict[str, Any]] = []
+        if is_series_subj:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                fut_dubs = pool.submit(self.discover_all_audio_versions, subject_id, data, detail_path)
+                fut_eps = pool.submit(self.get_episodes, ep_main_id)
+                try:
+                    dubs = fut_dubs.result()
+                except Exception:
+                    dubs = []
+                try:
+                    seasons_res = fut_eps.result()
+                except Exception:
+                    seasons_res = []
+        else:
+            dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path)
         data["dubs"] = dubs
 
         main_id = str(data.get("subjectId") or subject_id or "")
@@ -1740,13 +1787,8 @@ class MovieBoxEngine:
             "detail_path": detail_path,
             "dubs": dubs,
             "original_subject_id": original_subject_id,
-            "seasons": []
+            "seasons": seasons_res
         }
-        if data.get("subjectType") and data.get("subjectType") != 1 and main_id and main_id != "None":
-            try:
-                res["seasons"] = self.get_episodes(main_id)
-            except Exception:
-                res["seasons"] = []
         if res.get("title"):
             app_cache.set(cache_key, res, ttl=1800)
             if dubs:
@@ -2022,6 +2064,7 @@ class MovieBoxEngine:
                     if str(q) in res_str:
                         quality_val = q
                         break
+                safe_ref_dom = "https://movie-box.co" if "aoneroom.com" in domain else domain
                 streams.append({
                     "source": f"Web CDN ({domain.split('//')[-1]})",
                     "format": st.get("format", "MP4"),
@@ -2034,8 +2077,8 @@ class MovieBoxEngine:
                     "duration_sec": dur,
                     "headers": {
                         "User-Agent": "Mozilla/5.0",
-                        "Referer": f"{domain}/",
-                        "Origin": domain,
+                        "Referer": f"{safe_ref_dom}/",
+                        "Origin": safe_ref_dom,
                     }
                 })
             for d in data.get("dash", []):
@@ -3455,14 +3498,18 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     except Exception:
                         pass
 
-            if not dubs or len(dubs) <= 1:
-                try:
-                    d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
-                    discovered = engine.discover_all_audio_versions(subject_id, data=details, detail_path=d_path)
-                    if discovered and len(discovered) > len(dubs):
-                        dubs = discovered
-                except Exception:
-                    pass
+            if not dubs or (len(dubs) <= 1 and not app_cache.get(f"unified_dubs_done:{subject_id}")):
+                cached_unified = app_cache.get(f"unified_dubs:{subject_id}")
+                if cached_unified and len(cached_unified) > len(dubs):
+                    dubs = cached_unified
+                elif not details or not details.get("dubs"):
+                    try:
+                        d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
+                        discovered = engine.discover_all_audio_versions(subject_id, data=details, detail_path=d_path)
+                        if discovered and len(discovered) > len(dubs):
+                            dubs = discovered
+                    except Exception:
+                        pass
             title = details.get("title") if details else None
             cover = details.get("cover") if details else None
             is_coming_soon = bool(details and details.get("coming_soon") and len(streams) == 0)
@@ -3498,7 +3545,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             is_ser = False
         else:
             is_ser = bool(det_type in ("Series", "TV Series") or (details and details.get("subject_type") == 2) or local_se > 0 or local_ep > 0)
-            if is_ser and se == 0 and ep == 0:
+            if is_ser and se == 0 and ep == 0 and not (local_se == 1 and local_ep == 1 and streams):
                 local_se, local_ep = 1, 1
                 try:
                     s1_streams = await loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=1, episode=1, detail_path=detail_path, client_ip=client_ip))
