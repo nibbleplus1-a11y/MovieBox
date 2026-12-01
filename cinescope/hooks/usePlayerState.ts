@@ -109,82 +109,82 @@ export function usePlayerState() {
 
   const isSeriesType = initialType === 'Series' || initialType === 'TV Series';
 
-  const [playerTitle, setPlayerTitle]           = useState<string>(() => {
+  const [playerTitle, setPlayerTitle] = useState<string>(() => {
     const raw = title || '';
     const clean = sanitizeTitleForSearch(raw);
     return initialDub && !initialDub.toLowerCase().includes('original')
       ? `${clean} [${initialDub}]`
       : clean || raw;
   });
-  const [currentId, setCurrentId]               = useState<string>(initialId || '');
-  const [currentSeason, setCurrentSeason]       = useState<number>(initialSeason);
-  const [currentEpisode, setCurrentEpisode]     = useState<number>(initialEpisode);
-  const [streamReferer, setStreamReferer]       = useState<string>('https://movie-box.co/');
-  const [streamData, setStreamData]             = useState<StreamData | null>(null);
-  const [activeStream, setActiveStream]         = useState<StreamSource | null>(null);
-  const [selectedServer, setSelectedServer]     = useState<string>('direct');
-  const [streamUrl, setStreamUrl]               = useState<string>('');
-  const activeStreamRef                         = useRef<StreamSource | null>(null);
-  const streamUrlRef                            = useRef<string>('');
-  const playableStreamsRef                      = useRef<StreamSource[]>([]);
-  const failedStreamUrlsRef                     = useRef<Set<string>>(new Set());
-  const hasBustedStreamRef                      = useRef<boolean>(false);
-  const [useIframe, setUseIframe]               = useState<boolean>(false);
+  const [currentId, setCurrentId] = useState<string>(initialId || '');
+  const [currentSeason, setCurrentSeason] = useState<number>(initialSeason);
+  const [currentEpisode, setCurrentEpisode] = useState<number>(initialEpisode);
+  const [streamReferer, setStreamReferer] = useState<string>('https://movie-box.co/');
+  const [streamData, setStreamData] = useState<StreamData | null>(null);
+  const [activeStream, setActiveStream] = useState<StreamSource | null>(null);
+  const [selectedServer, setSelectedServer] = useState<string>('direct');
+  const [streamUrl, setStreamUrl] = useState<string>('');
+  const activeStreamRef = useRef<StreamSource | null>(null);
+  const streamUrlRef = useRef<string>('');
+  const playableStreamsRef = useRef<StreamSource[]>([]);
+  const failedStreamUrlsRef = useRef<Set<string>>(new Set());
+  const hasBustedStreamRef = useRef<boolean>(false);
+  const [useIframe, setUseIframe] = useState<boolean>(false);
   const [iframeServerName, setIframeServerName] = useState<string>('');
-  const [loading, setLoading]                   = useState<boolean>(true);
-  const [error, setError]                       = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
   // FIX P2 #12: start false — actual state is synced from WebView 'playing'/'pause' events
-  const [isPlaying, setIsPlaying]           = useState<boolean>(false);
-  const [currentTime, setCurrentTime]       = useState<number>(0);
-  const [duration, setDuration]             = useState<number>(0);
-  const [isBuffering, setIsBuffering]       = useState<boolean>(true);
-  const [playbackSpeed, setPlaybackSpeed]   = useState<number>(1.0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const [isBuffering, setIsBuffering] = useState<boolean>(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const [selectedDubName, setSelectedDubName] = useState<string>(initialDub || 'Original Audio');
-  const [hasEnded, setHasEnded]             = useState<boolean>(false);
+  const [hasEnded, setHasEnded] = useState<boolean>(false);
 
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
-  const [isLocked, setIsLocked]               = useState<boolean>(false);
-  const [isFullscreen, setIsFullscreen]       = useState<boolean>(false);
-  const [bottomSheet, setBottomSheet]         = useState<BottomSheetType>('none');
-  const [seasonsData, setSeasonsData]         = useState<SeasonData[]>([]);
-  const [sheetSeason, setSheetSeason]         = useState<number>(initialSeason || 1);
-  const [subtitlesList, setSubtitlesList]     = useState<SubtitleItem[]>([]);
-  const [activeSubtitle, setActiveSubtitle]   = useState<SubtitleItem | null>(null);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [bottomSheet, setBottomSheet] = useState<BottomSheetType>('none');
+  const [seasonsData, setSeasonsData] = useState<SeasonData[]>([]);
+  const [sheetSeason, setSheetSeason] = useState<number>(initialSeason || 1);
+  const [subtitlesList, setSubtitlesList] = useState<SubtitleItem[]>([]);
+  const [activeSubtitle, setActiveSubtitle] = useState<SubtitleItem | null>(null);
   const [isSearchingOnlineSubs, setIsSearchingOnlineSubs] = useState<boolean>(false);
   const [inStreamAudioTracks, setInStreamAudioTracks] = useState<InStreamAudioTrack[]>([]);
   const [activeAudioTrackIndex, setActiveAudioTrackIndex] = useState<number>(0);
   const [isAudioDescriptionEnabled, setIsAudioDescriptionEnabled] = useState<boolean>(false);
-  const cachedSubsRef                         = useRef<Map<string, SubtitleItem>>(new Map());
+  const cachedSubsRef = useRef<Map<string, SubtitleItem>>(new Map());
   /** FIX P1 #4: measured width from onLayout — replaces (screenWidth - magic_number) */
-  const [trackWidth, setTrackWidth]           = useState<number>(300);
+  const [trackWidth, setTrackWidth] = useState<number>(300);
 
-  const webViewRef                = useRef<any>(null);
-  const controlsTimerRef          = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loadTokenRef              = useRef<symbol>(Symbol());
-  const coverRef                  = useRef<string>(cover || '');
+  const webViewRef = useRef<any>(null);
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadTokenRef = useRef<symbol>(Symbol());
+  const coverRef = useRef<string>(cover || '');
 
   // Ensure cover is always fetched for progress saving even if not passed in route
   useEffect(() => {
     if (!coverRef.current && currentId) {
       api.detail(currentId).then((d) => {
         if (d && d.cover) coverRef.current = d.cover;
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }, [currentId]);
-  const fadeAnim                  = useRef(new Animated.Value(1)).current;
-  const lastSaveTimeRef           = useRef<number>(0);
+  const fadeAnim = useRef(new Animated.Value(1)).current;
+  const lastSaveTimeRef = useRef<number>(0);
   const hasAppliedInitialSeekRef = useRef<boolean>(false);
   /** Stores the playback position to resume after a dub/stream switch so the video doesn't restart from 0 */
   const resumePositionRef = useRef<number>(0);
 
   const epLabel = isSeriesType && currentSeason > 0 ? `S${currentSeason} E${currentEpisode}` : null;
-  const allStreams       = streamData?.streams || [];
-  const mp4Streams       = allStreams.filter(isPlayableStream);
-  const playableStreams  = mp4Streams.length > 0 ? mp4Streams : allStreams;
-  const dubsList         = streamData?.dubs || [];
-  const fallbackServers  = streamData?.fallback_servers || [];
-  const progressRatio    = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const allStreams = streamData?.streams || [];
+  const mp4Streams = allStreams.filter(isPlayableStream);
+  const playableStreams = mp4Streams.length > 0 ? mp4Streams : allStreams;
+  const dubsList = streamData?.dubs || [];
+  const fallbackServers: any[] = [];
+  const progressRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
   const sheetSeasonEpisodes: EpisodeData[] =
     seasonsData.find(s => Number(s.season) === Number(sheetSeason))?.episodes ||
     seasonsData[0]?.episodes ||
@@ -192,7 +192,7 @@ export function usePlayerState() {
 
   const formatTime = (seconds: number): string => {
     if (isNaN(seconds) || seconds < 0) return '00:00';
-    const hrs  = Math.floor(seconds / 3600);
+    const hrs = Math.floor(seconds / 3600);
     const mins = Math.floor((seconds % 3600) / 60);
     const secs = Math.floor(seconds % 60);
     if (hrs > 0) return `${hrs}:${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
@@ -330,7 +330,7 @@ export function usePlayerState() {
                 }
               }
             }
-          } catch {}
+          } catch { }
         }
       }
 
@@ -348,18 +348,8 @@ export function usePlayerState() {
         // Play directly from ultra-fast CDN edge; handleWebViewMessage fails over to proxy on error/stall
         setStreamUrl(best.url);
         setIsPlaying(true);
-      } else if (data.fallback_servers && data.fallback_servers.length > 0) {
-        // FIX P2 #7: DASH-only streams auto-fallback to first iframe server
-        const srv = data.fallback_servers[0];
-        activeStreamRef.current = null;
-        streamUrlRef.current = srv.url;
-        setSelectedServer(srv.id);
-        setIframeServerName(srv.name || srv.id);
-        setStreamUrl(srv.url);
-        setUseIframe(true);
-        setIsPlaying(true);
       } else {
-        setError('No streams available for this title.');
+        setError('Could not load this video right now. Please tap Retry.');
       }
 
       if (isSeriesType || se > 0 || ep > 0) {
@@ -370,7 +360,7 @@ export function usePlayerState() {
             setSeasonsData(epData.seasons);
             setSheetSeason(se || epData.seasons[0]?.season || 1);
           }
-        } catch {}
+        } catch { }
       }
 
       // Load official subtitles using initialId or subjectId (official subs are tied to root ID)
@@ -406,10 +396,10 @@ export function usePlayerState() {
                 online.forEach(item => cachedSubsRef.current.set(item.id, item));
                 setSubtitlesList(Array.from(cachedSubsRef.current.values()));
               }
-            }).catch(() => {});
+            }).catch(() => { });
           }, 2500);
         }
-      }).catch(() => {});
+      }).catch(() => { });
     } catch (err: unknown) {
       if (loadTokenRef.current !== token) return;
       setError(err instanceof Error ? err.message : 'Failed to load stream');
@@ -821,7 +811,7 @@ export function usePlayerState() {
           default:
             break;
         }
-      } catch {}
+      } catch { }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isSeriesType, seasonsData, currentSeason, currentEpisode, currentId, title, cover, duration, currentTime, routeParamsInitialSeek, sendVideoCommand],

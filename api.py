@@ -3232,77 +3232,8 @@ def resolve_imdb_id(title: str, year: Optional[str] = None, is_series: bool = Fa
     return None
 
 def get_backup_servers(imdb_id: str, is_series: bool = False, season: int = 0, episode: int = 0) -> List[Dict[str, str]]:
-    if not imdb_id or not str(imdb_id).startswith("tt"):
-        return []
-    clean_id = str(imdb_id).strip()
-    s = max(1, season)
-    e = max(1, episode)
-    if is_series:
-        return [
-            {
-                "name": "Server 2 (VidLink HD)",
-                "id": "vidlink",
-                "type": "iframe",
-                "url": f"https://vidlink.pro/tv/{clean_id}/{s}/{e}",
-            },
-            {
-                "name": "Server 3 (AutoEmbed VIP)",
-                "id": "autoembed",
-                "type": "iframe",
-                "url": f"https://autoembed.co/tv/imdb/{clean_id}-{s}-{e}",
-            },
-            {
-                "name": "Server 4 (MultiEmbed Global)",
-                "id": "multiembed",
-                "type": "iframe",
-                "url": f"https://multiembed.mov/?video_id={clean_id}&s={s}&e={e}",
-            },
-            {
-                "name": "Server 5 (2Embed Cinema)",
-                "id": "twoembed",
-                "type": "iframe",
-                "url": f"https://www.2embed.cc/embedtv/{clean_id}&s={s}&e={e}",
-            },
-            {
-                "name": "Server 6 (VidSrc Pro)",
-                "id": "vidsrcto",
-                "type": "iframe",
-                "url": f"https://vidsrc.to/embed/tv/{clean_id}/{s}/{e}",
-            },
-        ]
-    else:
-        return [
-            {
-                "name": "Server 2 (VidLink HD)",
-                "id": "vidlink",
-                "type": "iframe",
-                "url": f"https://vidlink.pro/movie/{clean_id}",
-            },
-            {
-                "name": "Server 3 (AutoEmbed VIP)",
-                "id": "autoembed",
-                "type": "iframe",
-                "url": f"https://autoembed.co/movie/imdb/{clean_id}",
-            },
-            {
-                "name": "Server 4 (MultiEmbed Global)",
-                "id": "multiembed",
-                "type": "iframe",
-                "url": f"https://multiembed.mov/?video_id={clean_id}",
-            },
-            {
-                "name": "Server 5 (2Embed Cinema)",
-                "id": "twoembed",
-                "type": "iframe",
-                "url": f"https://www.2embed.cc/embed/{clean_id}",
-            },
-            {
-                "name": "Server 6 (VidSrc Pro)",
-                "id": "vidsrcto",
-                "type": "iframe",
-                "url": f"https://vidsrc.to/embed/movie/{clean_id}",
-            },
-        ]
+    # Exclusively use Server 1 Direct CDN streams
+    return []
 
 @app.get("/api/fallback-sources")
 def get_fallback_sources(
@@ -3313,26 +3244,7 @@ def get_fallback_sources(
     episode: int = Query(0),
     subject_id: Optional[str] = Query(None)
 ):
-    imdb_id = None
-    if subject_id and str(subject_id).startswith("tt"):
-        imdb_id = str(subject_id).strip()
-    if not imdb_id and subject_id:
-        cached_det = app_cache.get(f"details:{subject_id}")
-        if cached_det and cached_det.get("imdb_id"):
-            imdb_id = str(cached_det["imdb_id"]).strip()
-    if not imdb_id:
-        clean_name = re.sub(r'[\[\(].*?[\]\)]', '', str(title)).strip()
-        cache_key_imdb = f"imdb_id:{clean_name}:{year or ''}:{is_series}"
-        imdb_id = app_cache.get(cache_key_imdb)
-    if not imdb_id and title:
-        try:
-            imdb_id = resolve_imdb_id(title, year=year, is_series=is_series)
-            if imdb_id:
-                app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
-        except Exception:
-            pass
-    servers = get_backup_servers(imdb_id, is_series=is_series, season=season, episode=episode) if imdb_id else []
-    return {"title": title, "imdb_id": imdb_id, "servers": servers}
+    return {"title": title, "servers": []}
 
 @app.get("/api/probe-servers")
 async def probe_stream_servers(

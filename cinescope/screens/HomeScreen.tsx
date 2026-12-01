@@ -15,8 +15,6 @@ import { api, MovieCard as MovieCardData, Feed, resolvePoster } from '../service
 import { WatchProgressService, WatchProgressItem } from '../services/watchProgress';
 import { AdBannerPlaceholder } from '../components/ads/AdBannerPlaceholder';
 import { SponsoredCard } from '../components/ads/SponsoredCard';
-import { CineCoinWidget } from '../components/ads/CineCoinWidget';
-import { CineCoinModal } from '../components/ads/CineCoinModal';
 import { adManager } from '../services/adManager';
 
 const { width } = Dimensions.get('window');
@@ -133,9 +131,6 @@ export default function HomeScreen() {
   const [heroIndex, setHeroIndex] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<Category>('All');
   const [continueWatching, setContinueWatching] = useState<WatchProgressItem[]>([]);
-  const [rewardsModalVisible, setRewardsModalVisible] = useState(false);
-  const [userCoins, setUserCoins] = useState(0);
-  const [dailyBonusToast, setDailyBonusToast] = useState(false);
 
   // Reload continue watching every time screen is focused — deduplicate & backfill posters
   useFocusEffect(
@@ -232,20 +227,6 @@ export default function HomeScreen() {
       // 2. Fetch fresh feed in background
       loadFeed(true);
     });
-
-    // Track coins and check daily CineCoins bonus
-    adManager.getCoins().then(setUserCoins);
-    const unsubscribeCoins = adManager.subscribe((c) => setUserCoins(c));
-    adManager.checkDailyBonus().then((claimed) => {
-      if (claimed) {
-        setDailyBonusToast(true);
-        setTimeout(() => setDailyBonusToast(false), 6000);
-      }
-    });
-
-    return () => {
-      unsubscribeCoins();
-    };
   }, []);
 
   // Auto-rotate hero spotlight every 4.5s
@@ -349,26 +330,23 @@ export default function HomeScreen() {
           <Text style={styles.brandText}>MOVIE<Text style={{ color: '#E50914' }}>VERSE</Text></Text>
         </View>
 
-        {/* CineCoins Economy Widget + Settings shortcut */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <CineCoinWidget />
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Settings')}
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 17,
-              backgroundColor: 'rgba(255,255,255,0.08)',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderWidth: 1,
-              borderColor: 'rgba(255,255,255,0.1)',
-            }}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="settings-outline" size={18} color="#CBD5E1" />
-          </TouchableOpacity>
-        </View>
+        {/* Settings shortcut */}
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Settings')}
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 17,
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.1)',
+          }}
+          activeOpacity={0.75}
+        >
+          <Ionicons name="settings-outline" size={18} color="#CBD5E1" />
+        </TouchableOpacity>
       </View>
 
       {/* Category Pills Bar */}
@@ -497,59 +475,6 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {/* Daily Bonus Notification Banner */}
-        {dailyBonusToast && (
-          <TouchableOpacity
-            style={styles.dailyBonusToast}
-            onPress={() => setRewardsModalVisible(true)}
-            activeOpacity={0.88}
-          >
-            <View style={styles.dailyBonusContent}>
-              <Text style={styles.dailyBonusIcon}>🎉</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.dailyBonusTitle}>+5 Daily CineCoins Added!</Text>
-                <Text style={styles.dailyBonusSub}>You logged in today. Tap to unlock 24h VIP Ad-Free streaming.</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color="#FBBF24" />
-            </View>
-          </TouchableOpacity>
-        )}
-
-        {/* Interactive CineCoins Rewards Hub Banner */}
-        <TouchableOpacity
-          style={styles.rewardsBanner}
-          onPress={() => setRewardsModalVisible(true)}
-          activeOpacity={0.88}
-        >
-          <LinearGradient
-            colors={['rgba(245, 158, 11, 0.22)', 'rgba(217, 119, 6, 0.08)', 'rgba(8, 10, 15, 0.6)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.rewardsGradient}
-          >
-            <View style={styles.rewardsLeft}>
-              <View style={styles.rewardsCoinCircle}>
-                <Text style={styles.rewardsCoinEmoji}>🪙</Text>
-              </View>
-              <View style={styles.rewardsTextCol}>
-                <View style={styles.rewardsHeaderRow}>
-                  <Text style={styles.rewardsTitle}>CineCoins Rewards Hub</Text>
-                  <View style={styles.rewardsBadge}>
-                    <Text style={styles.rewardsBadgeText}>{userCoins} COINS</Text>
-                  </View>
-                </View>
-                <Text style={styles.rewardsSubtitle}>
-                  Earn free coins · Unlock 24h Ad-Free VIP & Instant Skips
-                </Text>
-              </View>
-            </View>
-            <View style={styles.rewardsCtaBtn}>
-              <Text style={styles.rewardsCtaText}>Redeem</Text>
-              <Ionicons name="chevron-forward" size={12} color="#080A0F" />
-            </View>
-          </LinearGradient>
-        </TouchableOpacity>
-
         {/* Continue Watching Section */}
         {continueWatching.length > 0 && (
           <View style={styles.section}>
@@ -644,12 +569,6 @@ export default function HomeScreen() {
 
         <View style={{ height: 80 }} />
       </ScrollView>
-
-      {/* Rewards & CineCoins Modal */}
-      <CineCoinModal
-        visible={rewardsModalVisible}
-        onClose={() => setRewardsModalVisible(false)}
-      />
     </View>
   );
 }

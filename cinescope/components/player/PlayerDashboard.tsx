@@ -93,7 +93,6 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
             { key: 'subtitles' as const, icon: 'chatbox-ellipses',   label: 'Subtitles', value: 'CC' },
             { key: 'quality' as const,   icon: 'flash',              label: 'Quality',  value: activeStream?.quality || 'Auto' },
             { key: 'speed' as const,     icon: 'speedometer',        label: 'Speed',    value: `${playbackSpeed}x` },
-            { key: 'servers' as const,   icon: 'cloud',              label: 'Source',   value: useIframe ? 'Backup' : 'Standard' },
             ...(seasonsCount > 0 ? [{ key: 'episodes' as const, icon: 'list', label: 'Episodes', value: `${seasonsCount} S` }] : []),
           ] as Array<{key:any;icon:any;label:string;value:string}>).map(item => (
             <TouchableOpacity

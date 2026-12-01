@@ -34,7 +34,6 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
   const [canSkip, setCanSkip] = useState(false);
   const [shouldShow, setShouldShow] = useState(false);
   const [campaign, setCampaign] = useState<AdCampaign>(AD_CAMPAIGNS[0]);
-  const [userCoins, setUserCoins] = useState(0);
   const timerRef = useRef<any>(null);
 
   useEffect(() => {
@@ -63,9 +62,6 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
         const activeCampaign = adManager.selectCampaign();
         setCampaign(activeCampaign);
         adManager.recordImpression(activeCampaign.id);
-
-        const coins = await adManager.getCoins();
-        setUserCoins(coins);
 
         // Eligible to show
         setShouldShow(true);
@@ -110,7 +106,6 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
 
   const handleOpenSponsor = () => {
     adManager.recordClick(campaign.id);
-    adManager.earnCoins(AD_CONFIG.COINS_PER_SPONSOR_VISIT, 'sponsor_modal_click');
     if (campaign.monetagUrl) {
       Linking.openURL(campaign.monetagUrl).catch(() => {});
     }

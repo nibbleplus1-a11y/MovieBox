@@ -253,22 +253,6 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                   <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact]}>{playbackSpeed}x</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.trayActionBtn, !isFullscreen && styles.trayActionBtnCompact]}
-                  onPress={() => {
-                    onOpenBottomSheet('servers');
-                    onResetTimer();
-                  }}
-                >
-                  <Ionicons
-                    name="cloud-outline"
-                    size={isFullscreen ? 12 : 10}
-                    color="#cbd5e1"
-                    style={{ marginRight: 3 }}
-                  />
-                  <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact]}>Server</Text>
-                </TouchableOpacity>
-
                 {seasonsCount > 0 && (
                   <TouchableOpacity
                     style={[styles.trayActionBtn, !isFullscreen && styles.trayActionBtnCompact]}

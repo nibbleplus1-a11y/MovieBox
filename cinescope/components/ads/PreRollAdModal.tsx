@@ -40,7 +40,6 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
   const [canSkip, setCanSkip] = useState(false);
   const [shouldShow, setShouldShow] = useState(false);
   const [campaign, setCampaign] = useState<AdCampaign | null>(null);
-  const [userCoins, setUserCoins] = useState(0);
   const timerRef = useRef<any>(null);
 
   useEffect(() => {
@@ -59,9 +58,6 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
       const activeCampaign = adManager.selectCampaign(genre);
       setCampaign(activeCampaign);
       adManager.recordImpression(activeCampaign.id);
-
-      const coins = await adManager.getCoins();
-      setUserCoins(coins);
 
       setSecondsLeft(AD_CONFIG.SKIP_DELAY_SECONDS);
       setCanSkip(false);
@@ -92,20 +88,10 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
 
   if (!visible || !shouldShow || !campaign) return null;
 
-  const handleFinish = async (reward: boolean = false) => {
+  const handleFinish = async (_reward: boolean = false) => {
     if (timerRef.current) clearInterval(timerRef.current);
     await adManager.recordPreRoll();
-    if (reward) {
-      await adManager.earnCoins(1, 'watched_preroll');
-    }
     onComplete();
-  };
-
-  const handleSkipWithCoin = async () => {
-    const success = await adManager.spendCoins(AD_CONFIG.COST_SKIP_AD, 'instant_skip_ad');
-    if (success) {
-      handleFinish(false);
-    }
   };
 
   const handleOpenSponsor = () => {
@@ -126,17 +112,6 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
                 {secondsLeft > 0 ? `Ad · 0:0${secondsLeft}` : 'Ad Finished'}
               </Text>
             </View>
-
-            {/* Instant Skip with 1 Coin if user has coins */}
-            {userCoins >= AD_CONFIG.COST_SKIP_AD && secondsLeft > 0 && (
-              <TouchableOpacity
-                style={styles.coinSkipBtn}
-                onPress={handleSkipWithCoin}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.coinSkipText}>🪙 Skip (1 Coin)</Text>
-              </TouchableOpacity>
-            )}
           </View>
 
           {/* Visual Poster Banner */}
