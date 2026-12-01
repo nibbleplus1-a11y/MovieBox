@@ -124,11 +124,6 @@ function MainTabs() {
         component={WatchlistScreen}
         options={{ tabBarLabel: 'My List' }}
       />
-      <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
-        options={{ tabBarLabel: 'Settings' }}
-      />
     </Tab.Navigator>
   );
 }
@@ -206,10 +201,18 @@ export default function App() {
             name="Detail"
             component={DetailScreen}
             options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
+              animation: 'slide_from_right',
               gestureEnabled: true,
-              animationDuration: 300,
+              animationDuration: 220,
+            }}
+          />
+          <Stack.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{
+              animation: 'slide_from_right',
+              gestureEnabled: true,
+              animationDuration: 220,
             }}
           />
           <Stack.Screen

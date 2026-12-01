@@ -349,8 +349,26 @@ export default function HomeScreen() {
           <Text style={styles.brandText}>MOVIE<Text style={{ color: '#E50914' }}>VERSE</Text></Text>
         </View>
 
-        {/* CineCoins Economy Widget */}
-        <CineCoinWidget />
+        {/* CineCoins Economy Widget + Settings shortcut */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <CineCoinWidget />
+          <TouchableOpacity
+            onPress={() => navigation.navigate('Settings')}
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: 'rgba(255,255,255,0.08)',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.1)',
+            }}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="settings-outline" size={18} color="#CBD5E1" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Category Pills Bar */}

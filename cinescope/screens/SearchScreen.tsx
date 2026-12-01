@@ -19,6 +19,15 @@ const TRENDING_SEARCHES = [
   'Interstellar', 'Attack on Titan', 'The Bear', 'Dune',
 ];
 
+const QUICK_CATEGORIES = [
+  { label: '🔥 Hindi Dubbed', query: 'Hindi' },
+  { label: '💥 Action', query: 'Action' },
+  { label: '👻 Horror', query: 'Horror' },
+  { label: '😂 Comedy', query: 'Comedy' },
+  { label: '⚡ Anime', query: 'Anime' },
+  { label: '🎭 K-Drama', query: 'Korean' },
+];
+
 export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
@@ -200,6 +209,26 @@ export default function SearchScreen() {
           )}
 
           <View style={styles.trendingSection}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+              <Ionicons name="compass-outline" size={15} color="#38BDF8" />
+              <Text style={styles.trendingLabel}>BROWSE BY MOOD</Text>
+            </View>
+            <View style={[styles.trendingChips, { marginBottom: 22 }]}>
+              {QUICK_CATEGORIES.map(cat => (
+                <TouchableOpacity
+                  key={cat.label}
+                  style={styles.trendingChip}
+                  onPress={() => {
+                    setQuery(cat.query);
+                    doSearch(cat.query);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.trendingChipText}>{cat.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
               <Ionicons name="trending-up-outline" size={15} color="#e50914" />
               <Text style={styles.trendingLabel}>TRENDING SEARCHES</Text>

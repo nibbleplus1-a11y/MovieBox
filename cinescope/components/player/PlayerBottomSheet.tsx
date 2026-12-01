@@ -143,7 +143,7 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                     {bottomSheet === 'audio' && 'Audio Languages & Dubs'}
                     {bottomSheet === 'quality' && 'Video Quality'}
                     {bottomSheet === 'speed' && 'Playback Speed'}
-                    {bottomSheet === 'servers' && 'Streaming Servers'}
+                    {bottomSheet === 'servers' && 'Video Source'}
                     {bottomSheet === 'episodes' && 'TV Show Episodes'}
                     {bottomSheet === 'subtitles' && 'Subtitles & Captions'}
                   </Text>
@@ -370,10 +370,10 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                           !useIframe && styles.sheetRowTextSelected,
                         ]}
                       >
-                        ⚡ S1 Direct (1080p Ultra HD)
+                        ⚡ Standard Player (Recommended)
                       </Text>
                       <Text style={[styles.sheetRowSub, { color: '#10b981' }]}>
-                        Native Player · Direct CDN · Fast
+                        Fastest · Works Best for Most Videos
                       </Text>
                     </View>
                     {!useIframe && (
@@ -403,7 +403,7 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                           >
                             {srv.name}
                           </Text>
-                          <Text style={styles.sheetRowSub}>Cloud Stream</Text>
+                          <Text style={styles.sheetRowSub}>Backup Source</Text>
                         </View>
                         {isSelected && (
                           <Ionicons name="checkmark-circle" size={20} color="#e50914" />

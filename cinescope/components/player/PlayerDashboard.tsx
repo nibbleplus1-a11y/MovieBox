@@ -51,8 +51,8 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
   onSelectMovie,
 }) => {
   const currentServerName = useIframe
-    ? (fallbackServers.find((s) => s.id === selectedServer)?.name || 'Mirror Server')
-    : 'MovieVerse CDN';
+    ? (fallbackServers.find((s) => s.id === selectedServer)?.name || 'Backup Player')
+    : 'Standard Player';
 
   return (
     <ScrollView
@@ -72,11 +72,11 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
             <Text style={styles.typeBadgeText}>{isSeriesType ? 'TV Series' : 'Movie'}</Text>
           </View>
           <View style={styles.qualityTagBadge}>
-            <Text style={styles.qualityTagText}>{activeStream?.quality || '720p HD'}</Text>
+            <Text style={styles.qualityTagText}>{activeStream?.quality || 'HD'}</Text>
           </View>
           <View style={styles.metaTagBadge}>
             <Text style={styles.metaTagText}>
-              {useIframe ? currentServerName : (activeStream?.format ? `${activeStream.format} Direct` : 'Fast CDN')}
+              {useIframe ? currentServerName : 'HD Stream'}
             </Text>
           </View>
           <View style={styles.metaTagBadge}>
@@ -85,16 +85,15 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
         </View>
       </View>
 
-      {/* ─── MOVIE SETTINGS (COMPACT GRID) ─── */}
+      {/* ─── SIMPLE QUICK CONTROLS GRID ─── */}
       <View style={styles.compactSettingsContainer}>
-        {/* 2-row × 3-col quick action grid — prevents vertical text overflow */}
         <View style={styles.quickGrid}>
           {([
             { key: 'audio' as const,     icon: 'volume-high',        label: 'Audio',    value: (selectedDubName.replace('dub','').trim() || 'Original').split(' ')[0] },
+            { key: 'subtitles' as const, icon: 'chatbox-ellipses',   label: 'Subtitles', value: 'CC' },
             { key: 'quality' as const,   icon: 'flash',              label: 'Quality',  value: activeStream?.quality || 'Auto' },
-            { key: 'servers' as const,   icon: 'cloud',              label: 'Server',   value: useIframe ? 'Mirror' : 'Direct' },
             { key: 'speed' as const,     icon: 'speedometer',        label: 'Speed',    value: `${playbackSpeed}x` },
-            { key: 'subtitles' as const, icon: 'chatbox-ellipses',   label: 'Subs',     value: 'Search' },
+            { key: 'servers' as const,   icon: 'cloud',              label: 'Source',   value: useIframe ? 'Backup' : 'Standard' },
             ...(seasonsCount > 0 ? [{ key: 'episodes' as const, icon: 'list', label: 'Episodes', value: `${seasonsCount} S` }] : []),
           ] as Array<{key:any;icon:any;label:string;value:string}>).map(item => (
             <TouchableOpacity
@@ -113,59 +112,6 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
             </TouchableOpacity>
           ))}
         </View>
-
-        {/* LINE 2: Horizontal Quick Resolution & Server Selector */}
-        {(playableStreams.length > 0 || fallbackServers.length > 0) && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickSelectScroll}
-          >
-            {playableStreams.map((s, idx) => {
-              const isCurrent = !useIframe && activeStream?.url === s.url;
-              return (
-                <TouchableOpacity
-                  key={`quality_${idx}`}
-                  style={[styles.quickChip, isCurrent && styles.quickChipActive]}
-                  onPress={() => onSwitchQuality(s)}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={isCurrent ? 'checkmark-circle' : 'flash-outline'}
-                    size={12}
-                    color={isCurrent ? '#fff' : '#94a3b8'}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text style={[styles.quickChipText, isCurrent && styles.quickChipTextActive]}>
-                    {s.quality} {s.size_mb ? `(${s.size_mb} MB)` : ''}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-
-            {fallbackServers.map((srv) => {
-              const isCurrent = useIframe && selectedServer === srv.id;
-              return (
-                <TouchableOpacity
-                  key={`srv_${srv.id}`}
-                  style={[styles.quickChip, isCurrent && styles.quickChipActive]}
-                  onPress={() => onSwitchServer(srv.id)}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={isCurrent ? 'checkmark-circle' : 'cloud-outline'}
-                    size={12}
-                    color={isCurrent ? '#fff' : '#94a3b8'}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text style={[styles.quickChipText, isCurrent && styles.quickChipTextActive]}>
-                    {srv.name}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        )}
       </View>
 
       {/* In-Player Sponsor Ad Slot */}

@@ -1,9 +1,9 @@
 {
-  "version": "1.5.3",
-  "version_code": 37,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.3/MovieVerse.apk",
+  "version": "1.5.4",
+  "version_code": 38,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.4/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.3: Much faster app startup (prefetch during splash + instant stale-while-revalidate feed), 2-4x faster stream loading (early Web CDN exit & direct TV S1E1 start), and smooth zero-buffer streaming with automatic bitrate step-down.",
+  "changelog": "✨ v1.5.4: Cleaner 4-tab navigation (Settings moved to Home header), smooth slide transitions, simplified Player dashboard & plain-English labels, and quick-browse mood chips on Search.",
   "force_update": false
 }

@@ -411,7 +411,7 @@ export default function DetailScreen() {
               <Text style={S.titleText} numberOfLines={3}>{title}</Text>
               {/* Badges */}
               <View style={S.badgeRow}>
-                <View style={S.hdBadge}><Text style={S.hdBadgeText}>1080p Ultra HD</Text></View>
+                <View style={S.hdBadge}><Text style={S.hdBadgeText}>Full HD</Text></View>
                 {rating && <View style={S.ratingBadge}><Text style={S.ratingText}>★ {rating}</Text></View>}
               </View>
               {/* Meta */}
@@ -448,7 +448,7 @@ export default function DetailScreen() {
                         : `Play S${selectedSeason} • E1`)
                     : (savedProgress && savedProgress.currentTime > 15
                         ? `Resume (${formatDuration(savedProgress.currentTime)})`
-                        : 'Stream 1080p Full HD')}
+                        : 'Watch Now')}
                 </Text>
               </LinearGradient>
             </TouchableOpacity>

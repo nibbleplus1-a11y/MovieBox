@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../config';
 import { checkForAppUpdate, UpdateInfo } from '../services/updateService';
@@ -30,6 +31,7 @@ interface SettingsSection {
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation<any>();
   const [autoPlay, setAutoPlay] = useState(true);
   const [highQuality, setHighQuality] = useState(true);
   const [subtitles, setSubtitles] = useState(false);
@@ -204,7 +206,23 @@ export default function SettingsScreen() {
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar style="light" />
-      <Text style={styles.header}>Settings</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14, gap: 12 }}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          activeOpacity={0.75}
+        >
+          <Ionicons name="chevron-back" size={20} color="#fff" />
+        </TouchableOpacity>
+        <Text style={[styles.header, { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 }]}>Settings</Text>
+      </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
         {/* App Identity Card */}
@@ -213,7 +231,7 @@ export default function SettingsScreen() {
             <Ionicons name="film" size={22} color="#fff" />
           </View>
           <Text style={styles.appNameText}>
-            CINE<Text style={{ color: CONFIG.COLORS.accent }}>SCOPE</Text>
+            MOVIE<Text style={{ color: CONFIG.COLORS.accent }}>VERSE</Text>
           </Text>
           <Text style={styles.appTagline}>Your Personal Streaming Companion</Text>
           <View style={styles.featurePills}>
