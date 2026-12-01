@@ -58,18 +58,18 @@ export default function SplashScreen({ onFinish }: Props) {
       ]).start();
     });
 
-    // Progress bar fills over 1.4s
+    // Progress bar fills over 650ms
     Animated.timing(barWidth, {
       toValue: width * 0.6,
-      duration: 1400,
+      duration: 650,
       useNativeDriver: false,
     }).start();
 
-    // Finish after 1.7s regardless of config fetch
+    // Finish after 800ms regardless of config fetch
     const timer = setTimeout(async () => {
       await configPromise.catch(() => {});
       onFinish();
-    }, 1700);
+    }, 800);
 
     return () => clearTimeout(timer);
   }, []);

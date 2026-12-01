@@ -1100,8 +1100,12 @@ class MovieBoxEngine:
         self.device_id = generate_device_id()
         self.bearer_token: Optional[str] = None
         self.web_token: Optional[str] = DEFAULT_WEB_TOKEN
-        # Always use httpx.Client for native mobile API requests so browser pseudo-headers are not injected
-        self.session = httpx.Client(timeout=25, follow_redirects=True)
+        # High-concurrency pooled httpx.Client for fast non-contended upstream requests
+        self.session = httpx.Client(
+            timeout=httpx.Timeout(connect=4.0, read=10.0, write=10.0, pool=10.0),
+            limits=httpx.Limits(max_connections=200, max_keepalive_connections=50, keepalive_expiry=60.0),
+            follow_redirects=True,
+        )
 
     @classmethod
     def get_instance(cls) -> "MovieBoxEngine":
@@ -1923,7 +1927,7 @@ class MovieBoxEngine:
                     }
                     try:
                         # Attempt 1: Without token (bypasses IP-bound token 406 rejections)
-                        r = self.session.get(play_url, headers=headers, timeout=5)
+                        r = self.session.get(play_url, headers=headers, timeout=3.5)
                         if r.status_code == 200:
                             data = r.json().get("data", {})
                             if (data.get("streams") or data.get("dash")):
@@ -1932,22 +1936,30 @@ class MovieBoxEngine:
                         if token:
                             headers_auth = dict(headers)
                             headers_auth["Authorization"] = f"Bearer {token}"
-                            r2 = self.session.get(play_url, headers=headers_auth, timeout=5)
+                            r2 = self.session.get(play_url, headers=headers_auth, timeout=3.5)
                             if r2.status_code == 200:
                                 return domain, r2.json().get("data", {})
                     except Exception:
                         pass
                     return domain, None
 
-                with ThreadPoolExecutor(max_workers=6) as pool:
-                    futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS[:6]]
-                    for f in as_completed(futures):
+                pool = ThreadPoolExecutor(max_workers=4)
+                try:
+                    futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS[:4]]
+                    for f in as_completed(futures, timeout=6.0):
                         try:
                             domain, data = f.result()
                             if data:
                                 web_streams.append((domain, data))
+                                if data.get("streams"):
+                                    # Stop waiting once we have valid MP4 streams from a fast CDN
+                                    break
                         except Exception:
                             pass
+                except Exception:
+                    pass
+                finally:
+                    pool.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
             return web_streams
@@ -2433,7 +2445,8 @@ class MovieBoxEngine:
 
         total_items = sum(len(v) for v in feed.values())
         if total_items >= 20:
-            app_cache.set(cache_key, feed, ttl=14400)  # 4-hour cache prevents slow reload stalls
+            app_cache.set(cache_key, feed, ttl=1800)  # 30-min fresh cache
+            app_cache.set(f"{cache_key}:stale", feed, ttl=86400)  # 24h stale-while-revalidate backup
         return feed
 
 
@@ -2698,8 +2711,8 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
 
     async def content_iterator():
         try:
-            # Yield 64KB chunks for fast initial video header delivery and low latency
-            async for chunk in resp.aiter_bytes(chunk_size=65536):
+            # Yield 256KB chunks for smoother high-bitrate video delivery
+            async for chunk in resp.aiter_bytes(chunk_size=262144):
                 yield chunk
         except Exception:
             pass
@@ -3454,7 +3467,14 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 pass
             return app_cache.get(f"card:{sid}") or None
 
-        streams_fut = loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=se, episode=ep, detail_path=detail_path, client_ip=client_ip))
+        # Fast path: if cached card/details already shows this is a TV series and se/ep=0, start directly at S1E1
+        init_se, init_ep = se, ep
+        if init_se == 0 and init_ep == 0:
+            known_meta = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}")
+            if known_meta and (known_meta.get("subject_type") == 2 or known_meta.get("type") in ("Series", "TV Series")):
+                init_se, init_ep = 1, 1
+
+        streams_fut = loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=init_se, episode=init_ep, detail_path=detail_path, client_ip=client_ip))
         details_fut = loop.run_in_executor(_bg_executor, lambda: _get_details_with_card_fallback(subject_id))
         streams_res, details_res = await asyncio.gather(streams_fut, details_fut, return_exceptions=True)
 
@@ -3462,8 +3482,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         details = details_res if isinstance(details_res, dict) else None
 
         # If se=0 and ep=0 returned no streams, check if this subject is a TV series (Season 1 Episode 1)
-        local_se, local_ep = se, ep
-        if not streams and se == 0 and ep == 0:
+        local_se, local_ep = init_se, init_ep
+        if not streams and init_se == 0 and init_ep == 0:
             try:
                 s1_streams = await loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=1, episode=1, detail_path=detail_path, client_ip=client_ip))
                 if s1_streams:
@@ -3833,6 +3853,22 @@ def get_home_curated(response: Response, _bust: Optional[str] = None):
     add_cache_headers(response, max_age=300, stale_while_revalidate=60)
     if _bust:
         app_cache.delete("feed:home_curated")
+        app_cache.delete("feed:home_curated:stale")
+    fresh = app_cache.get("feed:home_curated")
+    if fresh is not None:
+        return fresh
+    stale = app_cache.get("feed:home_curated:stale")
+    if stale is not None:
+        # Serve stale immediately (<5ms) and refresh in background
+        if not app_cache.get("feed:home_curated:refreshing"):
+            app_cache.set("feed:home_curated:refreshing", True, ttl=60)
+            def _bg_refresh():
+                try:
+                    engine.get_curated_feed()
+                finally:
+                    app_cache.delete("feed:home_curated:refreshing")
+            _bg_executor.submit(_bg_refresh)
+        return stale
     return engine.get_curated_feed()
 
 @admin_router.post("/deploy")
@@ -4742,6 +4778,10 @@ def get_ads_banner_html():
   </a>
 </body>
 </html>"""
+
+@app.on_event("startup")
+def _warm_feed_on_startup():
+    _bg_executor.submit(lambda: engine.get_curated_feed())
     return HTMLResponse(content=html)
 
 if __name__ == "__main__":

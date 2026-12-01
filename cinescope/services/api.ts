@@ -118,8 +118,20 @@ const get = async <T>(path: string, retries = 3, timeoutMs = 15000): Promise<T> 
   throw lastErr;
 };
 
+let _inflightFeedPromise: Promise<Feed> | null = null;
+
 export const api = {
-  feed: () => get<Feed>('/api/feed'),
+  feed: () => {
+    if (_inflightFeedPromise) return _inflightFeedPromise;
+    _inflightFeedPromise = get<Feed>('/api/feed').finally(() => {
+      _inflightFeedPromise = null;
+    });
+    return _inflightFeedPromise;
+  },
+
+  prefetchFeed: () => {
+    api.feed().catch(() => {});
+  },
 
   search: (query: string) =>
     get<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(query)}`),

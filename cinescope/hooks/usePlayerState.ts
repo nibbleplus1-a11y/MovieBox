@@ -59,13 +59,13 @@ export const sanitizeReferer = (raw?: string): string => {
   return raw;
 };
 
-/** Pick best mobile-friendly MP4 stream (prefer 1080p H.264 -> 1080p -> 720p -> others) */
+/** Pick best mobile-friendly MP4 stream (prefer 1080p H.264 <= 1.5GB -> 720p H.264 -> 1080p -> 720p -> 480p -> others) */
 export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
   const isH264 = (s: StreamSource) => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
   return (
-    streams.find(s => s.quality === '1080p' && isH264(s)) ||
-    streams.find(s => s.quality === '1080p') ||
+    streams.find(s => s.quality === '1080p' && isH264(s) && (!s.size_mb || s.size_mb <= 1500)) ||
     streams.find(s => s.quality === '720p' && isH264(s)) ||
+    streams.find(s => s.quality === '1080p') ||
     streams.find(s => s.quality === '720p') ||
     streams.find(s => s.quality === '480p') ||
     streams[0]
@@ -751,6 +751,28 @@ export function usePlayerState() {
             }
             break;
           }
+          case 'buffer_stall': {
+            // Auto step-down quality if current stream is buffering for >9s
+            const cur = activeStreamRef.current;
+            if (cur) {
+              const curQ = cur.quality_value || 1080;
+              const lower = playableStreamsRef.current.find(
+                s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
+              );
+              if (lower) {
+                failedStreamUrlsRef.current.add(cur.url);
+                const ref = sanitizeReferer(lower.headers?.Referer);
+                const useProxy = streamUrlRef.current.includes('/api/proxy/stream');
+                const nextUrl = useProxy ? api.proxyUrl(lower.url, ref) : lower.url;
+                activeStreamRef.current = lower;
+                streamUrlRef.current = nextUrl;
+                setActiveStream(lower);
+                setStreamReferer(ref);
+                setStreamUrl(nextUrl);
+              }
+            }
+            break;
+          }
           case 'cdn_fallback':
           case 'error': {
             if (msg.type === 'error') {
@@ -761,9 +783,16 @@ export function usePlayerState() {
             const curUrl = streamUrlRef.current;
             if (curStream && curUrl && !curUrl.includes('/api/proxy/stream')) {
               console.log('Direct CDN error/stall, failing over to proxy stream');
-              const ref = sanitizeReferer(curStream.headers?.Referer);
-              const pxUrl = api.proxyUrl(curStream.url, ref) + `&subject_id=${encodeURIComponent(currentId)}`;
+              // Prefer 720p/480p when falling back to VPS proxy to prevent proxy buffering
+              const proxyTarget =
+                (curStream.size_mb && curStream.size_mb > 1200
+                  ? playableStreamsRef.current.find(s => s.quality === '720p' || s.quality === '480p')
+                  : null) || curStream;
+              const ref = sanitizeReferer(proxyTarget.headers?.Referer);
+              const pxUrl = api.proxyUrl(proxyTarget.url, ref) + `&subject_id=${encodeURIComponent(currentId)}`;
+              activeStreamRef.current = proxyTarget;
               streamUrlRef.current = pxUrl;
+              setActiveStream(proxyTarget);
               setStreamReferer(ref);
               setStreamUrl(pxUrl);
             } else {

@@ -17,6 +17,7 @@ import DetailScreen from './screens/DetailScreen';
 import PlayerScreen from './screens/PlayerScreen';
 import { UpdateModal } from './components/UpdateModal';
 import { checkForAppUpdate, UpdateInfo } from './services/updateService';
+import { api } from './services/api';
 import { useDownloads } from './services/downloadService';
 import { CONFIG } from './config';
 import { useTVDetect } from './hooks/useTVDetect';
@@ -138,6 +139,9 @@ export default function App() {
   const { isTVDevice } = useTVDetect();
 
   useEffect(() => {
+    // Pre-fetch home feed immediately while splash animation plays
+    api.prefetchFeed();
+
     // Request notification permission on Android 13+ for download progress notifications
     if (Platform.OS === 'android' && Platform.Version >= 33) {
       PermissionsAndroid.request(

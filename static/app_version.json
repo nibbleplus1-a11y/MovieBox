@@ -1,9 +1,9 @@
 {
-  "version": "1.5.2",
-  "version_code": 36,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.2/MovieVerse.apk",
+  "version": "1.5.3",
+  "version_code": 37,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.3/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.2: Fixed Direct Stream 1 playback & proxy failover (resolved GZip video corruption and stale player failover state). Made Detail screen load 5-8x faster with instant optimistic rendering and parallel backend caching. Fixed Detail screen download CONFIG reference.",
+  "changelog": "✨ v1.5.3: Much faster app startup (prefetch during splash + instant stale-while-revalidate feed), 2-4x faster stream loading (early Web CDN exit & direct TV S1E1 start), and smooth zero-buffer streaming with automatic bitrate step-down.",
   "force_update": false
 }

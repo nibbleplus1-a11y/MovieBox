@@ -476,14 +476,29 @@ export const buildPlayerHTML = (
       handleSourceError(v);
     });
 
-    // Startup stall watchdog: if direct CDN hasn't buffered metadata within 6.5s, fail over to proxy
+    // Startup stall watchdog: if direct CDN hasn't buffered metadata within 10s, fail over to proxy
     if (!${isOffline} && !'${videoSrc}'.includes('/api/proxy/stream')) {
       setTimeout(function() {
         if (!hasFallenBackToProxy && v.readyState === 0 && !v.error) {
           handleSourceError(v);
         }
-      }, 6500);
+      }, 10000);
     }
+
+    // Active buffering stall watchdog: if stuck buffering for >9s, notify app to step down quality
+    var bufferStallSecs = 0;
+    var hasEmittedStall = false;
+    setInterval(function() {
+      if (!v.paused && !v.ended && v.readyState > 0 && v.readyState < 3) {
+        bufferStallSecs += 3;
+        if (bufferStallSecs >= 9 && !hasEmittedStall) {
+          hasEmittedStall = true;
+          post({ type: 'buffer_stall' });
+        }
+      } else {
+        bufferStallSecs = 0;
+      }
+    }, 3000);
 
     // Attach stream source AFTER error listener so early HTTP 403/429 errors are never missed
     ${hlsInit}
