@@ -4690,11 +4690,11 @@ def get_ads_banner_html():
   </a>
 </body>
 </html>"""
+    return HTMLResponse(content=html)
 
 @app.on_event("startup")
 def _warm_feed_on_startup():
     _bg_executor.submit(lambda: engine.get_curated_feed())
-    return HTMLResponse(content=html)
 
 if __name__ == "__main__":
     import uvicorn
