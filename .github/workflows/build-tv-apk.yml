@@ -61,6 +61,23 @@ jobs:
             --title "MovieVerse Android TV" \
             --notes "Standalone Jetpack Compose Android TV APK (com.movieverse.tv)"
 
+      - name: Deploy TV APK to Oracle Cloud Server
+        env:
+          DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
+          SERVER_URL: ${{ secrets.SERVER_URL }}
+        run: |
+          APK_FILE="${{ steps.find_tv_apk.outputs.apk_path }}"
+          SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
+          BASE_URL="${SERVER_URL:-https://movieverse.click}"
+          echo "Uploading TV APK: $APK_FILE ($(ls -lh $APK_FILE | awk '{print $5}'))"
+          HTTP_STATUS=$(curl -s -o /tmp/tv_upload_response.txt -w "%{http_code}" \
+            -X POST \
+            --data-binary "@$APK_FILE" \
+            "${BASE_URL}/api/admin/upload-tv-apk?secret=${SECRET}" \
+            --max-time 180)
+          echo "HTTP Status: $HTTP_STATUS"
+          cat /tmp/tv_upload_response.txt
+
       - name: Upload TV APK Artifact
         uses: actions/upload-artifact@v4
         with:

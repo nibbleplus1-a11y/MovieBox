@@ -55,7 +55,7 @@ app = FastAPI(
 )
 
 # ── Selective GZip: compress JSON/text/HTML/VTT > 1KB, NEVER touch binary video/image/APK streams ──
-_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/image", "/api/proxy/image", "/download/app")
+_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/image", "/api/proxy/image", "/download/app", "/download/tv")
 
 class SelectiveGZipMiddleware:
     def __init__(self, app, minimum_size: int = 1024):
@@ -283,6 +283,31 @@ def download_apk(request: Request, direct: Optional[int] = None):
         return Response(status_code=302, headers={"Location": cdn_url})
     return RedirectResponse(url=cdn_url, status_code=302)
 
+@app.api_route("/tv.apk", methods=["GET", "HEAD"])
+@app.api_route("/download/tv", methods=["GET", "HEAD"])
+def download_tv_apk(request: Request):
+    tv_apk_path = os.path.join(STATIC_DIR, "movieverse_tv.apk")
+    if os.path.exists(tv_apk_path):
+        file_size = os.path.getsize(tv_apk_path)
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(file_size),
+            "Content-Disposition": 'attachment; filename="MovieVerse-TV.apk"',
+            "Cache-Control": "public, max-age=3600"
+        }
+        if request.method == "HEAD":
+            return Response(status_code=200, headers=headers, media_type="application/vnd.android.package-archive")
+        return FileResponse(
+            tv_apk_path,
+            media_type="application/vnd.android.package-archive",
+            filename="MovieVerse-TV.apk",
+            headers=headers
+        )
+    cdn_url = "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk"
+    if request.method == "HEAD":
+        return Response(status_code=302, headers={"Location": cdn_url})
+    return RedirectResponse(url=cdn_url, status_code=302)
+
 @app.get("/api/app/version")
 @app.head("/api/app/version")
 def get_app_version():
@@ -330,6 +355,27 @@ async def upload_apk(request: Request, x_sha256: Optional[str] = Header(None)):
         "sha256": sha256_hash,
         "path": "/download/app",
         "filename": "MovieVerse.apk"
+    }
+
+@admin_router.post("/upload-tv-apk")
+async def upload_tv_apk(request: Request, x_sha256: Optional[str] = Header(None)):
+    body = await request.body()
+    if len(body) < 100 * 1024 or len(body) > 200 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Invalid TV APK file size")
+    if not body.startswith(b"PK\x03\x04"):
+        raise HTTPException(status_code=400, detail="Uploaded file is not a valid APK/ZIP archive")
+    sha256_hash = hashlib.sha256(body).hexdigest()
+    if x_sha256 and x_sha256.lower() != sha256_hash.lower():
+        raise HTTPException(status_code=400, detail="SHA-256 checksum mismatch")
+    with _file_state_lock:
+        with open(os.path.join(STATIC_DIR, "movieverse_tv.apk"), "wb") as f:
+            f.write(body)
+    return {
+        "status": "success",
+        "size": len(body),
+        "sha256": sha256_hash,
+        "path": "/download/tv",
+        "filename": "MovieVerse-TV.apk"
     }
 
 @admin_router.post("/report-log")
