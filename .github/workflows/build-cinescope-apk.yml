@@ -127,7 +127,7 @@ jobs:
         run: |
           APK_FILE="${{ steps.find_apk.outputs.apk_path }}"
           SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
-          BASE_URL="${SERVER_URL:-https://movieverse.click}"
+          BASE_URL="${SERVER_URL:-http://137.23.40.164}"
           VERSION=$(node -e "console.log(require('./cinescope/app.json').expo.version)")
           BUILD_CODE=$(node -e "console.log(require('./cinescope/app.json').expo.android.versionCode)")
           CDN_URL="https://github.com/${{ github.repository }}/releases/download/v${VERSION}/MovieVerse.apk"
@@ -154,7 +154,7 @@ jobs:
           SERVER_URL: ${{ secrets.SERVER_URL }}
         run: |
           SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
-          BASE_URL="${SERVER_URL:-https://movieverse.click}"
+          BASE_URL="${SERVER_URL:-http://137.23.40.164}"
           echo "=== GRADLE FAILURE LOG (last 150 lines) ==="
           tail -n 150 gradle_build.log || true
           curl -s -X POST --data-binary "@gradle_build.log" \

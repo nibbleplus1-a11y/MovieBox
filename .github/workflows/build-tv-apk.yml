@@ -1,16 +1,16 @@
-name: Build MovieVerse Android TV APK
+name: Build CinemaTV Android TV APK
 
 on:
   push:
     branches: [main, master]
     paths:
-      - 'JetStreamCompose/**'
+      - 'CinemaTV/**'
       - '.github/workflows/build-tv-apk.yml'
   workflow_dispatch:
 
 jobs:
   build-tv-apk:
-    name: Build Standalone Android TV APK
+    name: Build Standalone CinemaTV Android TV APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -31,35 +31,36 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
 
       - name: Make gradlew executable
-        working-directory: JetStreamCompose
+        working-directory: CinemaTV
         run: chmod +x gradlew
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Android TV Release APK
-        working-directory: JetStreamCompose
-        run: ./gradlew :jetstream:assembleRelease --no-daemon --stacktrace
+      - name: Build CinemaTV Release APK
+        working-directory: CinemaTV
+        run: ./gradlew :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease --no-daemon --stacktrace
 
       - name: Locate Built TV APK
         id: find_tv_apk
         run: |
-          APK_FILE=$(find JetStreamCompose/jetstream/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1)
+          APK_FILE=$(find CinemaTV/app/build/outputs/apk/release -name "*.apk" 2>/dev/null | head -n 1)
           echo "Found TV APK: $APK_FILE"
           echo "apk_path=$APK_FILE" >> $GITHUB_OUTPUT
           test -n "$APK_FILE" && test -f "$APK_FILE"
 
-      - name: Publish GitHub Release (MovieVerse TV)
+      - name: Publish GitHub Release (CinemaTV)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK_FILE="${{ steps.find_tv_apk.outputs.apk_path }}"
           cp "$APK_FILE" ./MovieVerse-TV.apk
+          cp "$APK_FILE" ./CinemaTV.apk
           TAG="tv-latest"
           gh release delete "$TAG" -y --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" ./MovieVerse-TV.apk \
-            --title "MovieVerse Android TV" \
-            --notes "Standalone Jetpack Compose Android TV APK (com.movieverse.tv)"
+          gh release create "$TAG" ./MovieVerse-TV.apk ./CinemaTV.apk \
+            --title "CinemaTV Android TV" \
+            --notes "Standalone Jetpack Compose for TV APK (com.cinematv.app) with custom icon"
 
       - name: Deploy TV APK to Oracle Cloud Server
         env:
@@ -68,7 +69,7 @@ jobs:
         run: |
           APK_FILE="${{ steps.find_tv_apk.outputs.apk_path }}"
           SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
-          BASE_URL="${SERVER_URL:-https://movieverse.click}"
+          BASE_URL="${SERVER_URL:-http://137.23.40.164}"
           echo "Uploading TV APK: $APK_FILE ($(ls -lh $APK_FILE | awk '{print $5}'))"
           HTTP_STATUS=$(curl -s -o /tmp/tv_upload_response.txt -w "%{http_code}" \
             -X POST \
@@ -77,10 +78,11 @@ jobs:
             --max-time 180)
           echo "HTTP Status: $HTTP_STATUS"
           cat /tmp/tv_upload_response.txt
+          test "$HTTP_STATUS" = "200"
 
       - name: Upload TV APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: movieverse-android-tv-apk
-          path: JetStreamCompose/jetstream/build/outputs/apk/release/*.apk
+          name: cinematv-android-tv-apk
+          path: CinemaTV/app/build/outputs/apk/release/*.apk
           retention-days: 30

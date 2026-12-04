@@ -1,0 +1,583 @@
+package com.cinematv.app.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.OutlinedButtonDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.SurfaceDefaults
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import com.cinematv.app.data.model.CinemaItem
+import com.cinematv.app.data.model.CinemaShelf
+import com.cinematv.app.ui.theme.CinemaColors
+
+enum class TopDestination(val route: String, val label: String, val icon: ImageVector) {
+    Home("home", "Home", Icons.Rounded.Home),
+    Search("search", "Search", Icons.Rounded.Search),
+    Movies("movies", "Movies", Icons.Rounded.Movie),
+    Series("series", "TV Shows", Icons.Rounded.Tv),
+    Watchlist("watchlist", "My List", Icons.Rounded.Bookmark),
+}
+
+@Composable
+fun CinemaNavRail(
+    currentRoute: String,
+    onNavigate: (TopDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var railExpanded by remember { mutableStateOf(false) }
+    val railWidth by animateDpAsState(
+        targetValue = if (railExpanded) 190.dp else 72.dp,
+        animationSpec = tween(200),
+        label = "railWidth"
+    )
+
+    Column(
+        modifier = modifier
+            .width(railWidth)
+            .fillMaxHeight()
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xF506080D),
+                        Color(0xE0090E18),
+                        Color(0x0006080D)
+                    )
+                )
+            )
+            .onFocusChanged { railExpanded = it.hasFocus }
+            .padding(vertical = 28.dp, horizontal = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Brand Header
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(CinemaColors.PrimeBlue, Color(0xFF0284C7))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (railExpanded) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "CINEMATV",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.2.sp
+                    ),
+                    color = CinemaColors.TextPrimary,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Nav Items
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TopDestination.entries.forEach { dest ->
+                val selected = currentRoute == dest.route
+                var isFocused by remember { mutableStateOf(false) }
+                val bgColor by animateColorAsState(
+                    targetValue = when {
+                        isFocused -> CinemaColors.PrimeBlue
+                        selected -> Color(0x2E00A8E1)
+                        else -> Color.Transparent
+                    },
+                    label = "navItemBg"
+                )
+                val contentColor = when {
+                    isFocused -> Color(0xFF031018)
+                    selected -> CinemaColors.ElectricCyan
+                    else -> CinemaColors.TextSecondary
+                }
+
+                Surface(
+                    onClick = { onNavigate(dest) },
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = bgColor,
+                        focusedContainerColor = CinemaColors.PrimeBlue,
+                        contentColor = contentColor,
+                        focusedContentColor = Color(0xFF031018)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .onFocusChanged { isFocused = it.isFocused }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = dest.icon,
+                            contentDescription = dest.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (railExpanded) {
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = dest.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 14.sp),
+                                color = contentColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+fun HeroBanner(
+    item: CinemaItem,
+    onWatchNow: (CinemaItem) -> Unit,
+    onDetails: (CinemaItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(370.dp)
+    ) {
+        AsyncImage(
+            model = item.backdropUrl,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Cinematic Prime-style multi-stop gradients
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            CinemaColors.ObsidianBg.copy(alpha = 0.96f),
+                            CinemaColors.ObsidianBg.copy(alpha = 0.72f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            CinemaColors.ObsidianBg.copy(alpha = 0.35f),
+                            CinemaColors.ObsidianBg
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 40.dp, bottom = 28.dp, end = 48.dp)
+                .fillMaxWidth(0.62f)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaColors.PrimeBlue.copy(alpha = 0.22f))
+                        .border(1.dp, CinemaColors.ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (item.isSeries) "FEATURED SERIES" else "FEATURED FILM",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                        color = CinemaColors.ElectricCyan
+                    )
+                }
+                if (item.rating.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = CinemaColors.GoldAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = item.rating,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.GoldAccent
+                        )
+                    }
+                }
+                if (item.year.isNotBlank()) {
+                    Text(
+                        text = item.year,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CinemaColors.TextSecondary
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.displaySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (item.genre.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = item.genre,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = CinemaColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Button(
+                    onClick = { onWatchNow(item) },
+                    colors = ButtonDefaults.colors(
+                        containerColor = CinemaColors.TextPrimary,
+                        contentColor = CinemaColors.ObsidianBg,
+                        focusedContainerColor = CinemaColors.PrimeBlue,
+                        focusedContentColor = Color.White
+                    ),
+                    shape = ButtonDefaults.shape(RoundedCornerShape(10.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (item.progressRatio > 0.02f) "Resume" else "Watch Now",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onDetails(item) },
+                    colors = OutlinedButtonDefaults.colors(
+                        containerColor = Color(0x55141C2B),
+                        contentColor = CinemaColors.TextPrimary,
+                        focusedContainerColor = Color(0xAA1E293B),
+                        focusedContentColor = CinemaColors.ElectricCyan
+                    ),
+                    border = OutlinedButtonDefaults.border(
+                        border = Border(BorderStroke(1.dp, CinemaColors.GlassBorder)),
+                        focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan))
+                    ),
+                    shape = OutlinedButtonDefaults.shape(RoundedCornerShape(10.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("More Details", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CinemaShelfRow(
+    shelf: CinemaShelf,
+    onItemClick: (CinemaItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(start = 40.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(CircleShape)
+                    .background(CinemaColors.PrimeBlue)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = shelf.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = CinemaColors.TextPrimary
+            )
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 40.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            items(shelf.items, key = { "${shelf.id}_${it.id}" }) { item ->
+                CinemaPosterCard(
+                    item = item,
+                    onClick = { onItemClick(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CinemaPosterCard(
+    item: CinemaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.07f else 1.0f,
+        animationSpec = tween(160),
+        label = "cardScale"
+    )
+
+    Column(
+        modifier = modifier
+            .width(146.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    ) {
+        Card(
+            onClick = onClick,
+            shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
+            border = CardDefaults.border(
+                border = Border(BorderStroke(1.dp, Color(0x18FFFFFF))),
+                focusedBorder = Border(BorderStroke(2.5.dp, CinemaColors.ElectricCyan))
+            ),
+            colors = CardDefaults.colors(containerColor = CinemaColors.ElevatedCard),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .onFocusChanged { isFocused = it.isFocused }
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Top-right rating pill
+                if (item.rating.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC06080D))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = CinemaColors.GoldAccent,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = item.rating,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
+                            color = Color.White
+                        )
+                    }
+                }
+
+                // Bottom progress bar for Continue Watching
+                if (item.progressRatio > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color(0x66000000))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(item.progressRatio.coerceIn(0.03f, 1f))
+                                .background(CinemaColors.PrimeBlue)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = if (isFocused) CinemaColors.TextPrimary else CinemaColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun CinemaLoadingView(message: String = "Loading CinemaTV…") {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinemaColors.ObsidianBg),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(CinemaColors.PrimeBlue.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = CinemaColors.ElectricCyan,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.titleMedium,
+                color = CinemaColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+fun CinemaErrorView(
+    message: String,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinemaColors.ObsidianBg),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.titleMedium,
+                color = CinemaColors.TextSecondary
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.colors(
+                    containerColor = CinemaColors.PrimeBlue,
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Try Again")
+            }
+        }
+    }
+}
