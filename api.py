@@ -2994,7 +2994,15 @@ def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, p
             results = _search_cinemeta_fallback(q, safe_per_page)
         else:
             q_lower = q.strip().lower()
-            has_relevant = any(q_lower in (r.get("title") or "").lower() for r in results)
+            _music_kw = ("8d audio", "full video", "music video", "lyric", "official audio", "official mv", "ambient music", "video song", "audio song")
+            def _is_relevant_video(r):
+                if r.get("subject_type") == 6:
+                    return False
+                t_low = (r.get("title") or "").lower()
+                if any(k in t_low for k in _music_kw):
+                    return False
+                return q_lower in t_low
+            has_relevant = any(_is_relevant_video(r) for r in results)
             if not has_relevant:
                 cm_results = _search_cinemeta_fallback(q, safe_per_page)
                 if cm_results:
@@ -3019,7 +3027,13 @@ def search_suggest(q: str = Query(..., min_length=1)):
         real_results = _search_cinemeta_fallback(q, 8)
     else:
         q_lower = q.strip().lower()
-        if not any(q_lower in (item.get("title") or "").lower() for item in real_results):
+        _music_kw = ("8d audio", "full video", "music video", "lyric", "official audio", "official mv", "ambient music", "video song", "audio song")
+        def _is_rel_sug(item):
+            if item.get("subject_type") == 6:
+                return False
+            t_low = (item.get("title") or "").lower()
+            return not any(k in t_low for k in _music_kw) and (q_lower in t_low)
+        if not any(_is_rel_sug(item) for item in real_results):
             cm = _search_cinemeta_fallback(q, 8)
             if cm:
                 real_results = cm + real_results
