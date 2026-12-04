@@ -1,0 +1,25 @@
+package com.cinematv.app.data.remote
+
+import com.cinematv.app.data.model.AdConfigDto
+
+object TvAdManager {
+    private var cachedConfig: AdConfigDto? = null
+    private var lastPrerollAtMs: Long = 0L
+
+    suspend fun getConfig(api: CinemaApiService = CinemaApiService.create()): AdConfigDto {
+        cachedConfig?.let { return it }
+        val fetched = runCatching { api.getAdConfig() }.getOrElse { AdConfigDto() }
+        cachedConfig = fetched
+        return fetched
+    }
+
+    fun shouldShowPreroll(config: AdConfigDto): Boolean {
+        if (!config.enabled || !config.videoPreroll.enabled) return false
+        val cooldownMs = (config.monetag.prerollCooldownSeconds.coerceAtLeast(60)) * 1000L
+        return (System.currentTimeMillis() - lastPrerollAtMs) >= cooldownMs
+    }
+
+    fun markPrerollShown() {
+        lastPrerollAtMs = System.currentTimeMillis()
+    }
+}

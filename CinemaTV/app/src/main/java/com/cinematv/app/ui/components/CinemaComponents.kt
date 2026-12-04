@@ -43,6 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -135,7 +138,7 @@ fun CinemaNavRail(
             if (railExpanded) {
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "CINEMATV",
+                    text = "MOVIEVERSE",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.2.sp
@@ -214,7 +217,8 @@ fun HeroBanner(
     item: CinemaItem,
     onWatchNow: (CinemaItem) -> Unit,
     onDetails: (CinemaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    watchNowFocusRequester: FocusRequester? = null
 ) {
     Box(
         modifier = modifier
@@ -329,6 +333,11 @@ fun HeroBanner(
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Button(
                     onClick = { onWatchNow(item) },
+                    modifier = if (watchNowFocusRequester != null) {
+                        Modifier.focusRequester(watchNowFocusRequester)
+                    } else {
+                        Modifier
+                    },
                     colors = ButtonDefaults.colors(
                         containerColor = CinemaColors.TextPrimary,
                         contentColor = CinemaColors.ObsidianBg,
@@ -380,7 +389,8 @@ fun HeroBanner(
 fun CinemaShelfRow(
     shelf: CinemaShelf,
     onItemClick: (CinemaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    firstItemFocusRequester: FocusRequester? = null
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -403,13 +413,18 @@ fun CinemaShelfRow(
         }
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 40.dp),
+            contentPadding = PaddingValues(horizontal = 40.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(shelf.items, key = { "${shelf.id}_${it.id}" }) { item ->
+            itemsIndexed(shelf.items, key = { _, it -> "${shelf.id}_${it.id}" }) { index, item ->
                 CinemaPosterCard(
                     item = item,
-                    onClick = { onItemClick(item) }
+                    onClick = { onItemClick(item) },
+                    modifier = if (index == 0 && firstItemFocusRequester != null) {
+                        Modifier.focusRequester(firstItemFocusRequester)
+                    } else {
+                        Modifier
+                    }
                 )
             }
         }
@@ -517,7 +532,7 @@ fun CinemaPosterCard(
 }
 
 @Composable
-fun CinemaLoadingView(message: String = "Loading CinemaTV…") {
+fun CinemaLoadingView(message: String = "Loading MovieVerse…") {
     Box(
         modifier = Modifier
             .fillMaxSize()

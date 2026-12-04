@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.cinematv.app.data.model.CinemaItem
@@ -57,6 +58,14 @@ fun HomeScreen(
         return
     }
 
+    val heroWatchFocus = remember { FocusRequester() }
+    LaunchedEffect(state.heroItems.isNotEmpty()) {
+        if (state.heroItems.isNotEmpty()) {
+            delay(100L)
+            runCatching { heroWatchFocus.requestFocus() }
+        }
+    }
+
     var heroIndex by remember(state.heroItems.size) { mutableIntStateOf(0) }
     LaunchedEffect(state.heroItems) {
         if (state.heroItems.size > 1) {
@@ -82,6 +91,7 @@ fun HomeScreen(
                         item = activeHero,
                         onWatchNow = onWatchNow,
                         onDetails = onItemClick,
+                        watchNowFocusRequester = heroWatchFocus,
                     )
                     if (state.heroItems.size > 1) {
                         Row(
@@ -112,7 +122,7 @@ fun HomeScreen(
             item(key = "top_spacer") {
                 Spacer(modifier = Modifier.height(24.dp))
                 Text(
-                    text = "CinemaTV",
+                    text = "MovieVerse",
                     color = CinemaColors.TextPrimary,
                     modifier = Modifier.padding(horizontal = 40.dp),
                 )

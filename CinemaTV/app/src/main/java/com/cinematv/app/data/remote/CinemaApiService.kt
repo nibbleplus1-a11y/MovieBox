@@ -1,5 +1,6 @@
 package com.cinematv.app.data.remote
 
+import com.cinematv.app.data.model.AdConfigDto
 import com.cinematv.app.data.model.CaptionsResponseDto
 import com.cinematv.app.data.model.DetailResponseDto
 import com.cinematv.app.data.model.EpisodesResponseDto
@@ -42,6 +43,9 @@ interface CinemaApiService {
         @Query("se") season: Int = 0,
         @Query("ep") episode: Int = 0
     ): CaptionsResponseDto
+
+    @GET("api/ads/config")
+    suspend fun getAdConfig(): AdConfigDto
 
     companion object {
         const val BASE_URL = "https://movieverse.click/"

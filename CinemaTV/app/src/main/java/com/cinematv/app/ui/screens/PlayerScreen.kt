@@ -34,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.cinematv.app.data.remote.CinemaApiService
+import com.cinematv.app.data.remote.TvAdManager
 import com.cinematv.app.ui.components.CinemaErrorView
 import com.cinematv.app.ui.components.CinemaLoadingView
 import com.cinematv.app.ui.theme.CinemaColors
@@ -104,7 +106,20 @@ fun PlayerScreen(
     var interactionTick by remember { mutableLongStateOf(0L) }
     val playPauseFocus = remember { FocusRequester() }
 
+    // Sponsor pre-roll state (non-blocking: ExoPlayer buffers underneath)
+    var showPreroll by remember { mutableStateOf(false) }
+    var prerollSecondsLeft by remember { mutableIntStateOf(5) }
+    var sponsorName by remember { mutableStateOf("MovieVerse Sponsor") }
+    val skipAdFocus = remember { FocusRequester() }
+
     LaunchedEffect(subjectId, season, episode) {
+        val adCfg = TvAdManager.getConfig()
+        if (TvAdManager.shouldShowPreroll(adCfg)) {
+            TvAdManager.markPrerollShown()
+            sponsorName = adCfg.videoPreroll.sponsorName.ifBlank { "MovieVerse Sponsor" }
+            prerollSecondsLeft = adCfg.videoPreroll.durationSeconds.coerceIn(3, 10)
+            showPreroll = true
+        }
         viewModel.loadStream(
             subjectId = subjectId,
             title = title,
@@ -114,6 +129,18 @@ fun PlayerScreen(
             episode = episode,
             detailPath = detailPath,
         )
+    }
+
+    LaunchedEffect(showPreroll) {
+        if (showPreroll) {
+            runCatching { skipAdFocus.requestFocus() }
+            while (prerollSecondsLeft > 0) {
+                delay(1000L)
+                prerollSecondsLeft--
+            }
+            delay(1500L)
+            showPreroll = false
+        }
     }
 
     val okHttpClient = remember {
@@ -194,7 +221,14 @@ fun PlayerScreen(
         if (restorePos > 0L) {
             exoPlayer.seekTo(restorePos)
         }
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = !showPreroll
+    }
+
+    LaunchedEffect(showPreroll) {
+        if (!showPreroll && state.activeStream != null && !exoPlayer.isPlaying) {
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        }
     }
 
     LaunchedEffect(exoPlayer) {
@@ -295,8 +329,59 @@ fun PlayerScreen(
             )
         }
 
+        if (showPreroll) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.94f))
+                    .padding(48.dp),
+            ) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "SPONSORED",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaColors.GoldAccent,
+                    )
+                    Text(
+                        text = sponsorName,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = CinemaColors.TextPrimary,
+                    )
+                    Text(
+                        text = "Your 1080p stream is buffering in the background…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = CinemaColors.TextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
+                        enabled = prerollSecondsLeft <= 0,
+                        modifier = Modifier.focusRequester(skipAdFocus),
+                        colors = ButtonDefaults.colors(
+                            containerColor = CinemaColors.PrimeBlue,
+                            contentColor = Color.White,
+                            focusedContainerColor = CinemaColors.ElectricCyan,
+                            focusedContentColor = CinemaColors.ObsidianBg,
+                            disabledContainerColor = CinemaColors.ElevatedCard,
+                            disabledContentColor = CinemaColors.TextMuted,
+                        ),
+                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    ) {
+                        Text(
+                            if (prerollSecondsLeft > 0) "Skip Ad in ${prerollSecondsLeft}s"
+                            else "Skip Ad →"
+                        )
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(
-            visible = showControls && state.error == null,
+            visible = showControls && state.error == null && !showPreroll,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {

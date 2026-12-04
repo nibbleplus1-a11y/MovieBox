@@ -12,14 +12,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -35,6 +39,14 @@ fun WatchlistScreen(
     onItemClick: (CinemaItem) -> Unit,
 ) {
     val items by viewModel.items.collectAsState()
+
+    val firstItemFocus = remember { FocusRequester() }
+    LaunchedEffect(items.isNotEmpty()) {
+        if (items.isNotEmpty()) {
+            kotlinx.coroutines.delay(100L)
+            runCatching { firstItemFocus.requestFocus() }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -59,7 +71,15 @@ fun WatchlistScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val firstItemFocus = remember { FocusRequester() }
+    LaunchedEffect(items.isNotEmpty()) {
+        if (items.isNotEmpty()) {
+            kotlinx.coroutines.delay(100L)
+            runCatching { firstItemFocus.requestFocus() }
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Rounded.BookmarkBorder,
                         contentDescription = null,
@@ -87,10 +107,11 @@ fun WatchlistScreen(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                items(items, key = { it.id }) { item ->
+                itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                     CinemaPosterCard(
                         item = item,
                         onClick = { onItemClick(item) },
+                        modifier = if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier,
                     )
                 }
             }

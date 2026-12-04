@@ -133,7 +133,7 @@ class SearchViewModel(private val repository: CinemaRepository) : ViewModel() {
         val clean = q.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(query = clean, loading = true, searched = true)
+            _uiState.value = _uiState.value.copy(loading = true, searched = true)
             val res = runCatching { repository.search(clean) }.getOrDefault(emptyList())
             _uiState.value = _uiState.value.copy(loading = false, results = res)
         }

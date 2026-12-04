@@ -190,3 +190,24 @@ data class CaptionDto(
 data class CaptionsResponseDto(
     val captions: List<CaptionDto> = emptyList()
 )
+
+data class MonetagConfigDto(
+    val enabled: Boolean = true,
+    @SerializedName("direct_link") val directLink: String = "",
+    @SerializedName("preroll_enabled") val prerollEnabled: Boolean = true,
+    @SerializedName("preroll_duration_seconds") val prerollDurationSeconds: Int = 5,
+    @SerializedName("preroll_cooldown_seconds") val prerollCooldownSeconds: Int = 180
+)
+
+data class VideoPrerollDto(
+    val enabled: Boolean = true,
+    @SerializedName("duration_seconds") val durationSeconds: Int = 5,
+    @SerializedName("sponsor_name") val sponsorName: String = "MovieVerse Sponsor",
+    @SerializedName("sponsor_url") val sponsorUrl: String = ""
+)
+
+data class AdConfigDto(
+    val enabled: Boolean = true,
+    val monetag: MonetagConfigDto = MonetagConfigDto(),
+    @SerializedName("video_preroll") val videoPreroll: VideoPrerollDto = VideoPrerollDto()
+)

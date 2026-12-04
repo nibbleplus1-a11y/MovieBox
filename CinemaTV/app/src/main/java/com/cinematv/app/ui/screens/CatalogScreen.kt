@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -50,6 +52,14 @@ fun CatalogScreen(
         return
     }
 
+    val firstCardFocus = remember { FocusRequester() }
+    LaunchedEffect(state.shelves.isNotEmpty()) {
+        if (state.shelves.isNotEmpty()) {
+            kotlinx.coroutines.delay(100L)
+            runCatching { firstCardFocus.requestFocus() }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -73,10 +83,11 @@ fun CatalogScreen(
             }
         }
 
-        items(state.shelves, key = { it.title }) { shelf ->
+        itemsIndexed(state.shelves, key = { _, it -> it.title }) { idx, shelf ->
             CinemaShelfRow(
                 shelf = shelf,
                 onItemClick = onItemClick,
+                firstItemFocusRequester = if (idx == 0) firstCardFocus else null,
             )
         }
     }
