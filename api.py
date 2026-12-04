@@ -2992,6 +2992,14 @@ def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, p
                 r["cover"] = normalize_cover(r["cover"])
         if not results:
             results = _search_cinemeta_fallback(q, safe_per_page)
+        else:
+            q_lower = q.strip().lower()
+            has_relevant = any(q_lower in (r.get("title") or "").lower() for r in results)
+            if not has_relevant:
+                cm_results = _search_cinemeta_fallback(q, safe_per_page)
+                if cm_results:
+                    seen_titles = {((r.get("title") or "").lower(), r.get("subject_id")) for r in cm_results}
+                    results = cm_results + [r for r in results if ((r.get("title") or "").lower(), r.get("subject_id")) not in seen_titles]
         return {"query": q, "page": page, "results": results}
     except Exception as e:
         print(f"[search] engine.search error for '{q}': {e}", flush=True)
@@ -3009,6 +3017,12 @@ def search_suggest(q: str = Query(..., min_length=1)):
         real_results = []
     if not real_results:
         real_results = _search_cinemeta_fallback(q, 8)
+    else:
+        q_lower = q.strip().lower()
+        if not any(q_lower in (item.get("title") or "").lower() for item in real_results):
+            cm = _search_cinemeta_fallback(q, 8)
+            if cm:
+                real_results = cm + real_results
     suggestions = []
     seen_ids = set()
     for item in real_results:
