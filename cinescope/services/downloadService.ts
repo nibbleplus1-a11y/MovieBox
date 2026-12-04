@@ -70,6 +70,9 @@ const NativeDownloader = NativeModules.MovieVerseDownloader as {
   resumeDownload?: (taskId: string) => void;
   getActiveSnapshots?: () => Promise<Record<string, { taskId: string; written: number; total: number; progress: number }>>;
   resolveFilePath?: (contentUri: string, filename: string) => Promise<string>;
+  deleteFile?: (uriOrPath: string, filename: string) => Promise<boolean>;
+  saveSubtitleFile?: (filename: string, content: string) => Promise<string | null>;
+  cleanupUpdateApks?: () => Promise<number>;
 } | undefined;
 
 const useNativeService = Platform.OS === 'android' && !!NativeDownloader;
@@ -310,23 +313,11 @@ class DownloadManager {
     this.tasks.set(taskId, task);
     this.notify();
 
-    // ── Concurrently download subtitle file (.vtt / .srt) if present ────────
+    // ── Concurrently download subtitle file (.vtt) if present ────────────────
     if (subtitleUrl) {
-      // Use a stable filename derived from the movie filename — no timestamp prefix
-      // so it's predictable and can be found even after app restart.
-      const subExt = subtitleUrl.includes('.srt') ? '.srt' : '.vtt';
-      const subBaseName = safeFilename.replace(/\.mp4$/i, '') + subExt;
-      const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
-      const subDestination = `${baseDir.endsWith('/') ? baseDir : baseDir + '/'}movieverse_sub_${subBaseName}`;
-      FileSystem.downloadAsync(subtitleUrl, subDestination)
-        .then(async (res) => {
-          if (res?.uri) {
-            task.subtitlePath = res.uri;
-            await this.persistTasks();
-            this.notify();
-          }
-        })
-        .catch((e) => console.warn('Subtitle download error:', e));
+      this.downloadSubtitleForTask(task, safeFilename, subtitleUrl).catch((e) =>
+        console.warn('Subtitle download error:', e)
+      );
     }
 
     if (useNativeService && NativeDownloader) {
@@ -420,22 +411,70 @@ class DownloadManager {
 
   // ── Cancel / Delete ───────────────────────────────────────────────────────
 
+  private async downloadSubtitleForTask(task: DownloadTask, safeFilename: string, subtitleUrl: string) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(subtitleUrl, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) return;
+
+      let text = await res.text();
+      if (!text || text.trim().length < 10) return;
+      const lower = text.trimStart().toLowerCase();
+      if (lower.startsWith('<!doctype') || lower.startsWith('<html')) return;
+
+      if (!text.trimStart().startsWith('WEBVTT')) {
+        text =
+          'WEBVTT\n\n' +
+          text
+            .replace(/\r\n/g, '\n')
+            .replace(/^\d+\s*$/gm, '')
+            .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
+            .trim();
+      }
+
+      const subFilename = safeFilename.replace(/\.mp4$/i, '') + '.vtt';
+      const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory || '';
+      const subDestination = `${baseDir.endsWith('/') ? baseDir : baseDir + '/'}movieverse_sub_${subFilename}`;
+      await FileSystem.writeAsStringAsync(subDestination, text, { encoding: FileSystem.EncodingType.UTF8 });
+
+      const current = this.tasks.get(task.id) || task;
+      current.subtitlePath = subDestination;
+      await this.persistTasks();
+      this.notify();
+
+      if (useNativeService && NativeDownloader?.saveSubtitleFile) {
+        await NativeDownloader.saveSubtitleFile(subFilename, text).catch(() => null);
+      }
+    } catch (e) {
+      console.warn('Subtitle download error:', e);
+    }
+  }
+
   public cancelDownload(taskId: string) {
+    const current = this.tasks.get(taskId);
     if (useNativeService && NativeDownloader) {
       NativeDownloader.cancelDownload(taskId);
+      if (current && NativeDownloader.deleteFile) {
+        NativeDownloader.deleteFile(current.localUri || '', current.filename).catch(() => {});
+      }
     } else {
       const resumable = this.resumables.get(taskId);
       if (resumable) {
         try { resumable.cancelAsync(); } catch {}
         this.resumables.delete(taskId);
       }
+      if (current?.localUri) {
+        FileSystem.deleteAsync(current.localUri, { idempotent: true }).catch(() => {});
+      }
     }
-    const current = this.tasks.get(taskId);
-    if (current?.localUri && !useNativeService) {
-      FileSystem.deleteAsync(current.localUri, { idempotent: true }).catch(() => {});
+    if (current?.subtitlePath) {
+      FileSystem.deleteAsync(current.subtitlePath, { idempotent: true }).catch(() => {});
     }
     this.tasks.delete(taskId);
     this.notify();
+    this.persistTasks();
   }
 
   public pauseDownload(taskId: string) {
@@ -498,8 +537,15 @@ class DownloadManager {
 
   public async deleteDownload(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
-    if (task?.localUri && !useNativeService) {
-      try { await FileSystem.deleteAsync(task.localUri, { idempotent: true }); } catch {}
+    if (task) {
+      if (useNativeService && NativeDownloader?.deleteFile) {
+        try { await NativeDownloader.deleteFile(task.localUri || '', task.filename); } catch {}
+      } else if (task.localUri) {
+        try { await FileSystem.deleteAsync(task.localUri, { idempotent: true }); } catch {}
+      }
+      if (task.subtitlePath) {
+        try { await FileSystem.deleteAsync(task.subtitlePath, { idempotent: true }); } catch {}
+      }
     }
     this.tasks.delete(taskId);
     this.notify();

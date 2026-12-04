@@ -16,7 +16,7 @@ import SettingsScreen from './screens/SettingsScreen';
 import DetailScreen from './screens/DetailScreen';
 import PlayerScreen from './screens/PlayerScreen';
 import { UpdateModal } from './components/UpdateModal';
-import { checkForAppUpdate, UpdateInfo } from './services/updateService';
+import { checkForAppUpdate, cleanupUpdateInstallers, UpdateInfo } from './services/updateService';
 import { api } from './services/api';
 import { useDownloads } from './services/downloadService';
 import { CONFIG } from './config';
@@ -134,6 +134,9 @@ export default function App() {
   const { isTVDevice } = useTVDetect();
 
   useEffect(() => {
+    // Clean up any leftover APK installers from previous in-app updates
+    cleanupUpdateInstallers();
+
     // Pre-fetch home feed immediately while splash animation plays
     api.prefetchFeed();
 
@@ -157,6 +160,7 @@ export default function App() {
     // Also check when app comes back to foreground
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        cleanupUpdateInstallers();
         runUpdateCheck();
       }
     });

@@ -1,9 +1,9 @@
 {
-  "version": "1.5.5",
-  "version_code": 39,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.5/MovieVerse.apk",
+  "version": "1.5.6",
+  "version_code": 40,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.6/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.5: Removed CineCoins system for a cleaner home & player experience. Removed third-party backup servers — exclusively uses fast Server 1 Direct CDN.",
+  "changelog": "✨ v1.5.6: Fixed offline subtitle downloads, real device file deletion for removed downloads, automatic cleanup of in-app update APK installers, and faster web/stream loading.",
   "force_update": false
 }

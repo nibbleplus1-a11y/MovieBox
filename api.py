@@ -3481,13 +3481,13 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if cached_unified and len(cached_unified) > len(dubs):
                     dubs = cached_unified
                 elif not details or not details.get("dubs"):
-                    try:
+                    cached_unified = app_cache.get(f"unified_dubs:{subject_id}")
+                    if cached_unified and len(cached_unified) > len(dubs):
+                        dubs = cached_unified
+                    else:
+                        # Warm audio dubs in background so /api/stream never blocks playback startup
                         d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
-                        discovered = engine.discover_all_audio_versions(subject_id, data=details, detail_path=d_path)
-                        if discovered and len(discovered) > len(dubs):
-                            dubs = discovered
-                    except Exception:
-                        pass
+                        _bg_executor.submit(engine.discover_all_audio_versions, subject_id, details, d_path)
             title = details.get("title") if details else None
             cover = details.get("cover") if details else None
             is_coming_soon = bool(details and details.get("coming_soon") and len(streams) == 0)

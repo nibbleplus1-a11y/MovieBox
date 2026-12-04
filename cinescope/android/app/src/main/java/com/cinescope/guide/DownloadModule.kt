@@ -211,6 +211,140 @@ class DownloadModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun deleteFile(uriOrPath: String, filename: String, promise: Promise) {
+        var deletedAny = false
+        try {
+            // 1. Delete via content:// URI if provided
+            if (uriOrPath.startsWith("content://")) {
+                try {
+                    val rows = reactContext.contentResolver.delete(android.net.Uri.parse(uriOrPath), null, null)
+                    if (rows > 0) deletedAny = true
+                } catch (_: Exception) {}
+            } else if (uriOrPath.startsWith("file://") || uriOrPath.startsWith("/")) {
+                val path = uriOrPath.removePrefix("file://")
+                val f = java.io.File(path)
+                if (f.exists() && f.delete()) deletedAny = true
+            }
+
+            // 2. Delete from MediaStore Downloads by DISPLAY_NAME (handles Android 10+ scoped storage)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && filename.isNotBlank()) {
+                try {
+                    val sel = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+                    val args = arrayOf(filename)
+                    val rows = reactContext.contentResolver.delete(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        sel,
+                        args
+                    )
+                    if (rows > 0) deletedAny = true
+                } catch (_: Exception) {}
+            }
+
+            // 3. Delete direct file in public Download/movieverse/ and matching subtitle files
+            if (filename.isNotBlank()) {
+                val fileDir = java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                    "movieverse"
+                )
+                val target = java.io.File(fileDir, filename)
+                if (target.exists() && target.delete()) deletedAny = true
+
+                val baseName = filename.substringBeforeLast('.')
+                listOf("$baseName.vtt", "$baseName.srt").forEach { subName ->
+                    val subFile = java.io.File(fileDir, subName)
+                    if (subFile.exists()) subFile.delete()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        try {
+                            reactContext.contentResolver.delete(
+                                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                                arrayOf(subName)
+                            )
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        promise.resolve(deletedAny)
+    }
+
+    @ReactMethod
+    fun saveSubtitleFile(filename: String, content: String, promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = reactContext.contentResolver
+                try {
+                    resolver.delete(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                        arrayOf(filename)
+                    )
+                } catch (_: Exception) {}
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, filename)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/vtt")
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/movieverse")
+                }
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { os ->
+                        os.write(content.toByteArray(Charsets.UTF_8))
+                    }
+                    promise.resolve(uri.toString())
+                    return
+                }
+            } else {
+                val fileDir = java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                    "movieverse"
+                )
+                if (!fileDir.exists()) fileDir.mkdirs()
+                val file = java.io.File(fileDir, filename)
+                file.writeText(content, Charsets.UTF_8)
+                promise.resolve("file://${file.absolutePath}")
+                return
+            }
+        } catch (_: Exception) {}
+        promise.resolve(null)
+    }
+
+    @ReactMethod
+    fun cleanupUpdateApks(promise: Promise) {
+        var count = 0
+        try {
+            // 1. Clean MediaStore MovieVerse_Update*.apk
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    count += reactContext.contentResolver.delete(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                        arrayOf("MovieVerse_Update%.apk")
+                    )
+                } catch (_: Exception) {}
+            }
+            // 2. Clean Download/movieverse/MovieVerse_Update*.apk
+            val fileDir = java.io.File(
+                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                "movieverse"
+            )
+            fileDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("MovieVerse_Update") && f.name.endsWith(".apk")) {
+                    if (f.delete()) count++
+                }
+            }
+            // 3. Clean app cacheDir and filesDir
+            listOf(reactContext.cacheDir, reactContext.filesDir).forEach { dir ->
+                dir?.listFiles()?.forEach { f ->
+                    if (f.name.startsWith("MovieVerse_Update") && f.name.endsWith(".apk")) {
+                        if (f.delete()) count++
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        promise.resolve(count)
+    }
+
+    @ReactMethod
     fun addListener(eventName: String) { /* Required for RN event emitter */ }
 
     @ReactMethod

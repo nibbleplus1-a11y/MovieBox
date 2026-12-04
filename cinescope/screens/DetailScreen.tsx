@@ -265,12 +265,29 @@ export default function DetailScreen() {
         const dlUrl = api.proxyUrl(targetStream.url, targetStream.headers?.Referer) + `&download=true&filename=${encodeURIComponent(filename)}`;
 
         // Automatically resolve English or top subtitle to download alongside video
-        const capList = capData?.captions || [];
+        const movieYear = detail?.release_date ? String(detail.release_date).slice(0, 4) : undefined;
+        let capList: any[] = capData?.captions || [];
+        if (capList.length === 0) {
+          const onlineRes = await api.onlineSubtitles(movieTitle, movieYear, season, ep).catch(() => null);
+          if (onlineRes?.subtitles?.length) {
+            capList = onlineRes.subtitles.map((s) => ({
+              language: s.language,
+              url: s.proxy_url,
+            }));
+          }
+        }
         const engSub = capList.find((c: any) => (c.language || '').toLowerCase().includes('eng')) || capList[0];
         let subUrl: string | undefined = undefined;
         let subLang: string | undefined = undefined;
         if (engSub?.url) {
-          subUrl = engSub.url.startsWith('http') ? engSub.url : `${CONFIG.APP_URL}${engSub.url}`;
+          const rawUrl = String(engSub.url);
+          if (rawUrl.startsWith('/')) {
+            subUrl = `${CONFIG.APP_URL}${rawUrl}`;
+          } else if (rawUrl.includes('/api/proxy/')) {
+            subUrl = rawUrl;
+          } else {
+            subUrl = `${CONFIG.APP_URL}/api/proxy/caption?url=${encodeURIComponent(rawUrl)}`;
+          }
           subLang = engSub.language || 'English';
         }
 

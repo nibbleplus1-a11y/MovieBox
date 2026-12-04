@@ -157,7 +157,31 @@ const AdEngine = {
 
     // ── Init (called once on page load) ────────────────────────────────────
     async init() {
-        // Nothing to do — engine is stateless and lazy
+        // Run lightweight DOM bait check after page settles to detect adblockers
+        setTimeout(() => {
+            try {
+                const bait = document.createElement('div');
+                bait.className = 'adsbox ad-banner pub_300x250';
+                bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;';
+                document.body.appendChild(bait);
+                requestAnimationFrame(() => {
+                    const blocked = bait.offsetHeight === 0 || getComputedStyle(bait).display === 'none';
+                    bait.remove();
+                    if (blocked) this.onAdBlocked();
+                });
+            } catch {}
+        }, 3500);
+    },
+
+    onAdBlocked() {
+        if (sessionStorage.getItem('mv_adblock_dismissed') || document.getElementById('mvAdblockNotice')) return;
+        const banner = document.createElement('div');
+        banner.id = 'mvAdblockNotice';
+        banner.style.cssText = 'position:fixed;bottom:74px;left:50%;transform:translateX(-50%);z-index:9990;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.4);color:#f8fafc;padding:10px 16px;border-radius:12px;display:flex;align-items:center;gap:12px;max-width:92vw;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.5);';
+        banner.innerHTML = '<span>🛡️ AdBlocker detected — disable it or tap a sponsor to keep 1080p streaming free!</span>' +
+            '<a href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" style="background:#38BDF8;color:#06080D;font-weight:700;padding:5px 10px;border-radius:8px;text-decoration:none;white-space:nowrap;">Support</a>' +
+            '<button type="button" onclick="sessionStorage.setItem(\'mv_adblock_dismissed\',\'1\');this.parentElement.remove();" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>';
+        document.body.appendChild(banner);
     },
 
     // ── Preroll ─────────────────────────────────────────────────────────────
@@ -2681,24 +2705,29 @@ async function tryDirectThenProxy(stream, titleText, seekToTime = 0) {
     // The browser <video> element sends the page URL as Referer, which is NOT whitelisted.
     // So we ALWAYS go through the VPS proxy for hakunaymatata streams.
     // If the proxy fails (expired token → 429), _resolveAndReplayFreshStream fetches new signed URLs.
-    if (directUrl.includes('hakunaymatata.com') || _directStreamFailed) {
+    if (directUrl.includes('hakunaymatata.com')) {
         console.log('[MovieVerse] Routing via proxy (hakunaymatata/CDN requires Referer spoofing)');
         setCinemaVideoSource(proxyUrl, stream, titleText);
 
-        // Install stall detector: if no progress within 12s → check if preloaded; else refresh
+        // Install stall detector: only refresh if truly stalled with 0 progress & not actively downloading
         if (video) {
             let _proxyPlaybackStarted = false;
             const _proxyPlayTimer = setTimeout(() => {
                 if (!_proxyPlaybackStarted && currentPlayingStream === stream) {
                     if (video && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
-                        console.log('[MovieVerse] Video preloaded on progress bar — forcing playback start');
+                        console.log('[MovieVerse] Video preloaded — hiding spinner and starting');
+                        hideBuffering();
                         ensurePlaybackStarted(seekToTime);
                         return;
                     }
-                    console.warn('[MovieVerse] Proxy stream stalled after 12s — refreshing signed URLs');
+                    if (video && video.networkState === 2) {
+                        // Still actively downloading initial moov atom — give it a bit more time
+                        return;
+                    }
+                    console.warn('[MovieVerse] Proxy stream stalled after 18s — refreshing signed URLs');
                     _resolveAndReplayFreshStream(seekToTime);
                 }
-            }, 12000);
+            }, 18000);
 
             const _onProxyProgress = () => {
                 _proxyPlaybackStarted = true;
@@ -3090,15 +3119,41 @@ async function quickPlay(subjectId, title, startTime = 0) {
     const streamEndpoint = `/api/stream/${subjectId}?se=${targetSe}&ep=${targetEp}${detailPath ? '&detail_path=' + encodeURIComponent(detailPath) : ''}`;
 
     try {
-        const [streamRes, captionRes, detailRes] = await Promise.all([
-            fetch(streamEndpoint).then(r => r.json()).catch(() => ({ streams: [] })),
-            fetch(`/api/stream/${subjectId}/captions?se=${targetSe}&ep=${targetEp}`).then(r => r.json()).catch(() => ({ captions: [] })),
-            _fetchDetail(subjectId).catch(() => null)
-        ]);
+        const streamPromise = fetch(streamEndpoint).then(r => r.json()).catch(() => ({ streams: [] }));
+        const captionPromise = fetch(`/api/stream/${subjectId}/captions?se=${targetSe}&ep=${targetEp}`).then(r => r.json()).catch(() => ({ captions: [] }));
+        const detailPromise = _fetchDetail(subjectId).catch(() => null);
 
-        const streamData  = streamRes || { streams: [] };
-        const captionData = captionRes || { captions: [] };
-        const detail      = detailRes || null;
+        // Do NOT block video startup on captions or detail — start as soon as streamEndpoint responds
+        const streamRes = await streamPromise;
+        const captionData = { captions: [] };
+        const detail = _getCachedDetail(subjectId) || null;
+
+        captionPromise.then(cRes => {
+            const caps = (cRes && cRes.captions) ? cRes.captions : [];
+            if (caps.length > 0) {
+                activeCaptionList = caps;
+                try { renderSettingsSubsList(activeCaptionList); } catch {}
+                const eng = caps.find(c => (c.language || '').toLowerCase().includes('eng')) || caps[0];
+                if (eng && eng.url && !currentSelectedCaption) {
+                    currentSelectedCaption = eng.url;
+                    try { changePlayerSubtitle(eng.url); } catch {}
+                }
+            }
+        }).catch(() => {});
+
+        detailPromise.then(dRes => {
+            if (dRes && dRes.title) {
+                _setCachedDetail(subjectId, dRes);
+                activeMediaMeta = dRes;
+                if (dRes.dubs && dRes.dubs.length > (activeDubsList || []).length) {
+                    activeDubsList = dRes.dubs;
+                    currentTitleDubs = dRes.dubs;
+                    try { renderSettingsAudioList(activeDubsList); renderInPlayerAudioPopover(); } catch {}
+                }
+            }
+        }).catch(() => {});
+
+        const streamData = streamRes || { streams: [] };
 
         // Cache fetched detail for fast re-use in openDetailsModal
         if (detail && detail.title) _setCachedDetail(subjectId, detail);
@@ -5803,23 +5858,33 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
         : Promise.resolve(activeMediaMeta);
 
     try {
-        const [streamRes, captionRes, metaRes] = await Promise.all([
-            fetch(streamEndpoint).then(r => r.json()).catch(() => ({ streams: [] })),
-            fetch(`/api/stream/${subjectId}/captions?se=${sNum}&ep=${eNum}`).then(r => r.json()).catch(() => ({ captions: [] })),
-            metaPromise
-        ]);
+        const streamPromise = fetch(streamEndpoint).then(r => r.json()).catch(() => ({ streams: [] }));
+        const captionPromise = fetch(`/api/stream/${subjectId}/captions?se=${sNum}&ep=${eNum}`).then(r => r.json()).catch(() => ({ captions: [] }));
+
+        // Start playback as soon as streamPromise resolves — don't wait for captions/meta/adDonePromise
+        const [streamRes, metaRes] = await Promise.all([streamPromise, metaPromise]);
 
         if (metaRes && metaRes.title) {
             activeMediaMeta = metaRes;
         }
 
-        await adDonePromise;
-        if (loadingState) loadingState.style.display = 'none';
+        captionPromise.then(cRes => {
+            const caps = (cRes && cRes.captions) ? cRes.captions : [];
+            if (caps.length > 0) {
+                activeCaptionList = caps;
+                try { renderSettingsSubsList(activeCaptionList); } catch {}
+                const eng = caps.find(c => (c.language || '').toLowerCase().includes('eng')) || caps[0];
+                if (eng && eng.url && !currentSelectedCaption) {
+                    currentSelectedCaption = eng.url;
+                    try { changePlayerSubtitle(eng.url); } catch {}
+                }
+            }
+        }).catch(() => {});
 
         const rawStreams = streamRes.streams || [];
         const streams = rawStreams.filter(s => !isNoticeStream(s));
         activeStreamList = streams.length > 0 ? streams : rawStreams;
-        activeCaptionList = captionRes.captions || [];
+        activeCaptionList = [];
 
         // Merge dubs from stream + meta, always keep the longest list
         const _epSDubs = streamRes.dubs || [];
@@ -5863,6 +5928,11 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
 
             playInCinemaModal(encodeURIComponent(JSON.stringify(streamToPlay)), seekTime);
             renderPlayerSeriesRibbon();
+
+            adDonePromise.then(() => {
+                if (loadingState) loadingState.style.display = 'none';
+                ensurePlaybackStarted(seekTime);
+            });
 
             // Load backup servers in background (non-blocking)
             if (activeMediaMeta && activeMediaMeta.title) {

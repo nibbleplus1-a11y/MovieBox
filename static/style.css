@@ -12386,3 +12386,66 @@ kbd {
     box-shadow: 0 0 16px rgba(229, 9, 20, 0.4);
 }
 
+/* ─── MOBILE & SCROLL PERFORMANCE OPTIMIZATIONS ─────────────────────────────── */
+.media-shelf,
+.shelf-section,
+.category-section {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 290px;
+}
+
+.media-card {
+    contain: layout style;
+}
+
+.media-row,
+.carousel-row,
+.horizontal-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+}
+
+@media (max-width: 768px) {
+    /* Eliminate full-screen GPU framebuffer readbacks caused by backdrop-filter blur on mobile */
+    .navbar,
+    .mobile-app-bottom-nav,
+    .mobile-quick-categories,
+    .modal-content,
+    .player-controls-bar,
+    .autocomplete-dropdown,
+    .adsterra-social-bar,
+    .preroll-card,
+    .interstitial-card,
+    .media-card .card-badge,
+    .glass-card {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+
+    .navbar,
+    .mobile-app-bottom-nav {
+        background: rgba(10, 13, 22, 0.96) !important;
+    }
+
+    /* Disable heavy full-screen blurred ambient glow on mobile GPUs */
+    .ambient-glow,
+    #ambientGlow,
+    #playerAmbientGlow {
+        display: none !important;
+        animation: none !important;
+        filter: none !important;
+    }
+
+    .media-card,
+    .media-card img {
+        transition: none !important;
+        box-shadow: none !important;
+    }
+}
+
+@media (hover: none) {
+    .media-card:hover {
+        transform: none !important;
+    }
+}
+

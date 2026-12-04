@@ -136,6 +136,26 @@ export async function checkForAppUpdate(ignoreDismissal: boolean = false): Promi
 
 const { MovieVerseDownloader } = NativeModules;
 
+export async function cleanupUpdateInstallers(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    if (MovieVerseDownloader?.cleanupUpdateApks) {
+      await MovieVerseDownloader.cleanupUpdateApks();
+    }
+    const dirs = [FileSystem.cacheDirectory, FileSystem.documentDirectory].filter(Boolean) as string[];
+    for (const dir of dirs) {
+      try {
+        const files = await FileSystem.readDirectoryAsync(dir);
+        for (const name of files) {
+          if (name.startsWith('MovieVerse_Update') && name.endsWith('.apk')) {
+            await FileSystem.deleteAsync(`${dir.endsWith('/') ? dir : dir + '/'}${name}`, { idempotent: true });
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
 export interface DownloadProgress {
   ratio: number;
   loadedMb: number;
@@ -284,6 +304,7 @@ async function fallbackFileSystemDownload(
         flags: 268435457,
         type: 'application/vnd.android.package-archive',
       });
+      await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
     } catch (intentErr) {
       console.warn('IntentLauncher failed, falling back to Linking:', intentErr);
       await Linking.openURL(targetUrl);

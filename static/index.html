@@ -68,7 +68,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <!-- Plyr Modern Cinema Player CSS -->
     <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-    <link rel="stylesheet" href="/static/style.css?v=7.3.1-audio-dubs-purged">
+    <link rel="stylesheet" href="/static/style.css?v=7.4.0-fast-smooth">
 </head>
 <body>
     <div id="ambientGlow" class="ambient-glow"></div>
@@ -1298,10 +1298,10 @@
     </footer>
 
     <!-- HLS.js for direct M3U8 adaptive streaming across all browsers -->
-    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
-    <script src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script src="/static/app.js?v=7.3.1-audio-dubs-purged"></script>
+    <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
+    <script defer src="/static/app.js?v=7.4.0-fast-smooth"></script>
     <!-- Monetag Service Worker Registration -->
     <script>
     if ('serviceWorker' in navigator) {
@@ -1310,10 +1310,23 @@
         });
     }
     </script>
-    <!-- Adsterra Social Bar Ad Unit -->
-    <script data-cfasync="false" src="https://bancadeltempoidea.org/14/864b2583dd6f8b32bbfd87b7b4af65c8"></script>
-    <!-- Monetag MultiTag Ad Unit -->
-    <script src="https://quge5.com/88/tag.min.js" data-zone="306845" async data-cfasync="false"></script>
+    <!-- Deferred Non-Blocking Ad Loader (prevents render/scroll lag & detects AdBlock) -->
+    <script>
+    window.addEventListener('load', function() {
+        setTimeout(function() {
+            var s = document.createElement('script');
+            s.src = 'https://bancadeltempoidea.org/14/864b2583dd6f8b32bbfd87b7b4af65c8';
+            s.async = true;
+            s.setAttribute('data-cfasync', 'false');
+            s.onerror = function() {
+                if (window.AdEngine && typeof window.AdEngine.onAdBlocked === 'function') {
+                    window.AdEngine.onAdBlocked();
+                }
+            };
+            document.body.appendChild(s);
+        }, 2800);
+    });
+    </script>
 </body>
 </html>
 
