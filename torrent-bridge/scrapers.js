@@ -289,9 +289,10 @@ async function findDubs({ title, year, type, season, episode }) {
   const epTag = isSeries
     ? `S${String(Number(season) || 1).padStart(2, '0')}E${String(Number(episode) || 1).padStart(2, '0')}`
     : '';
-  const baseQuery = isSeries ? `${cleanTitle} ${epTag}` : (year ? `${cleanTitle} ${year}` : cleanTitle);
+  const seTag = isSeries ? `S${String(Number(season) || 1).padStart(2, '0')}` : '';
+  const baseQuery = isSeries ? `${cleanTitle} ${epTag}` : cleanTitle;
 
-  // Query Apibay for Hindi / Dual Audio / Spanish / French / Multi in parallel
+  // Query Apibay for Hindi / Dual Audio / Spanish / French / Arabic in parallel
   const queries = [
     `${baseQuery} Hindi`,
     `${baseQuery} Dual Audio`,
@@ -299,19 +300,25 @@ async function findDubs({ title, year, type, season, episode }) {
     `${baseQuery} French`,
     `${baseQuery} Arabic`,
   ];
+  if (isSeries && seTag) {
+    queries.push(`${cleanTitle} ${seTag} Hindi`, `${cleanTitle} ${seTag} Dual Audio`);
+  }
 
-  const batches = await Promise.all(queries.map((q) => searchApibay(q)));
+  const batches = await Promise.race([
+    Promise.all(queries.map((q) => searchApibay(q))),
+    new Promise((resolve) => setTimeout(() => resolve([]), 3800)),
+  ]);
   const all = batches.flat();
   const titleWords = normalizeTitle(cleanTitle).split(' ').filter((w) => w.length >= 3);
 
   const byLang = new Map();
   for (const item of all) {
     if (BAD_RELEASE_RE.test(item.title)) continue;
-    if (item.sizeBytes > 4.5 * 1024 * 1024 * 1024) continue;
+    if (!isSeries && item.sizeBytes > 4.5 * 1024 * 1024 * 1024) continue;
     const normItem = normalizeTitle(item.title);
     // Ensure torrent actually matches the requested title
     if (titleWords.length > 0 && !titleWords.every((w) => normItem.includes(w))) continue;
-    if (isSeries && epTag && !new RegExp(epTag, 'i').test(item.title)) continue;
+    if (isSeries && epTag && !new RegExp(`(?:${epTag}|${seTag}\\b)`, 'i').test(item.title)) continue;
 
     const hash = extractHashFromMagnet(item.magnet);
     if (!hash) continue;

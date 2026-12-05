@@ -3779,7 +3779,18 @@ function renderSettingsSubsList(captions) {
         ${(!curSub) ? '<span style="color:#ff4d4f; font-weight:800;">✓</span>' : ''}
     </button>`;
     if (captions && captions.length > 0) {
-        html += captions.map(c => {
+        const seenUrls = new Set();
+        const seenLangs = new Set();
+        const uniqueCaptions = captions.filter(c => {
+            if (!c || !c.url || seenUrls.has(c.url)) return false;
+            const rawLbl = String(c.lang_name || c.language || c.code || 'English');
+            const normLbl = rawLbl.replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
+            if (normLbl && seenLangs.has(normLbl)) return false;
+            seenUrls.add(c.url);
+            if (normLbl) seenLangs.add(normLbl);
+            return true;
+        });
+        html += uniqueCaptions.map(c => {
             const isSel = (curSub === c.url);
             const label = c.lang_name || c.language || 'English';
             return `

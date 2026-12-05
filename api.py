@@ -2675,6 +2675,11 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
             "Access-Control-Max-Age": "86400"
         })
 
+    # Fast local bypass when Mobile/TV APK wraps our own /api/torrent/stream/ URL inside /api/proxy/stream
+    m_t2 = re.search(r"/api/torrent/stream/([a-fA-F0-9]{32,40}|[a-zA-Z2-7]{32})/(\d+)", url or "")
+    if m_t2:
+        return await proxy_torrent_stream(request, m_t2.group(1), int(m_t2.group(2)), remux=1 if "remux=1" in url else 0)
+
     if not is_safe_proxy_url(url):
         raise HTTPException(status_code=400, detail="Stream host not permitted or untrusted")
 
@@ -2905,6 +2910,11 @@ def get_image_proxy_client() -> httpx.AsyncClient:
 @app.get("/api/proxy/image")
 async def proxy_image(url: str = Query(...)):
     """High-speed image proxy that forces image/jpeg and caches covers to prevent Android Fresco MIME decoder failures."""
+    # Fast local bypass when Mobile/TV APK wraps our own /api/torrent/stream/ URL inside /api/proxy/stream
+    m_t2 = re.search(r"/api/torrent/stream/([a-fA-F0-9]{32,40}|[a-zA-Z2-7]{32})/(\d+)", url or "")
+    if m_t2:
+        return await proxy_torrent_stream(request, m_t2.group(1), int(m_t2.group(2)), remux=1 if "remux=1" in url else 0)
+
     if not is_safe_proxy_url(url):
         raise HTTPException(status_code=400, detail="Image host not permitted or untrusted")
 
@@ -3485,7 +3495,7 @@ async def _resolve_torrent_streams(
         "imdbId": imdb_id,
     }
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=10.5) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
