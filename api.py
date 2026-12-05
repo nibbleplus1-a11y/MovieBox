@@ -3354,14 +3354,12 @@ def get_backup_servers(imdb_id: str, is_series: bool = False, season: int = 0, e
     ep = episode if episode > 0 else 1
     if is_series:
         return [
-            {"id": "vidlink", "name": "Cloud Server 2 (VidLink HD)", "url": f"https://vidlink.pro/tv/{imdb_id}/{se}/{ep}", "type": "iframe"},
-            {"id": "vidsrc", "name": "Cloud Server 3 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/tv?imdb={imdb_id}&season={se}&episode={ep}", "type": "iframe"},
-            {"id": "multiembed", "name": "Cloud Server 4 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}&s={se}&e={ep}", "type": "iframe"},
+            {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/tv?imdb={imdb_id}&season={se}&episode={ep}", "type": "iframe"},
+            {"id": "multiembed", "name": "Cloud Server 3 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}&s={se}&e={ep}", "type": "iframe"},
         ]
     return [
-        {"id": "vidlink", "name": "Cloud Server 2 (VidLink HD)", "url": f"https://vidlink.pro/movie/{imdb_id}", "type": "iframe"},
-        {"id": "vidsrc", "name": "Cloud Server 3 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/movie?imdb={imdb_id}", "type": "iframe"},
-        {"id": "multiembed", "name": "Cloud Server 4 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}", "type": "iframe"},
+        {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/movie?imdb={imdb_id}", "type": "iframe"},
+        {"id": "multiembed", "name": "Cloud Server 3 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}", "type": "iframe"},
     ]
 
 @app.get("/api/fallback-sources")
