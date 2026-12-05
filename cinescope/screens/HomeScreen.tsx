@@ -457,7 +457,7 @@ export default function HomeScreen() {
                     activeOpacity={0.85}
                   >
                     <Ionicons name="information-circle-outline" size={19} color="#fff" style={{ marginRight: 6 }} />
-                    <Text style={styles.infoBtnText}>Details & Dubs</Text>
+                    <Text style={styles.infoBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>Details & Dubs</Text>
                   </TouchableOpacity>
                 </View>
               </View>

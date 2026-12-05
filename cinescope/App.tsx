@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Platform, PermissionsAndroid, AppState } from 'react-native';
+import { Platform, PermissionsAndroid, AppState, Text, TextInput } from 'react-native';
+
+// Cap Android/iOS system font scaling so large accessibility fonts never overflow buttons/cards
+(Text as any).defaultProps = { ...((Text as any).defaultProps || {}), maxFontSizeMultiplier: 1.15 };
+(TextInput as any).defaultProps = { ...((TextInput as any).defaultProps || {}), maxFontSizeMultiplier: 1.15 };
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';

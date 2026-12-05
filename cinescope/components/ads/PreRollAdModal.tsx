@@ -143,7 +143,7 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
               activeOpacity={0.85}
               focusable={Platform.OS === 'android'}
             >
-              <Text style={styles.sponsorBtnText}>{campaign.ctaText} ↗</Text>
+              <Text style={styles.sponsorBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{campaign.ctaText} ↗</Text>
             </TouchableOpacity>
 
             {/* Skip / Continue button */}
@@ -155,7 +155,7 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
               hasTVPreferredFocus={canSkip}
               focusable={canSkip}
             >
-              <Text style={[styles.skipBtnText, canSkip && styles.skipBtnTextActive]}>
+              <Text style={[styles.skipBtnText, canSkip && styles.skipBtnTextActive]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
                 {secondsLeft > 0 ? `Skip in ${secondsLeft}s` : 'Continue to Film →'}
               </Text>
             </TouchableOpacity>

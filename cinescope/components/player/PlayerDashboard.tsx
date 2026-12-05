@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Image, Dimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { StreamSource, FallbackServer, MovieCard as MovieCardData } from '../../services/api';
+import { api, StreamSource, FallbackServer, MovieCard as MovieCardData } from '../../services/api';
 import { BottomSheetType } from '../../hooks/usePlayerState';
 import { AdBannerPlaceholder } from '../ads/AdBannerPlaceholder';
 
@@ -90,12 +90,12 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
         <Text style={styles.quickGridTitle}>Player Controls · Tap to change</Text>
         <View style={styles.quickGrid}>
           {([
-            { key: 'audio' as const,     icon: 'volume-high',        label: 'Audio',    value: (selectedDubName.replace('dub','').trim() || 'Original').split(' ')[0] },
-            { key: 'subtitles' as const, icon: 'chatbox-ellipses',   label: 'Subtitles', value: 'CC' },
-            { key: 'quality' as const,   icon: 'flash',              label: 'Quality',  value: activeStream?.quality || 'Auto' },
-            { key: 'speed' as const,     icon: 'speedometer',        label: 'Speed',    value: `${playbackSpeed}x` },
+            { key: 'audio' as const, icon: 'volume-high', label: 'Audio', value: (selectedDubName.replace('dub', '').trim() || 'Original').split(' ')[0] },
+            { key: 'subtitles' as const, icon: 'chatbox-ellipses', label: 'Subtitles', value: 'CC' },
+            { key: 'quality' as const, icon: 'flash', label: 'Quality', value: activeStream?.quality || 'Auto' },
+            { key: 'speed' as const, icon: 'speedometer', label: 'Speed', value: `${playbackSpeed}x` },
             ...(seasonsCount > 0 ? [{ key: 'episodes' as const, icon: 'list', label: 'Episodes', value: `${seasonsCount} S` }] : []),
-          ] as Array<{key:any;icon:any;label:string;value:string}>).map(item => (
+          ] as Array<{ key: any; icon: any; label: string; value: string }>).map(item => (
             <TouchableOpacity
               key={item.key}
               style={styles.quickGridBtn}
@@ -145,7 +145,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
                 >
                   <View style={styles.posterWrapper}>
                     <Image
-                      source={{ uri: item.cover }}
+                      source={{ uri: api.resolvePoster(item.cover) }}
                       style={styles.posterImage}
                       resizeMode="cover"
                     />
