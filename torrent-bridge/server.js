@@ -7,15 +7,27 @@ const { findCandidates } = require('./scrapers');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
 const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
-const MAX_ACTIVE_ENGINES = 3;
+const MAX_ACTIVE_ENGINES = 5;
 const MAX_CACHE_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB hard cap
 const IDLE_EVICT_MS = 20 * 60 * 1000; // 20 minutes idle eviction
 const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|avi)$/i;
 
+const DEFAULT_TRACKERS = [
+  'udp://open.demonii.com:1337/announce',
+  'udp://tracker.openbittorrent.com:80/announce',
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://p4p.net:6969/announce',
+]
+  .map((t) => `&tr=${encodeURIComponent(t)}`)
+  .join('');
+
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-// Active engines keyed by lowercase infoHash
+// Active engines keyed by lowercase infoHash, plus magnet lookup for auto-revive after eviction
 const engines = new Map();
+const magnetByHash = new Map();
 
 function extractInfoHash(magnet) {
   const m = String(magnet || '').match(/btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})/i);
@@ -109,6 +121,7 @@ function getOrCreateEngine(magnet, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     const hash = extractInfoHash(magnet);
     if (!hash) return reject(new Error('Invalid magnet link'));
+    magnetByHash.set(hash, magnet);
 
     if (engines.has(hash)) {
       const existing = engines.get(hash);
@@ -205,35 +218,37 @@ app.post('/resolve', async (req, res) => {
       return res.json({ ok: false, streams: [], reason: 'no_torrents_found' });
     }
 
-    const resolvedStreams = [];
-    for (const cand of candidates) {
-      try {
-        const rec = await getOrCreateEngine(cand.magnet, 7500);
-        const picked = pickVideoFile(rec.engine.files, season, episode);
-        if (!picked) continue;
+    const results = await Promise.all(
+      candidates.map(async (cand) => {
+        try {
+          const rec = await getOrCreateEngine(cand.magnet, 7500);
+          const picked = pickVideoFile(rec.engine.files, season, episode);
+          if (!picked) return null;
 
-        const isMp4 = /\.mp4$/i.test(picked.file.name);
-        // Deselect all other files to save bandwidth & disk
-        rec.engine.files.forEach((f, i) => {
-          if (i !== picked.idx) f.deselect();
-        });
-        picked.file.select();
+          const isMp4 = /\.mp4$/i.test(picked.file.name);
+          rec.engine.files.forEach((f, i) => {
+            if (i !== picked.idx) f.deselect();
+          });
+          picked.file.select();
 
-        resolvedStreams.push({
-          infoHash: rec.hash,
-          fileIndex: picked.idx,
-          fileName: picked.file.name,
-          size: picked.file.length,
-          quality: cand.quality || '720p',
-          source: cand.source,
-          seeds: cand.seeds,
-          isMp4,
-          needsRemux: !isMp4,
-        });
-      } catch (err) {
-        console.warn(`[resolve] candidate failed (${cand.title}):`, err.message);
-      }
-    }
+          return {
+            infoHash: rec.hash,
+            fileIndex: picked.idx,
+            fileName: picked.file.name,
+            size: picked.file.length,
+            quality: cand.quality || '720p',
+            source: cand.source,
+            seeds: cand.seeds,
+            isMp4,
+            needsRemux: !isMp4,
+          };
+        } catch (err) {
+          console.warn(`[resolve] candidate failed (${cand.title}):`, err.message);
+          return null;
+        }
+      })
+    );
+    const resolvedStreams = results.filter(Boolean);
 
     res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams });
   } catch (err) {
@@ -241,20 +256,29 @@ app.post('/resolve', async (req, res) => {
   }
 });
 
-app.get('/stream/:infoHash/:fileIndex', (req, res) => {
+app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
   const hash = String(req.params.infoHash || '').toLowerCase();
   const fileIndex = Number(req.params.fileIndex);
   const remux = req.query.remux === '1';
 
-  const rec = engines.get(hash);
+  let rec = engines.get(hash);
   if (!rec || !rec.ready) {
-    return res.status(404).json({ error: 'Torrent session expired or not active' });
+    try {
+      const magnet = magnetByHash.get(hash) || `magnet:?xt=urn:btih:${hash}${DEFAULT_TRACKERS}`;
+      rec = await getOrCreateEngine(magnet, 10000);
+    } catch (err) {
+      return res.status(404).json({ error: `Torrent session unavailable: ${err.message}` });
+    }
   }
 
   const file = rec.engine.files[fileIndex];
   if (!file) {
     return res.status(404).json({ error: 'File index not found' });
   }
+  rec.engine.files.forEach((f, i) => {
+    if (i !== fileIndex) f.deselect();
+  });
+  file.select();
 
   rec.lastAccess = Date.now();
   rec.activeStreams += 1;

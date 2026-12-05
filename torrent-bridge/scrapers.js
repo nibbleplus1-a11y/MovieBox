@@ -135,13 +135,13 @@ async function search1337x(query) {
   try {
     const searchUrl = `https://1337x.to/sort-search/${encodeURIComponent(query)}/seeders/desc/1/`;
     const htmlRes = await axios.get(searchUrl, {
-      timeout: 4500,
+      timeout: 3000,
       headers: { 'User-Agent': UA },
     });
     const $ = cheerio.load(htmlRes.data);
     const rows = [];
     $('.table-list tbody tr').each((i, el) => {
-      if (i >= 8) return;
+      if (i >= 6) return;
       const nameEl = $(el).find('td.name a').eq(1);
       const name = nameEl.text().trim();
       const href = nameEl.attr('href');
@@ -151,12 +151,12 @@ async function search1337x(query) {
       }
     });
 
-    // Fetch top 3 detail pages in parallel for magnets
-    const top = rows.slice(0, 3);
+    // Fetch top 2 detail pages in parallel for magnets
+    const top = rows.slice(0, 2);
     const resolved = await Promise.all(
       top.map(async (r) => {
         try {
-          const detailRes = await axios.get(r.url, { timeout: 4000, headers: { 'User-Agent': UA } });
+          const detailRes = await axios.get(r.url, { timeout: 2500, headers: { 'User-Agent': UA } });
           const $$ = cheerio.load(detailRes.data);
           const magnet = $$('a[href^="magnet:"]').first().attr('href') || '';
           if (!magnet) return null;
@@ -173,6 +173,33 @@ async function search1337x(query) {
       })
     );
     return resolved.filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function searchEztvEpisode(imdbId, season, episode) {
+  if (!imdbId || !/^tt\d+$/i.test(imdbId)) return [];
+  const numericId = imdbId.replace(/^tt/i, '');
+  try {
+    const res = await axios.get('https://eztvx.to/api/get-torrents', {
+      params: { imdb_id: numericId, limit: 100, page: 1 },
+      timeout: 4500,
+      headers: { 'User-Agent': UA },
+    });
+    const torrents = res.data?.torrents;
+    if (!Array.isArray(torrents)) return [];
+    const targetSe = String(Number(season));
+    const targetEp = String(Number(episode));
+    return torrents
+      .filter((t) => String(t.season) === targetSe && String(t.episode) === targetEp && t.magnet_url && Number(t.seeds || 0) >= 1)
+      .map((t) => ({
+        source: 'EZTV',
+        title: t.filename || t.title || `S${targetSe}E${targetEp}`,
+        seeds: Number(t.seeds || 0),
+        sizeBytes: Number(t.size_bytes || 0),
+        magnet: t.magnet_url,
+      }));
   } catch {
     return [];
   }
@@ -205,13 +232,17 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
     return merged.slice(0, 2);
   }
 
-  // TV Series: SxxExx first, then season pack fallback
+  // TV Series: EZTV + Apibay + 1337x SxxExx in parallel, then season pack fallback
   const se = String(Number(season) || 1).padStart(2, '0');
   const ep = String(Number(episode) || 1).padStart(2, '0');
   const epQuery = `${cleanTitle} S${se}E${ep}`;
 
-  const [epApibay, ep1337] = await Promise.all([searchApibay(epQuery), search1337x(epQuery)]);
-  let epMerged = [...ep1337, ...epApibay]
+  const [epEztv, epApibay, ep1337] = await Promise.all([
+    searchEztvEpisode(imdbId, season || 1, episode || 1),
+    searchApibay(epQuery),
+    search1337x(epQuery),
+  ]);
+  let epMerged = [...epEztv, ...ep1337, ...epApibay]
     .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 3.5 * 1024 * 1024 * 1024)
     .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
     .filter((c) => c.score > 0)
