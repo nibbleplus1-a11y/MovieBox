@@ -106,11 +106,27 @@ fun PlayerScreen(
     var interactionTick by remember { mutableLongStateOf(0L) }
     val playPauseFocus = remember { FocusRequester() }
 
-    // Sponsor pre-roll state (non-blocking: ExoPlayer buffers underneath)
+    // Sponsor pre-roll & post-roll state (non-blocking: ExoPlayer buffers underneath)
     var showPreroll by remember { mutableStateOf(false) }
     var prerollSecondsLeft by remember { mutableIntStateOf(5) }
     var sponsorName by remember { mutableStateOf("MovieVerse Sponsor") }
     val skipAdFocus = remember { FocusRequester() }
+
+    var showPostroll by remember { mutableStateOf(false) }
+    var postrollSecondsLeft by remember { mutableIntStateOf(4) }
+    val postrollContinueFocus = remember { FocusRequester() }
+
+    LaunchedEffect(showPostroll) {
+        if (showPostroll) {
+            runCatching { postrollContinueFocus.requestFocus() }
+            while (postrollSecondsLeft > 0) {
+                delay(1000L)
+                postrollSecondsLeft--
+            }
+            delay(1200L)
+            onBack()
+        }
+    }
 
     LaunchedEffect(subjectId, season, episode) {
         val adCfg = TvAdManager.getConfig()
@@ -167,6 +183,18 @@ fun PlayerScreen(
             }
     }
 
+    val handleExitRequest: () -> Unit = {
+        val adCfg = TvAdManager.getCachedOrDefault()
+        if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
+            TvAdManager.markPostrollShown()
+            exoPlayer.pause()
+            postrollSecondsLeft = 4
+            showPostroll = true
+        } else {
+            onBack()
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -179,6 +207,8 @@ fun PlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                } else if (playbackState == Player.STATE_ENDED) {
+                    handleExitRequest()
                 }
             }
 
@@ -246,8 +276,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls) {
-        if (showControls && !showQualityMenu && !showSubtitleMenu) {
+    LaunchedEffect(showControls, showPreroll, state.loading) {
+        if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showSubtitleMenu && !showPostroll) {
+            delay(80L)
             runCatching { playPauseFocus.requestFocus() }
         }
     }
@@ -263,10 +294,11 @@ fun PlayerScreen(
                 when (event.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_BACK -> {
                         when {
+                            showPostroll -> { if (postrollSecondsLeft <= 0) onBack(); true }
                             showQualityMenu -> { showQualityMenu = false; true }
                             showSubtitleMenu -> { showSubtitleMenu = false; true }
                             showControls -> { showControls = false; true }
-                            else -> { onBack(); true }
+                            else -> { handleExitRequest(); true }
                         }
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -380,8 +412,59 @@ fun PlayerScreen(
             }
         }
 
+        if (showPostroll) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.96f))
+                    .padding(48.dp),
+            ) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "SPONSORED",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaColors.GoldAccent,
+                    )
+                    Text(
+                        text = "Thanks for watching on MovieVerse",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = CinemaColors.TextPrimary,
+                    )
+                    Text(
+                        text = sponsorName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = CinemaColors.TextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { if (postrollSecondsLeft <= 0) onBack() },
+                        enabled = postrollSecondsLeft <= 0,
+                        modifier = Modifier.focusRequester(postrollContinueFocus),
+                        colors = ButtonDefaults.colors(
+                            containerColor = CinemaColors.PrimeBlue,
+                            contentColor = Color.White,
+                            focusedContainerColor = CinemaColors.TextPrimary,
+                            focusedContentColor = CinemaColors.ObsidianBg,
+                            disabledContainerColor = CinemaColors.ElevatedCard,
+                            disabledContentColor = CinemaColors.TextMuted,
+                        ),
+                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    ) {
+                        Text(
+                            if (postrollSecondsLeft > 0) "Continue in ${postrollSecondsLeft}s"
+                            else "Continue →"
+                        )
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(
-            visible = showControls && state.error == null && !showPreroll,
+            visible = showControls && state.error == null && !showPreroll && !showPostroll,
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
@@ -410,12 +493,12 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         IconButton(
-                            onClick = onBack,
+                            onClick = handleExitRequest,
                             colors = IconButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
-                                focusedContainerColor = CinemaColors.ElectricCyan,
-                                focusedContentColor = CinemaColors.ObsidianBg,
+                                focusedContainerColor = CinemaColors.PrimeBlue,
+                                focusedContentColor = Color.White,
                             ),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -497,7 +580,7 @@ fun PlayerScreen(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(progressFraction)
-                                    .background(CinemaColors.ElectricCyan),
+                                    .background(CinemaColors.PrimeBlue),
                             )
                         }
                         Row(
@@ -543,8 +626,8 @@ fun PlayerScreen(
                                 if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                             },
                             colors = IconButtonDefaults.colors(
-                                containerColor = CinemaColors.ElectricCyan,
-                                contentColor = CinemaColors.ObsidianBg,
+                                containerColor = CinemaColors.PrimeBlue,
+                                contentColor = Color.White,
                                 focusedContainerColor = CinemaColors.TextPrimary,
                                 focusedContentColor = CinemaColors.ObsidianBg,
                             ),

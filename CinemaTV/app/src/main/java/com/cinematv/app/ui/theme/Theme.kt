@@ -10,13 +10,13 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 
 object CinemaColors {
-    val ObsidianBg = Color(0xFF06080D)
-    val DeepSurface = Color(0xFF0C111C)
-    val ElevatedCard = Color(0xFF141C2B)
-    val GlassSurface = Color(0xCC111827)
+    val ObsidianBg = Color(0xFF07080B)
+    val DeepSurface = Color(0xFF0D0F17)
+    val ElevatedCard = Color(0xFF141824)
+    val GlassSurface = Color(0xCC12141E)
     val GlassBorder = Color(0x2EFFFFFF)
 
-    val PrimeBlue = Color(0xFF00A8E1)
+    val PrimeBlue = Color(0xFFE50914) // MovieVerse Cinema Red (matches Web & Mobile)
     val ElectricCyan = Color(0xFF38BDF8)
     val GoldAccent = Color(0xFFF59E0B)
     val EmeraldBadge = Color(0xFF10B981)
@@ -29,9 +29,9 @@ object CinemaColors {
 
 private val CinemaTvColorScheme = darkColorScheme(
     primary = CinemaColors.PrimeBlue,
-    onPrimary = Color(0xFF031018),
-    primaryContainer = Color(0xFF0E2A42),
-    onPrimaryContainer = CinemaColors.ElectricCyan,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF3B0A10),
+    onPrimaryContainer = CinemaColors.TextPrimary,
     secondary = CinemaColors.GoldAccent,
     onSecondary = Color(0xFF1A1000),
     background = CinemaColors.ObsidianBg,

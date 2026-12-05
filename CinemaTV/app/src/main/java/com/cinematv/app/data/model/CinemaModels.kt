@@ -196,7 +196,9 @@ data class MonetagConfigDto(
     @SerializedName("direct_link") val directLink: String = "",
     @SerializedName("preroll_enabled") val prerollEnabled: Boolean = true,
     @SerializedName("preroll_duration_seconds") val prerollDurationSeconds: Int = 5,
-    @SerializedName("preroll_cooldown_seconds") val prerollCooldownSeconds: Int = 180
+    @SerializedName("preroll_cooldown_seconds") val prerollCooldownSeconds: Int = 180,
+    @SerializedName("exit_interstitial_enabled") val exitInterstitialEnabled: Boolean = true,
+    @SerializedName("exit_cooldown_seconds") val exitCooldownSeconds: Int = 300
 )
 
 data class VideoPrerollDto(

@@ -157,8 +157,8 @@ fun DetailScreen(
                     colors = IconButtonDefaults.colors(
                         containerColor = CinemaColors.GlassSurface,
                         contentColor = CinemaColors.TextPrimary,
-                        focusedContainerColor = CinemaColors.ElectricCyan,
-                        focusedContentColor = CinemaColors.ObsidianBg,
+                        focusedContainerColor = CinemaColors.PrimeBlue,
+                        focusedContentColor = Color.White,
                     ),
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -244,8 +244,8 @@ fun DetailScreen(
                             onClick = { onPlay(detail, playSeason, playEpisode) },
                             modifier = Modifier.focusRequester(watchNowFocus),
                             colors = ButtonDefaults.colors(
-                                containerColor = CinemaColors.ElectricCyan,
-                                contentColor = CinemaColors.ObsidianBg,
+                                containerColor = CinemaColors.PrimeBlue,
+                                contentColor = Color.White,
                                 focusedContainerColor = CinemaColors.TextPrimary,
                                 focusedContentColor = CinemaColors.ObsidianBg,
                             ),

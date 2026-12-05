@@ -1237,7 +1237,7 @@ class MovieBoxEngine:
                 print(f"[search_h5] {endpoint} error: {e}", flush=True)
         return []
 
-    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None) -> Dict[str, Any]:
+    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None, timeout_s: int = 15) -> Dict[str, Any]:
         if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
             hosts_to_try = [""]
         else:
@@ -1261,9 +1261,9 @@ class MovieBoxEngine:
             data_bytes = body_str.encode("utf-8") if body_str is not None else None
             try:
                 if method.upper() == "POST":
-                    resp = self.session.post(full_url, headers=headers, data=data_bytes, timeout=15)
+                    resp = self.session.post(full_url, headers=headers, data=data_bytes, timeout=timeout_s)
                 else:
-                    resp = self.session.get(full_url, headers=headers, timeout=15)
+                    resp = self.session.get(full_url, headers=headers, timeout=timeout_s)
                 last_resp = resp
                 if resp.status_code == 200:
                     return resp.json()
@@ -1298,18 +1298,16 @@ class MovieBoxEngine:
                 return cached
         payload = {"keyword": query, "page": page, "perPage": safe_per_page}
         url = "/wefeed-mobile-bff/subject-api/search"
-        raw_resp = self.api_request("POST", url, body_dict=payload, client_ip=client_ip)
-        if raw_resp.get("code") in (403, 406) and client_ip:
-            raw_resp = self.api_request("POST", url, body_dict=payload, client_ip=None)
+        if app_cache.get("native_search_blocked"):
+            raw_resp = {"code": 406, "data": {}}
+        else:
+            try:
+                raw_resp = self.api_request("POST", url, body_dict=payload, client_ip=client_ip, timeout_s=4)
+            except Exception:
+                raw_resp = {"code": 502, "data": {}}
+            if raw_resp.get("code") in (403, 406):
+                app_cache.set("native_search_blocked", True, ttl=300)
         data = raw_resp.get("data", {})
-        # If all hosts 406'd and query contains a language keyword, retry with base title
-        if raw_resp.get("code") == 406 and _AUDIO_LANG_RE.search(query):
-            base_query = _AUDIO_LANG_RE.sub("", query).strip()
-            base_query = re.sub(r'\s{2,}', ' ', base_query).strip(" :-,")
-            if base_query and base_query.lower() != query.lower():
-                print(f"[search] 406 on '{query}' (ip={client_ip}), retrying base query '{base_query}'", flush=True)
-                retry_resp = self.api_request("POST", url, body_dict={"keyword": base_query, "page": page, "perPage": safe_per_page}, client_ip=client_ip)
-                data = retry_resp.get("data", {}) or {}
         raw_items = data.get("items", []) or data.get("list", [])
         # If native mobile API failed or returned 0 results (e.g. 406 geo-block on datacenter/VPS IPs), fallback to H5 web search API
         if not raw_items:
@@ -3704,7 +3702,7 @@ async def get_captions(response: Response, subject_id: str, se: int = 0, ep: int
             if title:
                 online_res = await asyncio.wait_for(
                     loop.run_in_executor(_bg_executor, lambda: search_online_subtitles(title=title, year=year, imdb_id=imdb_id, se=se, ep=ep, lang="en")),
-                    timeout=4.0
+                    timeout=8.0
                 )
                 online_subs = (online_res or {}).get("subtitles") or []
                 if online_subs:

@@ -163,8 +163,8 @@ fun SearchScreen(
             Button(
                 onClick = { viewModel.executeSearch() },
                 colors = ButtonDefaults.colors(
-                    containerColor = CinemaColors.ElectricCyan,
-                    contentColor = CinemaColors.ObsidianBg,
+                    containerColor = CinemaColors.PrimeBlue,
+                    contentColor = androidx.compose.ui.graphics.Color.White,
                     focusedContainerColor = CinemaColors.TextPrimary,
                     focusedContentColor = CinemaColors.ObsidianBg,
                 ),
