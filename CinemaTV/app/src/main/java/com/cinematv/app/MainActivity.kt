@@ -5,12 +5,38 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -20,6 +46,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cinematv.app.data.model.CinemaDetail
 import com.cinematv.app.data.model.CinemaItem
+import com.cinematv.app.data.model.TvVersionDto
+import com.cinematv.app.data.remote.TvUpdateManager
 import com.cinematv.app.ui.components.CinemaNavRail
 import com.cinematv.app.ui.components.TopDestination
 import com.cinematv.app.ui.screens.CatalogScreen
@@ -37,6 +65,7 @@ import com.cinematv.app.ui.viewmodel.HomeViewModel
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import com.cinematv.app.ui.viewmodel.SearchViewModel
 import com.cinematv.app.ui.viewmodel.WatchlistViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +83,17 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingUpdate by remember { mutableStateOf<TvVersionDto?>(null) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableFloatStateOf(0f) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        TvUpdateManager.cleanupOldInstallers(context)
+        pendingUpdate = TvUpdateManager.checkForUpdate()
+    }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TopDestination.Home.route
@@ -217,6 +257,144 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         viewModel = vm,
                         onBack = { navController.popBackStack() },
                     )
+                }
+            }
+        }
+    }
+
+    pendingUpdate?.let { update ->
+        TvUpdateOverlay(
+            update = update,
+            downloading = updateDownloading,
+            progress = updateProgress,
+            error = updateError,
+            onUpdateNow = {
+                if (!updateDownloading) {
+                    updateDownloading = true
+                    updateError = null
+                    scope.launch {
+                        val res = TvUpdateManager.downloadAndInstall(context, update) { p ->
+                            updateProgress = p
+                        }
+                        updateDownloading = false
+                        if (res.isFailure) {
+                            updateError = res.exceptionOrNull()?.message ?: "Download failed"
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                if (!update.forceUpdate && !updateDownloading) {
+                    pendingUpdate = null
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TvUpdateOverlay(
+    update: TvVersionDto,
+    downloading: Boolean,
+    progress: Float,
+    error: String?,
+    onUpdateNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val updateBtnFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { updateBtnFocus.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xD907080B)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(520.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(CinemaColors.ElevatedCard)
+                .padding(32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "UPDATE AVAILABLE • v${update.version}",
+                style = MaterialTheme.typography.labelMedium,
+                color = CinemaColors.ElectricCyan,
+            )
+            Text(
+                text = "New MovieVerse TV Update",
+                style = MaterialTheme.typography.headlineMedium,
+                color = CinemaColors.TextPrimary,
+            )
+            Text(
+                text = update.changelog.ifBlank { "Performance and playback improvements." },
+                style = MaterialTheme.typography.bodyLarge,
+                color = CinemaColors.TextSecondary,
+            )
+
+            if (downloading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(CinemaColors.DeepSurface),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                            .background(CinemaColors.PrimeBlue),
+                    )
+                }
+                Text(
+                    text = "Downloading… ${(progress * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CinemaColors.TextSecondary,
+                )
+            }
+
+            if (error != null) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinemaColors.CoralDanger,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = onUpdateNow,
+                    enabled = !downloading,
+                    modifier = Modifier.focusRequester(updateBtnFocus),
+                    colors = ButtonDefaults.colors(
+                        containerColor = CinemaColors.PrimeBlue,
+                        contentColor = Color.White,
+                        focusedContainerColor = CinemaColors.TextPrimary,
+                        focusedContentColor = CinemaColors.ObsidianBg,
+                    ),
+                    shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                ) {
+                    Text(if (downloading) "Downloading…" else "Update Now")
+                }
+
+                if (!update.forceUpdate && !downloading) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.colors(
+                            containerColor = CinemaColors.GlassSurface,
+                            contentColor = CinemaColors.TextPrimary,
+                            focusedContainerColor = CinemaColors.TextPrimary,
+                            focusedContentColor = CinemaColors.ObsidianBg,
+                        ),
+                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    ) {
+                        Text("Later")
+                    }
                 }
             }
         }

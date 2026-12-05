@@ -1,0 +1,8 @@
+{
+  "version": "1.1.0",
+  "version_code": 2,
+  "download_url": "https://movieverse.click/download/tv",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
+  "changelog": "✨ MovieVerse TV v1.1.0: Added in-app auto-update, matched MovieVerse Red theme, fixed D-Pad Player focus, and added Post-Roll Sponsor Ad.",
+  "force_update": false
+}

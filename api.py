@@ -327,6 +327,34 @@ def get_app_version():
         "force_update": True,
     }
 
+TV_VERSION_FILE = os.path.join(STATIC_DIR, "tv_version.json")
+
+@app.get("/api/tv/version")
+@app.head("/api/tv/version")
+def get_tv_version():
+    if os.path.exists(TV_VERSION_FILE):
+        try:
+            with open(TV_VERSION_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {
+        "version": "1.1.0",
+        "version_code": 2,
+        "download_url": "https://movieverse.click/download/tv",
+        "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
+        "changelog": "MovieVerse TV update with in-app updater, MovieVerse Red theme, and playback improvements.",
+        "force_update": False,
+    }
+
+@admin_router.post("/set-tv-version")
+async def set_tv_version(request: Request):
+    data = await request.json()
+    with _file_state_lock:
+        with open(TV_VERSION_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    return {"status": "success", "version": data.get("version")}
+
 @admin_router.post("/set-version")
 async def set_app_version(request: Request):
     data = await request.json()
@@ -2996,10 +3024,13 @@ def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, p
             def _is_relevant_video(r):
                 if r.get("subject_type") == 6:
                     return False
-                t_low = (r.get("title") or "").lower()
+                t_low = (r.get("title") or "").lower().strip()
                 if any(k in t_low for k in _music_kw):
                     return False
-                return q_lower in t_low
+                t_base = re.sub(r'\[.*?\]|\(.*?\)', '', t_low).split(':')[0].strip()
+                q_norm = q_lower.rstrip('s')
+                t_norm = t_base.rstrip('s')
+                return t_base == q_lower or t_norm == q_norm or t_low == q_lower
             has_relevant = any(_is_relevant_video(r) for r in results)
             if not has_relevant:
                 cm_results = _search_cinemeta_fallback(q, safe_per_page)
@@ -3029,8 +3060,11 @@ def search_suggest(q: str = Query(..., min_length=1)):
         def _is_rel_sug(item):
             if item.get("subject_type") == 6:
                 return False
-            t_low = (item.get("title") or "").lower()
-            return not any(k in t_low for k in _music_kw) and (q_lower in t_low)
+            t_low = (item.get("title") or "").lower().strip()
+            if any(k in t_low for k in _music_kw):
+                return False
+            t_base = re.sub(r'\[.*?\]|\(.*?\)', '', t_low).split(':')[0].strip()
+            return t_base.rstrip('s') == q_lower.rstrip('s') or t_low == q_lower
         if not any(_is_rel_sug(item) for item in real_results):
             cm = _search_cinemeta_fallback(q, 8)
             if cm:
@@ -3304,8 +3338,21 @@ def resolve_imdb_id(title: str, year: Optional[str] = None, is_series: bool = Fa
     return None
 
 def get_backup_servers(imdb_id: str, is_series: bool = False, season: int = 0, episode: int = 0) -> List[Dict[str, str]]:
-    # Exclusively use Server 1 Direct CDN streams
-    return []
+    if not imdb_id or not str(imdb_id).startswith("tt"):
+        return []
+    se = season if season > 0 else 1
+    ep = episode if episode > 0 else 1
+    if is_series:
+        return [
+            {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.xyz/embed/tv?imdb={imdb_id}&season={se}&episode={ep}", "type": "iframe"},
+            {"id": "autoembed", "name": "Cloud Server 3 (AutoEmbed)", "url": f"https://player.autoembed.cc/embed/tv/{imdb_id}/{se}/{ep}", "type": "iframe"},
+            {"id": "multiembed", "name": "Cloud Server 4 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}&s={se}&e={ep}", "type": "iframe"},
+        ]
+    return [
+        {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.xyz/embed/movie?imdb={imdb_id}", "type": "iframe"},
+        {"id": "autoembed", "name": "Cloud Server 3 (AutoEmbed)", "url": f"https://player.autoembed.cc/embed/movie/{imdb_id}", "type": "iframe"},
+        {"id": "multiembed", "name": "Cloud Server 4 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}", "type": "iframe"},
+    ]
 
 @app.get("/api/fallback-sources")
 def get_fallback_sources(
@@ -3316,7 +3363,10 @@ def get_fallback_sources(
     episode: int = Query(0),
     subject_id: Optional[str] = Query(None)
 ):
-    return {"title": title, "servers": []}
+    imdb_id = subject_id if (subject_id and subject_id.startswith("tt")) else resolve_imdb_id(title, year=year, is_series=is_series)
+    if not imdb_id:
+        return {"title": title, "servers": []}
+    return {"title": title, "imdb_id": imdb_id, "servers": get_backup_servers(imdb_id, is_series=is_series, season=season, episode=episode)}
 
 @app.get("/api/probe-servers")
 async def probe_stream_servers(

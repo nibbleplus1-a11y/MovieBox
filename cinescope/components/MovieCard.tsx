@@ -21,7 +21,7 @@ interface Props {
   onPress: () => void;
 }
 
-export default function MovieCard({ id, title, cover, rating, type, onPress }: Props) {
+function MovieCard({ id, title, cover, rating, type, onPress }: Props) {
   const parsedRating = (() => {
     if (!rating || rating === 'N/A') return null;
     const num = typeof rating === 'number' ? rating : parseFloat(rating);
@@ -126,3 +126,5 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
 });
+
+export default React.memo(MovieCard);

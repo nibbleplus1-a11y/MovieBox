@@ -213,3 +213,12 @@ data class AdConfigDto(
     val monetag: MonetagConfigDto = MonetagConfigDto(),
     @SerializedName("video_preroll") val videoPreroll: VideoPrerollDto = VideoPrerollDto()
 )
+
+data class TvVersionDto(
+    val version: String = "1.1.0",
+    @SerializedName("version_code") val versionCode: Int = 2,
+    @SerializedName("download_url") val downloadUrl: String = "",
+    @SerializedName("fallback_url") val fallbackUrl: String = "",
+    val changelog: String = "",
+    @SerializedName("force_update") val forceUpdate: Boolean = false
+)
