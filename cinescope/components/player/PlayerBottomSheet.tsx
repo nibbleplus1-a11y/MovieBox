@@ -235,11 +235,12 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                   {dubsList.length > 0 ? (
                     dubsList.map((dub) => {
                       const isSelected = dub.subject_id === currentId;
+                      const dubLabel = dub.lang_name || (dub as any).language || 'Audio Track';
                       return (
                         <TouchableOpacity
                           key={dub.subject_id}
                           style={[styles.sheetRow, isSelected && styles.sheetRowSelected]}
-                          onPress={() => onSwitchDub(dub.subject_id, dub.lang_name)}
+                          onPress={() => onSwitchDub(dub.subject_id, dubLabel)}
                         >
                           <Ionicons
                             name="volume-high-outline"
@@ -253,7 +254,7 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                               isSelected && styles.sheetRowTextSelected,
                             ]}
                           >
-                            {dub.lang_name || 'Audio Track'}
+                            {dubLabel}
                           </Text>
                           {isSelected && (
                             <Ionicons name="checkmark-circle" size={20} color="#e50914" />

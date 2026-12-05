@@ -134,7 +134,7 @@ function getOrCreateEngine(magnet, timeoutMs = 8000) {
     fs.mkdirSync(tmpPath, { recursive: true });
 
     const engine = torrentStream(magnet, {
-      connections: 15,
+      connections: 22,
       uploads: 0,
       tmp: CACHE_DIR,
       path: tmpPath,
@@ -253,6 +253,15 @@ app.post('/resolve', async (req, res) => {
             if (i !== picked.idx) f.deselect();
           });
           picked.file.select();
+          // Lightly prewarm only the first 256 KB so ExoPlayer/Plyr gets header bytes immediately
+          try {
+            const headEnd = Math.min(256 * 1024 - 1, picked.file.length - 1);
+            if (headEnd > 0) {
+              const s = picked.file.createReadStream({ start: 0, end: headEnd });
+              s.on('data', () => {});
+              s.on('error', () => {});
+            }
+          } catch {}
           resolvedStreams.push({
             infoHash: rec.hash,
             fileIndex: picked.idx,

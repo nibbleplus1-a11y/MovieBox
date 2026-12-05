@@ -3534,6 +3534,7 @@ async def _resolve_torrent_streams(
         t2_dubs.append({
             "subject_id": parent_subject_id,
             "language": "Original (English)",
+            "lang_name": "Original (English)",
             "detail_path": "",
         })
         for d in raw_dubs:
@@ -3553,6 +3554,7 @@ async def _resolve_torrent_streams(
             t2_dubs.append({
                 "subject_id": dub_sid,
                 "language": d_lang,
+                "lang_name": d_lang,
                 "detail_path": "",
             })
         app_cache.set(f"t2dubs:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)

@@ -142,7 +142,7 @@ export const api = {
     get<StreamData>(
       `/api/stream/${id}?se=${season}&ep=${ep}${detailPath ? `&detail_path=${encodeURIComponent(detailPath)}` : ''}${bust ? `&_bust=${Date.now()}` : ''}`,
       2,
-      15000
+      20000
     ),
 
   episodes: (id: string) =>
@@ -159,6 +159,9 @@ export const api = {
     ),
 
   proxyUrl: (streamUrl: string, referer?: string) => {
+    if (streamUrl.includes('/api/torrent/stream/') || streamUrl.startsWith(BASE + '/api/')) {
+      return streamUrl;
+    }
     const ref = (!referer || referer.includes('aoneroom.com')) ? 'https://movie-box.co/' : referer;
     return `${BASE}/api/proxy/stream?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(ref)}`;
   },

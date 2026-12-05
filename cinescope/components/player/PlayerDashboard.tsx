@@ -87,6 +87,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
 
       {/* ─── SIMPLE QUICK CONTROLS GRID ─── */}
       <View style={styles.compactSettingsContainer}>
+        <Text style={styles.quickGridTitle}>Player Controls · Tap to change</Text>
         <View style={styles.quickGrid}>
           {([
             { key: 'audio' as const,     icon: 'volume-high',        label: 'Audio',    value: (selectedDubName.replace('dub','').trim() || 'Original').split(' ')[0] },
@@ -99,7 +100,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
               key={item.key}
               style={styles.quickGridBtn}
               onPress={() => onOpenBottomSheet(item.key)}
-              activeOpacity={0.8}
+              activeOpacity={0.7}
             >
               <View style={styles.quickBtnIconBox}>
                 <Ionicons name={item.icon} size={16} color="#e50914" />
@@ -108,6 +109,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
                 <Text style={styles.quickBtnHeader} numberOfLines={1}>{item.label}</Text>
                 <Text style={styles.quickBtnValue} numberOfLines={1}>{item.value}</Text>
               </View>
+              <Ionicons name="chevron-down" size={13} color="#94a3b8" />
             </TouchableOpacity>
           ))}
         </View>
@@ -226,6 +228,15 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.06)',
   },
   // Quick Grid: 2-row × 3-col prevents vertical text overflow
+  quickGridTitle: {
+    color: '#94a3b8',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+    marginLeft: 2,
+  },
   quickGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -238,13 +249,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#181b26',
+    backgroundColor: '#1b1f2e',
     borderRadius: 10,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.07)',
-    minWidth: 90,
+    borderColor: 'rgba(255,255,255,0.16)',
+    minWidth: 96,
   },
   quickBtnIconBox: {
     width: 28,
