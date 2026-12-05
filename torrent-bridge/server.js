@@ -297,6 +297,7 @@ app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
       'Transfer-Encoding': 'chunked',
       'Cache-Control': 'no-cache',
     });
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
     const stream = file.createReadStream();
     const ff = spawn('ffmpeg', [
       '-hide_banner',

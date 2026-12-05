@@ -47,7 +47,7 @@ function scoreTorrentName(name, seeds, preferMp4 = true) {
   else if (/480p/i.test(n)) score += 20;
   else if (/2160p|4k/i.test(n)) score -= 50; // avoid huge 4K files on 1GB VPS
 
-  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 150;
+  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 400;
   if (/x264|h\.?264|avc/i.test(n)) score += 90;
   if (/x265|hevc|h\.?265/i.test(n)) score -= 40; // browsers don't play HEVC reliably
   if (/aac/i.test(n)) score += 60;
