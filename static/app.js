@@ -254,13 +254,17 @@ const AdEngine = {
         }, 1000);
     },
 
-    dismissPreroll() {
+    dismissPreroll(fromUserClick = false) {
         if (this.prerollTimer) {
             clearInterval(this.prerollTimer);
             this.prerollTimer = null;
         }
         const overlay = document.getElementById('cinemaPrerollOverlay');
         if (overlay) overlay.style.display = 'none';
+
+        if (fromUserClick) {
+            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch {}
+        }
 
         if (typeof this.onPrerollCompleteCallback === 'function') {
             const cb = this.onPrerollCompleteCallback;
@@ -285,11 +289,14 @@ const AdEngine = {
         }
     },
 
-    closeExitInterstitial() {
+    closeExitInterstitial(fromUserClick = false) {
         const modal = document.getElementById('exitInterstitialModal');
         if (modal) {
             modal.classList.remove('active');
             modal.style.display = 'none';
+        }
+        if (fromUserClick) {
+            try { window.open('https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41', '_blank', 'noopener'); } catch {}
         }
     },
 
@@ -307,8 +314,8 @@ const AdEngine = {
     }
 };
 
-window.skipPrerollAd = () => AdEngine.dismissPreroll();
-window.closeExitInterstitial = () => AdEngine.closeExitInterstitial();
+window.skipPrerollAd = () => AdEngine.dismissPreroll(true);
+window.closeExitInterstitial = () => AdEngine.closeExitInterstitial(true);
 window.dismissSocialBar = (e) => {
     if (e) e.stopPropagation();
     AdEngine.dismissSocialBar();

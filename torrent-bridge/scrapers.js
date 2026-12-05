@@ -42,10 +42,10 @@ function scoreTorrentName(name, seeds, preferMp4 = true) {
   const n = String(name || '');
   if (BAD_RELEASE_RE.test(n)) return -10000;
   let score = Math.min(Number(seeds) || 0, 500);
-  if (/1080p/i.test(n)) score += 120;
-  else if (/720p/i.test(n)) score += 80;
-  else if (/480p/i.test(n)) score += 20;
-  else if (/2160p|4k/i.test(n)) score -= 50; // avoid huge 4K files on 1GB VPS
+  if (/720p/i.test(n)) score += 140;
+  else if (/1080p/i.test(n)) score += 90;
+  else if (/480p/i.test(n)) score += 40;
+  else if (/2160p|4k/i.test(n)) score -= 80; // avoid huge 4K files on 1GB VPS
 
   if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 400;
   if (/x264|h\.?264|avc/i.test(n)) score += 90;
@@ -79,12 +79,12 @@ async function fetchYtsMovie(title, year, imdbId) {
       }
 
       if (!best || !Array.isArray(best.torrents)) continue;
-      // YTS torrents are almost always MP4 H.264/AAC! Prefer 1080p & 720p with seeds >= 3
+      // YTS torrents are almost always MP4 H.264/AAC! Prefer 720p first for fast P2P startup on 1-vCPU VPS
       const candidates = best.torrents
         .filter((t) => t.hash && (t.quality === '1080p' || t.quality === '720p') && Number(t.seeds || 0) >= 1)
         .sort((a, b) => {
-          const qa = a.quality === '1080p' ? 2 : 1;
-          const qb = b.quality === '1080p' ? 2 : 1;
+          const qa = a.quality === '720p' ? 2 : 1;
+          const qb = b.quality === '720p' ? 2 : 1;
           if (qb !== qa) return qb - qa;
           return Number(b.seeds || 0) - Number(a.seeds || 0);
         });
