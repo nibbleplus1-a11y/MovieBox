@@ -3,7 +3,7 @@ const torrentStream = require('torrent-stream');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { findCandidates } = require('./scrapers');
+const { findCandidates, findDubs } = require('./scrapers');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
 const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
@@ -208,14 +208,36 @@ app.get('/health', (req, res) => {
   });
 });
 
+function prewarmFileEdges(file) {
+  try {
+    const len = file.length;
+    if (!len) return;
+    const headEnd = Math.min(512 * 1024 - 1, len - 1);
+    const s1 = file.createReadStream({ start: 0, end: headEnd });
+    s1.on('data', () => {});
+    s1.on('error', () => {});
+    if (len > 1024 * 1024) {
+      const tailStart = Math.max(0, len - 512 * 1024);
+      const s2 = file.createReadStream({ start: tailStart, end: len - 1 });
+      s2.on('data', () => {});
+      s2.on('error', () => {});
+    }
+  } catch {
+    // ignore prewarm errors
+  }
+}
+
 app.post('/resolve', async (req, res) => {
   try {
     const { title, year, type, season = 0, episode = 0, imdbId } = req.body || {};
     if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
 
-    const candidates = await findCandidates({ title, year, type, season, episode, imdbId });
+    const [candidates, dubs] = await Promise.all([
+      findCandidates({ title, year, type, season, episode, imdbId }),
+      findDubs({ title, year, type, season, episode }).catch(() => []),
+    ]);
     if (candidates.length === 0) {
-      return res.json({ ok: false, streams: [], reason: 'no_torrents_found' });
+      return res.json({ ok: false, streams: [], dubs: [], reason: 'no_torrents_found' });
     }
 
     const results = await Promise.all(
@@ -230,6 +252,7 @@ app.post('/resolve', async (req, res) => {
             if (i !== picked.idx) f.deselect();
           });
           picked.file.select();
+          prewarmFileEdges(picked.file);
 
           return {
             infoHash: rec.hash,
@@ -250,7 +273,44 @@ app.post('/resolve', async (req, res) => {
     );
     const resolvedStreams = results.filter(Boolean);
 
-    res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams });
+    res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams, dubs });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/resolve-magnet', async (req, res) => {
+  try {
+    const { magnet, infoHash, season = 0, episode = 0, quality = '720p', source = 'Dub' } = req.body || {};
+    const targetMagnet = magnet || (infoHash ? `magnet:?xt=urn:btih:${String(infoHash).toLowerCase()}${DEFAULT_TRACKERS}` : '');
+    if (!targetMagnet) return res.status(400).json({ ok: false, error: 'Missing magnet or infoHash' });
+
+    const rec = await getOrCreateEngine(targetMagnet, 9000);
+    const picked = pickVideoFile(rec.engine.files, season, episode);
+    if (!picked) return res.json({ ok: false, streams: [] });
+
+    const isMp4 = /\.mp4$/i.test(picked.file.name);
+    rec.engine.files.forEach((f, i) => {
+      if (i !== picked.idx) f.deselect();
+    });
+    picked.file.select();
+    prewarmFileEdges(picked.file);
+
+    res.json({
+      ok: true,
+      streams: [
+        {
+          infoHash: rec.hash,
+          fileIndex: picked.idx,
+          fileName: picked.file.name,
+          size: picked.file.length,
+          quality,
+          source,
+          isMp4,
+          needsRemux: !isMp4,
+        },
+      ],
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -332,10 +392,12 @@ app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
   const contentType = ext === '.mkv' ? 'video/x-matroska' : ext === '.webm' ? 'video/webm' : 'video/mp4';
 
   const rangeHeader = req.headers.range;
+  const MAX_RANGE_CHUNK = 2 * 1024 * 1024; // 2 MB cap per 206 chunk prevents 2GB open pipes & lets moov/seek finish fast
   if (rangeHeader) {
     const match = rangeHeader.replace(/bytes=/, '').split('-');
     const start = parseInt(match[0], 10);
-    const end = match[1] ? Math.min(parseInt(match[1], 10), total - 1) : total - 1;
+    const requestedEnd = match[1] ? Math.min(parseInt(match[1], 10), total - 1) : total - 1;
+    const end = Math.min(requestedEnd, start + MAX_RANGE_CHUNK - 1, total - 1);
 
     if (isNaN(start) || start >= total || end < start) {
       onDone();

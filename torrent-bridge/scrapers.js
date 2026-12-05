@@ -263,4 +263,79 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
   return packMerged.slice(0, 2);
 }
 
-module.exports = { findCandidates };
+const DUB_LANG_RULES = [
+  { language: 'Hindi', re: /\b(hindi|hin|dual[\s._-]*audio)\b/i },
+  { language: 'Urdu', re: /\b(urdu)\b/i },
+  { language: 'Spanish', re: /\b(spanish|espanol|español|latino|castellano)\b/i },
+  { language: 'French', re: /\b(french|vff|truefrench|vfq)\b/i },
+  { language: 'Arabic', re: /\b(arabic|ara)\b/i },
+  { language: 'Tamil', re: /\b(tamil|tam)\b/i },
+  { language: 'Telugu', re: /\b(telugu|tel)\b/i },
+  { language: 'German', re: /\b(german|deutsch)\b/i },
+  { language: 'Russian', re: /\b(russian|rus)\b/i },
+  { language: 'Italian', re: /\b(italian|ita)\b/i },
+];
+
+function extractHashFromMagnet(magnet) {
+  const m = String(magnet || '').match(/btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+async function findDubs({ title, year, type, season, episode }) {
+  const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
+  const cleanTitle = String(title || '').replace(/[\[\(].*?[\]\)]/g, '').trim();
+  if (!cleanTitle) return [];
+
+  const epTag = isSeries
+    ? `S${String(Number(season) || 1).padStart(2, '0')}E${String(Number(episode) || 1).padStart(2, '0')}`
+    : '';
+  const baseQuery = isSeries ? `${cleanTitle} ${epTag}` : (year ? `${cleanTitle} ${year}` : cleanTitle);
+
+  // Query Apibay for Hindi / Dual Audio / Spanish / French / Multi in parallel
+  const queries = [
+    `${baseQuery} Hindi`,
+    `${baseQuery} Dual Audio`,
+    `${baseQuery} Spanish`,
+    `${baseQuery} French`,
+    `${baseQuery} Arabic`,
+  ];
+
+  const batches = await Promise.all(queries.map((q) => searchApibay(q)));
+  const all = batches.flat();
+  const titleWords = normalizeTitle(cleanTitle).split(' ').filter((w) => w.length >= 3);
+
+  const byLang = new Map();
+  for (const item of all) {
+    if (BAD_RELEASE_RE.test(item.title)) continue;
+    if (item.sizeBytes > 4.5 * 1024 * 1024 * 1024) continue;
+    const normItem = normalizeTitle(item.title);
+    // Ensure torrent actually matches the requested title
+    if (titleWords.length > 0 && !titleWords.every((w) => normItem.includes(w))) continue;
+    if (isSeries && epTag && !new RegExp(epTag, 'i').test(item.title)) continue;
+
+    const hash = extractHashFromMagnet(item.magnet);
+    if (!hash) continue;
+
+    for (const rule of DUB_LANG_RULES) {
+      if (rule.re.test(item.title)) {
+        const existing = byLang.get(rule.language);
+        const score = scoreTorrentName(item.title, item.seeds, true);
+        if (!existing || score > existing.score) {
+          byLang.set(rule.language, {
+            language: rule.language,
+            infoHash: hash,
+            magnet: item.magnet,
+            title: item.title,
+            quality: pickQualityLabel(item.title),
+            seeds: item.seeds,
+            score,
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(byLang.values()).sort((a, b) => b.seeds - a.seeds);
+}
+
+module.exports = { findCandidates, findDubs };

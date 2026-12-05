@@ -3429,14 +3429,15 @@ async def _resolve_torrent_streams(
     episode: int,
     imdb_id: Optional[str],
     base_url: str,
-) -> List[Dict[str, Any]]:
-    """Tier-2 fallback: query local torrent-bridge for playable MP4/remuxed HTTP streams."""
+    parent_subject_id: str = "",
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Tier-2 fallback: query local torrent-bridge for playable MP4/MKV HTTP streams + dubbed versions."""
     if not title:
-        return []
-    cache_key = f"torrent_resolve:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
+        return [], []
+    cache_key = f"torrent_resolve_v2:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
     cached = app_cache.get(cache_key)
     if cached is not None:
-        return cached
+        return cached.get("streams", []), cached.get("dubs", [])
 
     payload = {
         "title": title,
@@ -3450,37 +3451,68 @@ async def _resolve_torrent_streams(
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
-                return []
+                return [], []
             data = resp.json()
     except Exception:
-        return []
+        return [], []
 
-    raw_streams = data.get("streams") or []
-    out: List[Dict[str, Any]] = []
-    for item in raw_streams:
-        info_hash = item.get("infoHash")
-        file_idx = item.get("fileIndex")
-        if not info_hash or file_idx is None:
-            continue
-        q_str = str(item.get("quality") or "720p")
-        q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
-        remux_qs = ""  # Serve native HTTP 206 Range bytes for instant startup & seeking (works in Chrome/Brave/ExoPlayer)
-        out.append({
-            "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
-            "format": "MP4",
-            "quality": q_str,
-            "quality_value": q_val,
-            "resolution_tag": q_str,
-            "url": f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}{remux_qs}",
-            "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
-            "codec": "h264/aac",
-            "duration_sec": 0,
-            "headers": {},
+    def _to_stream_list(raw_list):
+        items: List[Dict[str, Any]] = []
+        for item in raw_list or []:
+            info_hash = item.get("infoHash")
+            file_idx = item.get("fileIndex")
+            if not info_hash or file_idx is None:
+                continue
+            q_str = str(item.get("quality") or "720p")
+            q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
+            items.append({
+                "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
+                "format": "MP4",
+                "quality": q_str,
+                "quality_value": q_val,
+                "resolution_tag": q_str,
+                "url": f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}",
+                "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
+                "codec": "h264/aac",
+                "duration_sec": 0,
+                "headers": {},
+            })
+        return items
+
+    out = _to_stream_list(data.get("streams"))
+    raw_dubs = data.get("dubs") or []
+    t2_dubs: List[Dict[str, Any]] = []
+    if out and raw_dubs and parent_subject_id:
+        # Include Original Audio first so user can switch back from a dub
+        t2_dubs.append({
+            "subject_id": parent_subject_id,
+            "language": "Original (English)",
+            "detail_path": "",
         })
+        for d in raw_dubs:
+            d_hash = d.get("infoHash")
+            d_lang = d.get("language")
+            if not d_hash or not d_lang:
+                continue
+            dub_sid = f"t2m:{parent_subject_id}:{d_hash}:{season}:{episode}"
+            app_cache.set(f"t2magnet:{d_hash}", {
+                "magnet": d.get("magnet"),
+                "quality": d.get("quality") or "720p",
+                "language": d_lang,
+                "title": title,
+                "imdb_id": imdb_id,
+                "parent_subject_id": parent_subject_id,
+            }, ttl=21600)
+            t2_dubs.append({
+                "subject_id": dub_sid,
+                "language": d_lang,
+                "detail_path": "",
+            })
+        app_cache.set(f"t2dubs:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
 
     if out:
-        app_cache.set(cache_key, out, ttl=1800)
-    return out
+        app_cache.set(cache_key, {"streams": out, "dubs": t2_dubs}, ttl=1800)
+    return out, t2_dubs
 
 
 @app.api_route("/api/torrent/stream/{info_hash}/{file_index}", methods=["GET", "HEAD"])
@@ -3534,6 +3566,66 @@ async def proxy_torrent_stream(request: Request, info_hash: str, file_index: int
 async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None):
     if not subject_id or subject_id == "None":
         raise HTTPException(status_code=400, detail="Invalid subject ID")
+
+    # Fast path for Tier-2 Torrent Dub selection (t2m:{parent_sid}:{info_hash}:{se}:{ep})
+    if subject_id.startswith("t2m:"):
+        parts = subject_id.split(":")
+        if len(parts) >= 5:
+            parent_sid, d_hash = parts[1], parts[2].lower()
+            d_se, d_ep = int(parts[3] or 0), int(parts[4] or 0)
+            meta = app_cache.get(f"t2magnet:{d_hash}") or {}
+            proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+            host = request.headers.get("host") or "movieverse.click"
+            req_base_url = f"{proto}://{host}"
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    r = await client.post(f"{TORRENT_BRIDGE_URL}/resolve-magnet", json={
+                        "magnet": meta.get("magnet"),
+                        "infoHash": d_hash,
+                        "season": d_se,
+                        "episode": d_ep,
+                        "quality": meta.get("quality") or "720p",
+                        "source": f"Dub ({meta.get('language', 'Torrent')})",
+                    })
+                    rdata = r.json() if r.status_code == 200 else {}
+            except Exception:
+                rdata = {}
+            dub_streams = []
+            for item in rdata.get("streams") or []:
+                ih = item.get("infoHash")
+                fi = item.get("fileIndex")
+                if not ih or fi is None:
+                    continue
+                q_str = str(item.get("quality") or "720p")
+                dub_streams.append({
+                    "source": f"Cloud P2P ({meta.get('language', 'Dub')})",
+                    "format": "MP4",
+                    "quality": q_str,
+                    "quality_value": 1080 if "1080" in q_str else 720,
+                    "resolution_tag": q_str,
+                    "url": f"{req_base_url}/api/torrent/stream/{ih}/{fi}",
+                    "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
+                    "codec": "h264/aac",
+                    "duration_sec": 0,
+                    "headers": {},
+                })
+            cached_dubs = app_cache.get(f"t2dubs:{parent_sid}:{d_se}:{d_ep}") or []
+            return {
+                "subject_id": subject_id,
+                "season": d_se,
+                "episode": d_ep,
+                "count": len(dub_streams),
+                "streams": dub_streams,
+                "dubs": cached_dubs,
+                "title": meta.get("title"),
+                "cover": None,
+                "coming_soon": False,
+                "trailer_url": None,
+                "imdb_id": meta.get("imdb_id"),
+                "fallback_servers": [],
+                "token": "",
+                "detail_path": "",
+            }
 
     response.headers["Cache-Control"] = "public, max-age=60"
 
@@ -3728,13 +3820,13 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 except Exception:
                     pass
 
-        # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4)
+        # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4 + Dubs)
         if len(streams) == 0 and title and not is_coming_soon:
             proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
             host = request.headers.get("host") or "movieverse.click"
             req_base_url = f"{proto}://{host}"
             t2_imdb = imdb_id or (subject_id if subject_id.startswith("tt") else None) or (details.get("imdb_id") if details else None)
-            torrent_streams = await _resolve_torrent_streams(
+            torrent_streams, t2_dubs = await _resolve_torrent_streams(
                 title=title,
                 year=det_release,
                 is_series=is_ser,
@@ -3742,9 +3834,15 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 episode=local_ep or 1,
                 imdb_id=t2_imdb,
                 base_url=req_base_url,
+                parent_subject_id=subject_id,
             )
             if torrent_streams:
                 streams.extend(torrent_streams)
+            if t2_dubs:
+                existing_langs = {str(d.get("language", "")).lower() for d in dubs}
+                for td in t2_dubs:
+                    if td["language"].lower() not in existing_langs:
+                        dubs.append(td)
 
         # Always attempt IMDB fallback when no direct streams available
         if title and not is_coming_soon:
