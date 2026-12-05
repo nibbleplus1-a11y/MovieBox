@@ -3464,7 +3464,7 @@ async def _resolve_torrent_streams(
             continue
         q_str = str(item.get("quality") or "720p")
         q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
-        remux_qs = "?remux=1" if item.get("needsRemux") else ""
+        remux_qs = ""  # Serve native HTTP 206 Range bytes for instant startup & seeking (works in Chrome/Brave/ExoPlayer)
         out.append({
             "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
             "format": "MP4",

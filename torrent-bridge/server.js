@@ -302,6 +302,8 @@ app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
     const ff = spawn('ffmpeg', [
       '-hide_banner',
       '-loglevel', 'error',
+      '-analyzeduration', '500000',
+      '-probesize', '500000',
       '-i', 'pipe:0',
       '-c:v', 'copy',
       '-c:a', 'aac',
