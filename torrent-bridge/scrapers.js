@@ -1,0 +1,235 @@
+const axios = require('axios');
+const cheerio = require('cheerio');
+
+const YTS_MIRRORS = [
+  'https://yts.mx',
+  'https://yts.lt',
+  'https://yts.ag',
+  'https://yts.am',
+  'https://yts.bz',
+];
+
+const TRACKERS = [
+  'udp://open.demonii.com:1337/announce',
+  'udp://tracker.openbittorrent.com:80/announce',
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://p4p.net:6969/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'http://tracker.openbittorrent.com:80/announce',
+]
+  .map((t) => `&tr=${encodeURIComponent(t)}`)
+  .join('');
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+const BAD_RELEASE_RE = /\b(cam|hdcam|ts|telesync|hdts|tc|telecine|screener|dvdscr|r5|sample)\b/i;
+
+function buildMagnet(hash, name) {
+  return `magnet:?xt=urn:btih:${String(hash).toLowerCase()}&dn=${encodeURIComponent(name || 'MovieVerse')}${TRACKERS}`;
+}
+
+function normalizeTitle(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/['’`:!?.,\-_()[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreTorrentName(name, seeds, preferMp4 = true) {
+  const n = String(name || '');
+  if (BAD_RELEASE_RE.test(n)) return -10000;
+  let score = Math.min(Number(seeds) || 0, 500);
+  if (/1080p/i.test(n)) score += 120;
+  else if (/720p/i.test(n)) score += 80;
+  else if (/480p/i.test(n)) score += 20;
+  else if (/2160p|4k/i.test(n)) score -= 50; // avoid huge 4K files on 1GB VPS
+
+  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 150;
+  if (/x264|h\.?264|avc/i.test(n)) score += 90;
+  if (/x265|hevc|h\.?265/i.test(n)) score -= 40; // browsers don't play HEVC reliably
+  if (/aac/i.test(n)) score += 60;
+  if (/web-?dl|webrip|bluray/i.test(n)) score += 40;
+  return score;
+}
+
+async function fetchYtsMovie(title, year, imdbId) {
+  const query = imdbId && /^tt\d+$/i.test(imdbId) ? imdbId : title;
+  for (const mirror of YTS_MIRRORS) {
+    try {
+      const res = await axios.get(`${mirror}/api/v2/list_movies.json`, {
+        params: { query_term: query, limit: 10, sort_by: 'seeds' },
+        timeout: 4500,
+        headers: { 'User-Agent': UA },
+      });
+      const movies = res.data?.data?.movies;
+      if (!Array.isArray(movies) || movies.length === 0) continue;
+
+      const normTarget = normalizeTitle(title);
+      let best = movies.find((m) => imdbId && m.imdb_code === imdbId);
+      if (!best) {
+        best =
+          movies.find((m) => {
+            const mt = normalizeTitle(m.title);
+            const yearMatch = !year || Math.abs(Number(m.year) - Number(year)) <= 1;
+            return mt === normTarget && yearMatch;
+          }) || movies[0];
+      }
+
+      if (!best || !Array.isArray(best.torrents)) continue;
+      // YTS torrents are almost always MP4 H.264/AAC! Prefer 1080p & 720p with seeds >= 3
+      const candidates = best.torrents
+        .filter((t) => t.hash && (t.quality === '1080p' || t.quality === '720p') && Number(t.seeds || 0) >= 1)
+        .sort((a, b) => {
+          const qa = a.quality === '1080p' ? 2 : 1;
+          const qb = b.quality === '1080p' ? 2 : 1;
+          if (qb !== qa) return qb - qa;
+          return Number(b.seeds || 0) - Number(a.seeds || 0);
+        });
+
+      if (candidates.length > 0) {
+        return candidates.map((t) => ({
+          source: 'YTS',
+          title: `${best.title} (${best.year}) [${t.quality}]`,
+          quality: t.quality,
+          seeds: Number(t.seeds || 0),
+          sizeBytes: Number(t.size_bytes || 0),
+          magnet: buildMagnet(t.hash, `${best.title} [${t.quality}] [YTS]`),
+          preferMp4: true,
+        }));
+      }
+    } catch {
+      // try next mirror
+    }
+  }
+  return [];
+}
+
+async function searchApibay(query) {
+  try {
+    const res = await axios.get('https://apibay.org/q.php', {
+      params: { q: query },
+      timeout: 5000,
+      headers: { 'User-Agent': UA },
+    });
+    if (!Array.isArray(res.data) || res.data.length === 0 || res.data[0].name === 'No results found') {
+      return [];
+    }
+    return res.data
+      .filter((item) => item.info_hash && Number(item.seeders || 0) >= 2)
+      .map((item) => ({
+        source: 'TPB/Apibay',
+        title: item.name,
+        seeds: Number(item.seeders || 0),
+        sizeBytes: Number(item.size || 0),
+        magnet: buildMagnet(item.info_hash, item.name),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function search1337x(query) {
+  try {
+    const searchUrl = `https://1337x.to/sort-search/${encodeURIComponent(query)}/seeders/desc/1/`;
+    const htmlRes = await axios.get(searchUrl, {
+      timeout: 4500,
+      headers: { 'User-Agent': UA },
+    });
+    const $ = cheerio.load(htmlRes.data);
+    const rows = [];
+    $('.table-list tbody tr').each((i, el) => {
+      if (i >= 8) return;
+      const nameEl = $(el).find('td.name a').eq(1);
+      const name = nameEl.text().trim();
+      const href = nameEl.attr('href');
+      const seeds = Number($(el).find('td.seeds').text().trim() || 0);
+      if (name && href && seeds >= 2 && !BAD_RELEASE_RE.test(name)) {
+        rows.push({ name, url: `https://1337x.to${href}`, seeds });
+      }
+    });
+
+    // Fetch top 3 detail pages in parallel for magnets
+    const top = rows.slice(0, 3);
+    const resolved = await Promise.all(
+      top.map(async (r) => {
+        try {
+          const detailRes = await axios.get(r.url, { timeout: 4000, headers: { 'User-Agent': UA } });
+          const $$ = cheerio.load(detailRes.data);
+          const magnet = $$('a[href^="magnet:"]').first().attr('href') || '';
+          if (!magnet) return null;
+          return {
+            source: '1337x',
+            title: r.name,
+            seeds: r.seeds,
+            sizeBytes: 0,
+            magnet,
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    return resolved.filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function pickQualityLabel(name) {
+  if (/1080p/i.test(name)) return '1080p';
+  if (/720p/i.test(name)) return '720p';
+  if (/480p/i.test(name)) return '480p';
+  return '720p';
+}
+
+async function findCandidates({ title, year, type, season, episode, imdbId }) {
+  const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
+  const cleanTitle = String(title || '').replace(/[\[\(].*?[\]\)]/g, '').trim();
+
+  if (!isSeries) {
+    // 1. YTS first (clean MP4 H.264/AAC)
+    const yts = await fetchYtsMovie(cleanTitle, year, imdbId);
+    if (yts.length > 0) return yts.slice(0, 2);
+
+    // 2. Fallback to Apibay + 1337x in parallel
+    const q = year ? `${cleanTitle} ${year}` : cleanTitle;
+    const [apibay, x1337] = await Promise.all([searchApibay(q), search1337x(q)]);
+    const merged = [...x1337, ...apibay]
+      .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 4.5 * 1024 * 1024 * 1024) // avoid huge >4.5GB files on 1GB VPS
+      .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
+      .filter((c) => c.score > 0)
+      .sort((a, b) => b.score - a.score);
+    return merged.slice(0, 2);
+  }
+
+  // TV Series: SxxExx first, then season pack fallback
+  const se = String(Number(season) || 1).padStart(2, '0');
+  const ep = String(Number(episode) || 1).padStart(2, '0');
+  const epQuery = `${cleanTitle} S${se}E${ep}`;
+
+  const [epApibay, ep1337] = await Promise.all([searchApibay(epQuery), search1337x(epQuery)]);
+  let epMerged = [...ep1337, ...epApibay]
+    .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 3.5 * 1024 * 1024 * 1024)
+    .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  if (epMerged.length > 0) {
+    return epMerged.slice(0, 2);
+  }
+
+  // Season pack fallback (e.g. "Game of Thrones S01")
+  const seasonQuery = `${cleanTitle} S${se}`;
+  const [packApibay, pack1337] = await Promise.all([searchApibay(seasonQuery), search1337x(seasonQuery)]);
+  const packMerged = [...pack1337, ...packApibay]
+    .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return packMerged.slice(0, 2);
+}
+
+module.exports = { findCandidates };

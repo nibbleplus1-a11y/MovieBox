@@ -1,0 +1,353 @@
+const express = require('express');
+const torrentStream = require('torrent-stream');
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const { findCandidates } = require('./scrapers');
+
+const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
+const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
+const MAX_ACTIVE_ENGINES = 3;
+const MAX_CACHE_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB hard cap
+const IDLE_EVICT_MS = 20 * 60 * 1000; // 20 minutes idle eviction
+const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|avi)$/i;
+
+fs.mkdirSync(CACHE_DIR, { recursive: true });
+
+// Active engines keyed by lowercase infoHash
+const engines = new Map();
+
+function extractInfoHash(magnet) {
+  const m = String(magnet || '').match(/btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function getDirSize(dirPath) {
+  let total = 0;
+  try {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) total += getDirSize(full);
+      else total += fs.statSync(full).size;
+    }
+  } catch {
+    // ignore
+  }
+  return total;
+}
+
+function destroyEngine(infoHash) {
+  const item = engines.get(infoHash);
+  if (!item) return;
+  engines.delete(infoHash);
+  try {
+    item.engine.destroy(() => {
+      try {
+        fs.rmSync(item.tmpPath, { recursive: true, force: true });
+      } catch {}
+    });
+  } catch {
+    try {
+      fs.rmSync(item.tmpPath, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function evictIfNeeded() {
+  const now = Date.now();
+  // 1. Evict idle engines
+  for (const [hash, item] of engines.entries()) {
+    if (item.activeStreams <= 0 && now - item.lastAccess > IDLE_EVICT_MS) {
+      console.log(`[evict] Idle torrent ${hash}`);
+      destroyEngine(hash);
+    }
+  }
+  // 2. Enforce MAX_ACTIVE_ENGINES
+  while (engines.size >= MAX_ACTIVE_ENGINES) {
+    let oldestHash = null;
+    let oldestTime = Infinity;
+    for (const [hash, item] of engines.entries()) {
+      if (item.activeStreams <= 0 && item.lastAccess < oldestTime) {
+        oldestTime = item.lastAccess;
+        oldestHash = hash;
+      }
+    }
+    if (!oldestHash) {
+      oldestHash = engines.keys().next().value;
+    }
+    if (oldestHash) destroyEngine(oldestHash);
+    else break;
+  }
+  // 3. Enforce disk cache cap
+  try {
+    let totalBytes = getDirSize(CACHE_DIR);
+    if (totalBytes > MAX_CACHE_BYTES) {
+      const dirs = fs
+        .readdirSync(CACHE_DIR, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !engines.has(d.name))
+        .map((d) => {
+          const p = path.join(CACHE_DIR, d.name);
+          return { path: p, mtime: fs.statSync(p).mtimeMs };
+        })
+        .sort((a, b) => a.mtime - b.mtime);
+
+      for (const d of dirs) {
+        if (totalBytes <= MAX_CACHE_BYTES * 0.8) break;
+        const sz = getDirSize(d.path);
+        fs.rmSync(d.path, { recursive: true, force: true });
+        totalBytes -= sz;
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+setInterval(evictIfNeeded, 2 * 60 * 1000).unref();
+
+function getOrCreateEngine(magnet, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const hash = extractInfoHash(magnet);
+    if (!hash) return reject(new Error('Invalid magnet link'));
+
+    if (engines.has(hash)) {
+      const existing = engines.get(hash);
+      existing.lastAccess = Date.now();
+      if (existing.ready) return resolve(existing);
+    }
+
+    evictIfNeeded();
+    const tmpPath = path.join(CACHE_DIR, hash);
+    fs.mkdirSync(tmpPath, { recursive: true });
+
+    const engine = torrentStream(magnet, {
+      connections: 30,
+      uploads: 2,
+      tmp: CACHE_DIR,
+      path: tmpPath,
+      verify: false,
+    });
+
+    const record = {
+      hash,
+      engine,
+      tmpPath,
+      ready: false,
+      lastAccess: Date.now(),
+      activeStreams: 0,
+    };
+    engines.set(hash, record);
+
+    const timer = setTimeout(() => {
+      if (!record.ready) {
+        destroyEngine(hash);
+        reject(new Error('Metadata timeout'));
+      }
+    }, timeoutMs);
+
+    engine.on('ready', () => {
+      clearTimeout(timer);
+      record.ready = true;
+      record.lastAccess = Date.now();
+      resolve(record);
+    });
+
+    engine.on('error', (err) => {
+      clearTimeout(timer);
+      if (!record.ready) {
+        destroyEngine(hash);
+        reject(err);
+      }
+    });
+  });
+}
+
+function pickVideoFile(files, season, episode) {
+  const videoFiles = files
+    .map((f, idx) => ({ file: f, idx }))
+    .filter((x) => VIDEO_EXT_RE.test(x.file.name) && !/\bsample\b/i.test(x.file.name));
+
+  if (videoFiles.length === 0) return null;
+
+  if (Number(season) > 0 && Number(episode) > 0) {
+    const se = String(Number(season)).padStart(2, '0');
+    const ep = String(Number(episode)).padStart(2, '0');
+    const epRe = new RegExp(`(?:s0?${Number(season)}e0?${Number(episode)}\\b|s${se}e${ep}|\\b${Number(season)}x${ep}\\b)`, 'i');
+    const matched = videoFiles.find((x) => epRe.test(x.file.name));
+    if (matched) return matched;
+  }
+
+  // Largest video file (main feature)
+  videoFiles.sort((a, b) => b.file.length - a.file.length);
+  return videoFiles[0];
+}
+
+const app = express();
+app.use(express.json());
+
+app.get('/health', (req, res) => {
+  const mem = process.memoryUsage();
+  res.json({
+    status: 'ok',
+    activeEngines: engines.size,
+    rssMB: Math.round(mem.rss / 1024 / 1024),
+    cacheDir: CACHE_DIR,
+  });
+});
+
+app.post('/resolve', async (req, res) => {
+  try {
+    const { title, year, type, season = 0, episode = 0, imdbId } = req.body || {};
+    if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
+
+    const candidates = await findCandidates({ title, year, type, season, episode, imdbId });
+    if (candidates.length === 0) {
+      return res.json({ ok: false, streams: [], reason: 'no_torrents_found' });
+    }
+
+    const resolvedStreams = [];
+    for (const cand of candidates) {
+      try {
+        const rec = await getOrCreateEngine(cand.magnet, 7500);
+        const picked = pickVideoFile(rec.engine.files, season, episode);
+        if (!picked) continue;
+
+        const isMp4 = /\.mp4$/i.test(picked.file.name);
+        // Deselect all other files to save bandwidth & disk
+        rec.engine.files.forEach((f, i) => {
+          if (i !== picked.idx) f.deselect();
+        });
+        picked.file.select();
+
+        resolvedStreams.push({
+          infoHash: rec.hash,
+          fileIndex: picked.idx,
+          fileName: picked.file.name,
+          size: picked.file.length,
+          quality: cand.quality || '720p',
+          source: cand.source,
+          seeds: cand.seeds,
+          isMp4,
+          needsRemux: !isMp4,
+        });
+      } catch (err) {
+        console.warn(`[resolve] candidate failed (${cand.title}):`, err.message);
+      }
+    }
+
+    res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/stream/:infoHash/:fileIndex', (req, res) => {
+  const hash = String(req.params.infoHash || '').toLowerCase();
+  const fileIndex = Number(req.params.fileIndex);
+  const remux = req.query.remux === '1';
+
+  const rec = engines.get(hash);
+  if (!rec || !rec.ready) {
+    return res.status(404).json({ error: 'Torrent session expired or not active' });
+  }
+
+  const file = rec.engine.files[fileIndex];
+  if (!file) {
+    return res.status(404).json({ error: 'File index not found' });
+  }
+
+  rec.lastAccess = Date.now();
+  rec.activeStreams += 1;
+
+  let cleaned = false;
+  const onDone = () => {
+    if (cleaned) return;
+    cleaned = true;
+    rec.activeStreams = Math.max(0, rec.activeStreams - 1);
+    rec.lastAccess = Date.now();
+  };
+
+  if (remux) {
+    res.writeHead(200, {
+      'Content-Type': 'video/mp4',
+      'Transfer-Encoding': 'chunked',
+      'Cache-Control': 'no-cache',
+    });
+    const stream = file.createReadStream();
+    const ff = spawn('ffmpeg', [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', 'pipe:0',
+      '-c:v', 'copy',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+      '-f', 'mp4',
+      'pipe:1',
+    ]);
+
+    stream.pipe(ff.stdin);
+    ff.stdout.pipe(res);
+
+    const cleanup = () => {
+      onDone();
+      try { stream.destroy(); } catch {}
+      try { ff.kill('SIGKILL'); } catch {}
+    };
+    req.on('close', cleanup);
+    ff.on('close', cleanup);
+    stream.on('error', cleanup);
+    return;
+  }
+
+  const total = file.length;
+  const ext = path.extname(file.name).toLowerCase();
+  const contentType = ext === '.mkv' ? 'video/x-matroska' : ext === '.webm' ? 'video/webm' : 'video/mp4';
+
+  const rangeHeader = req.headers.range;
+  if (rangeHeader) {
+    const match = rangeHeader.replace(/bytes=/, '').split('-');
+    const start = parseInt(match[0], 10);
+    const end = match[1] ? Math.min(parseInt(match[1], 10), total - 1) : total - 1;
+
+    if (isNaN(start) || start >= total || end < start) {
+      onDone();
+      return res.status(416).set('Content-Range', `bytes */${total}`).end();
+    }
+
+    const chunkSize = end - start + 1;
+    res.writeHead(206, {
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': chunkSize,
+      'Content-Type': contentType,
+    });
+
+    const stream = file.createReadStream({ start, end });
+    stream.pipe(res);
+    req.on('close', () => {
+      onDone();
+      try { stream.destroy(); } catch {}
+    });
+    stream.on('end', onDone);
+    stream.on('error', onDone);
+  } else {
+    res.writeHead(200, {
+      'Accept-Ranges': 'bytes',
+      'Content-Length': total,
+      'Content-Type': contentType,
+    });
+    const stream = file.createReadStream();
+    stream.pipe(res);
+    req.on('close', () => {
+      onDone();
+      try { stream.destroy(); } catch {}
+    });
+    stream.on('end', onDone);
+    stream.on('error', onDone);
+  }
+});
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`MovieVerse torrent-bridge listening on 127.0.0.1:${PORT} (cache: ${CACHE_DIR})`);
+});

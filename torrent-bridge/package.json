@@ -1,0 +1,15 @@
+{
+  "name": "movieverse-torrent-bridge",
+  "version": "1.0.0",
+  "description": "Memory-lean Torrent-to-HTTP Range streaming bridge for MovieVerse",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --max-old-space-size=256 server.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2",
+    "torrent-stream": "^1.2.0"
+  }
+}

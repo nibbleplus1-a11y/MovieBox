@@ -55,7 +55,7 @@ app = FastAPI(
 )
 
 # ── Selective GZip: compress JSON/text/HTML/VTT > 1KB, NEVER touch binary video/image/APK streams ──
-_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/image", "/api/proxy/image", "/download/app", "/download/tv")
+_GZIP_SKIP_PREFIXES = ("/api/proxy/stream", "/api/torrent/stream", "/api/image", "/api/proxy/image", "/download/app", "/download/tv")
 
 class SelectiveGZipMiddleware:
     def __init__(self, app, minimum_size: int = 1024):
@@ -3418,6 +3418,118 @@ async def probe_stream_servers(
     }
 
 
+TORRENT_BRIDGE_URL = os.getenv("TORRENT_BRIDGE_URL", "http://127.0.0.1:4001")
+
+
+async def _resolve_torrent_streams(
+    title: str,
+    year: Optional[str],
+    is_series: bool,
+    season: int,
+    episode: int,
+    imdb_id: Optional[str],
+    base_url: str,
+) -> List[Dict[str, Any]]:
+    """Tier-2 fallback: query local torrent-bridge for playable MP4/remuxed HTTP streams."""
+    if not title:
+        return []
+    cache_key = f"torrent_resolve:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
+    cached = app_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    payload = {
+        "title": title,
+        "year": year,
+        "type": "series" if is_series else "movie",
+        "season": season if is_series else 0,
+        "episode": episode if is_series else 0,
+        "imdbId": imdb_id,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+    except Exception:
+        return []
+
+    raw_streams = data.get("streams") or []
+    out: List[Dict[str, Any]] = []
+    for item in raw_streams:
+        info_hash = item.get("infoHash")
+        file_idx = item.get("fileIndex")
+        if not info_hash or file_idx is None:
+            continue
+        q_str = str(item.get("quality") or "720p")
+        q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
+        remux_qs = "?remux=1" if item.get("needsRemux") else ""
+        out.append({
+            "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
+            "format": "MP4",
+            "quality": q_str,
+            "quality_value": q_val,
+            "resolution_tag": q_str,
+            "url": f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}{remux_qs}",
+            "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
+            "codec": "h264/aac",
+            "duration_sec": 0,
+            "headers": {},
+        })
+
+    if out:
+        app_cache.set(cache_key, out, ttl=1800)
+    return out
+
+
+@app.api_route("/api/torrent/stream/{info_hash}/{file_index}", methods=["GET", "HEAD"])
+async def proxy_torrent_stream(request: Request, info_hash: str, file_index: int, remux: int = 0):
+    """Stream HTTP Range bytes from the local torrent-bridge microservice."""
+    if not re.fullmatch(r"[a-fA-F0-9]{32,40}|[a-zA-Z2-7]{32}", info_hash):
+        raise HTTPException(status_code=400, detail="Invalid infoHash")
+
+    upstream_url = f"{TORRENT_BRIDGE_URL}/stream/{info_hash.lower()}/{file_index}"
+    if remux:
+        upstream_url += "?remux=1"
+
+    req_headers = {}
+    if "range" in request.headers:
+        req_headers["Range"] = request.headers["range"]
+
+    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0))
+    try:
+        upstream_req = client.build_request(request.method, upstream_url, headers=req_headers)
+        upstream_resp = await client.send(upstream_req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Torrent bridge unavailable: {exc}")
+
+    fwd_headers = {}
+    for h in ("content-type", "content-length", "content-range", "accept-ranges", "cache-control"):
+        if h in upstream_resp.headers:
+            fwd_headers[h.title()] = upstream_resp.headers[h]
+
+    async def _iter_bytes():
+        try:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream_resp.aclose()
+            await client.aclose()
+
+    if request.method == "HEAD":
+        await upstream_resp.aclose()
+        await client.aclose()
+        return Response(status_code=upstream_resp.status_code, headers=fwd_headers)
+
+    return StreamingResponse(
+        _iter_bytes(),
+        status_code=upstream_resp.status_code,
+        headers=fwd_headers,
+    )
+
+
 @app.get("/api/stream/{subject_id}")
 async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None):
     if not subject_id or subject_id == "None":
@@ -3615,6 +3727,24 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         streams = s1_streams
                 except Exception:
                     pass
+
+        # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4)
+        if len(streams) == 0 and title and not is_coming_soon:
+            proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+            host = request.headers.get("host") or "movieverse.click"
+            req_base_url = f"{proto}://{host}"
+            t2_imdb = imdb_id or (subject_id if subject_id.startswith("tt") else None) or (details.get("imdb_id") if details else None)
+            torrent_streams = await _resolve_torrent_streams(
+                title=title,
+                year=det_release,
+                is_series=is_ser,
+                season=local_se or 1,
+                episode=local_ep or 1,
+                imdb_id=t2_imdb,
+                base_url=req_base_url,
+            )
+            if torrent_streams:
+                streams.extend(torrent_streams)
 
         # Always attempt IMDB fallback when no direct streams available
         if title and not is_coming_soon:

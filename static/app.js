@@ -2612,6 +2612,10 @@ let _streamRefreshInProgress = false;
 
 function getProxyStreamUrl(stream) {
     if (!stream || !stream.url) return '';
+    // Local torrent-bridge streams already support native Range streaming from our origin — never double-proxy
+    if (stream.url.includes('/api/torrent/stream/') || stream.url.startsWith('/api/')) {
+        return stream.url;
+    }
     const sidParam = currentPlayingSubjectId ? `&subject_id=${encodeURIComponent(currentPlayingSubjectId)}` : '';
     // Always use movie-box.co as Referer — the hakunaymatata CDN whitelists it
     const ref = 'https://movie-box.co/';
