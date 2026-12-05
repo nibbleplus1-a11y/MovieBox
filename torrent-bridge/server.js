@@ -7,9 +7,9 @@ const { findCandidates, findDubs } = require('./scrapers');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
 const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
-const MAX_ACTIVE_ENGINES = 5;
-const MAX_CACHE_BYTES = 15 * 1024 * 1024 * 1024; // 15 GB hard cap
-const IDLE_EVICT_MS = 20 * 60 * 1000; // 20 minutes idle eviction
+const MAX_ACTIVE_ENGINES = 2;
+const MAX_CACHE_BYTES = 12 * 1024 * 1024 * 1024; // 12 GB hard cap
+const IDLE_EVICT_MS = 10 * 60 * 1000; // 10 minutes idle eviction
 const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|avi)$/i;
 
 const DEFAULT_TRACKERS = [
@@ -134,8 +134,8 @@ function getOrCreateEngine(magnet, timeoutMs = 8000) {
     fs.mkdirSync(tmpPath, { recursive: true });
 
     const engine = torrentStream(magnet, {
-      connections: 30,
-      uploads: 2,
+      connections: 15,
+      uploads: 0,
       tmp: CACHE_DIR,
       path: tmpPath,
       verify: false,
@@ -240,38 +240,35 @@ app.post('/resolve', async (req, res) => {
       return res.json({ ok: false, streams: [], dubs: [], reason: 'no_torrents_found' });
     }
 
-    const results = await Promise.all(
-      candidates.map(async (cand) => {
-        try {
-          const rec = await getOrCreateEngine(cand.magnet, 7500);
-          const picked = pickVideoFile(rec.engine.files, season, episode);
-          if (!picked) return null;
-
+    // Only resolve the single best candidate to keep 1-vCPU VPS fast and responsive
+    const primaryCand = candidates[0];
+    const resolvedStreams = [];
+    if (primaryCand) {
+      try {
+        const rec = await getOrCreateEngine(primaryCand.magnet, 7500);
+        const picked = pickVideoFile(rec.engine.files, season, episode);
+        if (picked) {
           const isMp4 = /\.mp4$/i.test(picked.file.name);
           rec.engine.files.forEach((f, i) => {
             if (i !== picked.idx) f.deselect();
           });
           picked.file.select();
-          prewarmFileEdges(picked.file);
-
-          return {
+          resolvedStreams.push({
             infoHash: rec.hash,
             fileIndex: picked.idx,
             fileName: picked.file.name,
             size: picked.file.length,
-            quality: cand.quality || '720p',
-            source: cand.source,
-            seeds: cand.seeds,
+            quality: primaryCand.quality || '720p',
+            source: primaryCand.source,
+            seeds: primaryCand.seeds,
             isMp4,
             needsRemux: !isMp4,
-          };
-        } catch (err) {
-          console.warn(`[resolve] candidate failed (${cand.title}):`, err.message);
-          return null;
+          });
         }
-      })
-    );
-    const resolvedStreams = results.filter(Boolean);
+      } catch (err) {
+        console.warn(`[resolve] candidate failed (${primaryCand.title}):`, err.message);
+      }
+    }
 
     res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams, dubs });
   } catch (err) {

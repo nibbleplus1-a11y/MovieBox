@@ -1382,7 +1382,11 @@ async function switchAudioDub(dubSubjectId, langName) {
                 .then(cRes => {
                     if (cRes && cRes.captions && cRes.captions.length > 0) {
                         const existingUrls = new Set((activeCaptionList || []).map(c => c.url));
-                        const newCaptions = cRes.captions.filter(c => !existingUrls.has(c.url));
+                        const existingLangs = new Set((activeCaptionList || []).map(c => String(c.language || c.code || '').replace(/\s*\(.*?\)/g, '').trim().toLowerCase()));
+                        const newCaptions = cRes.captions.filter(c => {
+                            const nl = String(c.language || c.code || '').replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
+                            return !existingUrls.has(c.url) && (!nl || !existingLangs.has(nl));
+                        });
                         activeCaptionList = [...newCaptions, ...(activeCaptionList || [])];
                         renderSettingsSubsList(activeCaptionList);
                     }

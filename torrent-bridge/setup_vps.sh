@@ -40,9 +40,12 @@ After=network.target
 Type=simple
 User=ubuntu
 WorkingDirectory=$SCRIPT_DIR
-Environment=NODE_OPTIONS=--max-old-space-size=256
+Environment=NODE_OPTIONS=--max-old-space-size=200
 Environment=TORRENT_BRIDGE_PORT=4001
 Environment=TORRENT_CACHE_DIR=/var/cache/mv_torrents
+Nice=15
+CPUQuota=40%
+MemoryMax=220M
 ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=3

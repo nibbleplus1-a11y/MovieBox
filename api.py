@@ -3257,6 +3257,43 @@ def get_detail(subject_id: str, response: Response, title: Optional[str] = Query
 def get_episodes(subject_id: str):
     if not subject_id or subject_id == "None":
         return {"subject_id": subject_id, "seasons": []}
+    if subject_id.startswith("tt"):
+        cache_key = f"episodes:{subject_id}"
+        cached = app_cache.get(cache_key)
+        if cached is not None:
+            return {"subject_id": subject_id, "seasons": cached}
+        try:
+            r = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{subject_id}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+            if r.status_code == 200:
+                videos = r.json().get("meta", {}).get("videos") or []
+                by_season: Dict[int, List[Dict[str, Any]]] = {}
+                for v in videos:
+                    se_num = int(v.get("season") or 0)
+                    ep_num = int(v.get("episode") or 0)
+                    if se_num <= 0 or ep_num <= 0:
+                        continue
+                    by_season.setdefault(se_num, []).append({
+                        "season": se_num,
+                        "season_number": se_num,
+                        "episode": ep_num,
+                        "title": v.get("name") or v.get("title") or f"Episode {ep_num}",
+                    })
+                season_list = []
+                for se_num in sorted(by_season.keys()):
+                    eps = sorted(by_season[se_num], key=lambda x: x["episode"])
+                    season_list.append({
+                        "season": se_num,
+                        "season_number": se_num,
+                        "episode_count": len(eps),
+                        "episodes": eps,
+                        "resolutions": [],
+                    })
+                if season_list:
+                    app_cache.set(cache_key, season_list, ttl=86400)
+                return {"subject_id": subject_id, "seasons": season_list}
+        except Exception:
+            pass
+        return {"subject_id": subject_id, "seasons": []}
     return {"subject_id": subject_id, "seasons": engine.get_episodes(subject_id)}
 
 def _normalize_title_str(s: str) -> str:
@@ -4002,6 +4039,23 @@ async def get_captions(response: Response, subject_id: str, se: int = 0, ep: int
                     })
         except Exception:
             pass
+
+    # Deduplicate subtitles by URL and normalized language so "English" never repeats 5x
+    deduped_subs = []
+    seen_sub_urls = set()
+    seen_sub_langs = set()
+    for s in subs:
+        u = (s.get("url") or "").strip()
+        if not u or u in seen_sub_urls:
+            continue
+        raw_lang = (s.get("language") or s.get("code") or "Unknown").strip()
+        norm_lang = re.sub(r'\s*\(.*?\)', '', raw_lang).strip().lower()
+        if norm_lang in seen_sub_langs:
+            continue
+        seen_sub_urls.add(u)
+        seen_sub_langs.add(norm_lang)
+        deduped_subs.append(s)
+    subs = deduped_subs
 
     res = {
         "subject_id": subject_id,
