@@ -3282,7 +3282,11 @@ async function quickPlay(subjectId, title, startTime = 0) {
                 if (chipsWrap) chipsWrap.innerHTML = `<span class="probe-chip healthy"><span class="chip-dot"></span>${fbLabel} ✓</span>`;
                 playInCinemaModal(null, startTime, firstFb);
                 _loadFallbackServersInBackground(subjectId, title, year, isFinalSeries, targetSe, targetEp);
+                adDonePromise.then(() => {
+                    if (loadingState) loadingState.style.display = 'none';
+                });
             } else {
+                if (loadingState) loadingState.style.display = 'none';
                 if (errorState) errorState.style.display = 'flex';
                 showToast(`No streams found for "${title}". Try a different title.`, 'error');
             }
@@ -4189,6 +4193,8 @@ function changePlayerServer(serverId) {
 
     // Add iframe mode class — CSS hides video/plyr/buffering/seek-ripple elements
     // The player container, top bar, and server-switch controls remain fully visible.
+    const loadingStateEl = document.getElementById('playerLoadingState');
+    if (loadingStateEl) loadingStateEl.style.display = 'none';
     if (stage) stage.classList.add('is-iframe-mode');
     if (iframe) {
         iframe.style.display = 'block';
