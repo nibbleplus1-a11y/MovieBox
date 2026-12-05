@@ -2966,7 +2966,7 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
             r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
             if r.status_code == 200:
                 metas = r.json().get("metas", []) or []
-                for m in metas:
+                for m in metas[:limit]:
                     mid = m.get("id") or m.get("imdb_id")
                     if not mid or mid in seen_ids:
                         continue
@@ -2990,11 +2990,21 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
                         "language": "English",
                         "imdb_id": str(mid)
                     })
-                    if len(results) >= limit:
-                        return results
         except Exception:
             pass
-    return results
+    q_low = clean_q.lower()
+    q_norm = q_low.rstrip('s')
+    def _rank(item):
+        t = (item.get("title") or "").lower().strip()
+        if t == q_low or t.rstrip('s') == q_norm:
+            return (0, len(t))
+        if t.startswith(q_low) and ':' not in t:
+            return (1, len(t))
+        if t.startswith(q_low):
+            return (2, len(t))
+        return (3, len(t))
+    results.sort(key=_rank)
+    return results[:limit]
 
 @app.get("/search")
 def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, per_page: int = 20, _bust: Optional[str] = Query(None)):
