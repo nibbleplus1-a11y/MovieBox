@@ -1,9 +1,9 @@
 {
-  "version": "1.5.9",
-  "version_code": 43,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.9/MovieVerse.apk",
+  "version": "1.5.10",
+  "version_code": 44,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.10/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.9: Smoother mobile scrolling (memoized cards & recycled shelves), backup stream fallback for titles without direct CDN, and Game of Thrones / La La Land search & subtitles.",
+  "changelog": "✨ v1.5.10: Responsive layout on all phone font sizes & narrow screens, fixed More Like This posters, clearer clickable player controls, proper audio dub language names, and faster Tier-2 streaming.",
   "force_update": false
 }
