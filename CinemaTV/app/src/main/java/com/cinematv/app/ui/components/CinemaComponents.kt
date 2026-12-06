@@ -1,5 +1,11 @@
 package com.cinematv.app.ui.components
 
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -594,5 +600,54 @@ fun CinemaErrorView(
                 Text("Try Again")
             }
         }
+    }
+}
+
+private const val TV_ADSTERRA_HTML =
+    "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+        "<style>html,body{margin:0;padding:0;background:transparent;display:flex;align-items:center;justify-content:center;width:100%;height:50px;overflow:hidden;}</style>" +
+        "</head><body>" +
+        "<script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};</script>" +
+        "<script data-cfasync=\"false\" src=\"https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492\"></script>" +
+        "</body></html>"
+
+/**
+ * Non-focusable Adsterra 320x50 WebView banner for Android TV overlays.
+ * Never steals D-Pad focus from Skip/Continue buttons.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun TvAdsterraBanner(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .width(340.dp)
+            .height(58.dp)
+            .background(Color(0xFF0A0C14), RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = Modifier
+                .width(320.dp)
+                .height(50.dp),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    webViewClient = WebViewClient()
+                    loadDataWithBaseURL(
+                        "https://movieverse.click",
+                        TV_ADSTERRA_HTML,
+                        "text/html",
+                        "utf-8",
+                        null
+                    )
+                }
+            }
+        )
     }
 }

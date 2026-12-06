@@ -73,6 +73,7 @@ import com.cinematv.app.data.remote.CinemaApiService
 import com.cinematv.app.data.remote.TvAdManager
 import com.cinematv.app.ui.components.CinemaErrorView
 import com.cinematv.app.ui.components.CinemaLoadingView
+import com.cinematv.app.ui.components.TvAdsterraBanner
 import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
@@ -388,7 +389,8 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = CinemaColors.TextSecondary,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    TvAdsterraBanner()
+                    Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
                         enabled = prerollSecondsLeft <= 0,
@@ -439,7 +441,8 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = CinemaColors.TextSecondary,
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    TvAdsterraBanner()
+                    Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { if (postrollSecondsLeft <= 0) onBack() },
                         enabled = postrollSecondsLeft <= 0,
