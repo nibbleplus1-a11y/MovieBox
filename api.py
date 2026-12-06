@@ -2909,16 +2909,19 @@ def get_image_proxy_client() -> httpx.AsyncClient:
 @app.get("/api/image")
 @app.get("/api/proxy/image")
 async def proxy_image(url: str = Query(...)):
-    """High-speed image proxy that forces image/jpeg and caches covers to prevent Android Fresco MIME decoder failures."""
-    # Fast local bypass when Mobile/TV APK wraps our own /api/torrent/stream/ URL inside /api/proxy/stream
-    m_t2 = re.search(r"/api/torrent/stream/([a-fA-F0-9]{32,40}|[a-zA-Z2-7]{32})/(\d+)", url or "")
-    if m_t2:
-        return await proxy_torrent_stream(request, m_t2.group(1), int(m_t2.group(2)), remux=1 if "remux=1" in url else 0)
-
+    """High-speed image proxy with CDN thumbnail resizing and 30-day immutable browser caching."""
     if not is_safe_proxy_url(url):
         raise HTTPException(status_code=400, detail="Image host not permitted or untrusted")
 
-    cache_key = f"img:{hashlib.md5(url.encode()).hexdigest()}"
+    # Request compact ~340px WebP/JPEG from upstream CDNs for fast scrolling
+    fetch_url = url
+    if "image.tmdb.org/t/p/" in fetch_url:
+        fetch_url = re.sub(r"/t/p/(original|w780|w500)/", "/t/p/w342/", fetch_url)
+    elif ("aoneroom.com" in fetch_url or "hakunaymatata.com" in fetch_url) and "x-oss-process=" not in fetch_url:
+        sep = "&" if "?" in fetch_url else "?"
+        fetch_url = f"{fetch_url}{sep}x-oss-process=image/resize,w_340,m_lfit/format,webp/quality,q_80"
+
+    cache_key = f"img_v2:{hashlib.md5(fetch_url.encode()).hexdigest()}"
     cached_img = app_cache.get(cache_key)
     if cached_img:
         return Response(
@@ -2936,7 +2939,9 @@ async def proxy_image(url: str = Query(...)):
     }
     try:
         client = get_image_proxy_client()
-        r = await client.get(url, headers=headers)
+        r = await client.get(fetch_url, headers=headers)
+        if r.status_code != 200 and fetch_url != url:
+            r = await client.get(url, headers=headers)
         if r.status_code != 200:
             raise HTTPException(status_code=r.status_code, detail="Failed to fetch image")
 

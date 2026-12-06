@@ -947,7 +947,7 @@ function createMediaCardHtml(item) {
     return `
         <div class="media-card" onclick="openDetailsModal('${safeId}')" id="card-${safeId}">
             <div class="poster-wrap">
-                <img class="card-poster" src="${poster}" alt="${escapeHtml(fullTitle)}" loading="lazy" decoding="async" onerror="this.src='${fallback}'">
+                <img class="card-poster" src="${poster}" alt="${escapeHtml(fullTitle)}" decoding="async" onerror="this.src='${fallback}'">
                 ${rating ? `<span class="card-badge-rating">★ ${rating}</span>` : ''}
                 <span class="card-badge-type">${type}</span>
                 ${dubBadgeText ? `<span class="card-badge-dub" title="${escapeAttr(dubBadgeText)}">🎙 ${escapeHtml(dubBadgeText)}</span>` : ''}
