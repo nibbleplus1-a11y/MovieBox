@@ -151,14 +151,6 @@ export default function PlayerScreen() {
     };
 
     loadSimilar();
-    const [scaleMode, setScaleMode] = useState<'contain' | 'cover' | 'fill'>('contain');
-    const cycleScaleMode = () => {
-      const order: Array<'contain' | 'cover' | 'fill'> = ['contain', 'cover', 'fill'];
-      const next = order[(order.indexOf(scaleMode) + 1) % order.length];
-      setScaleMode(next);
-      webViewRef.current?.injectJavaScript(`if (window.setScaleMode) window.setScaleMode('${next}'); true;`);
-    };
-
     return () => { isMounted = false; };
   }, [currentId, isSeriesType]);
 
