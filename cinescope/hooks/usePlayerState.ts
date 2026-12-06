@@ -345,8 +345,9 @@ export function usePlayerState() {
         setUseIframe(false);
         setIframeServerName('');
         setStreamReferer(ref);
-        // Play directly from ultra-fast CDN edge; handleWebViewMessage fails over to proxy on error/stall
-        setStreamUrl(best.url);
+        // Use authenticated proxy immediately for CDN URLs (prevents Pakistan ISP / Referer 403 retries); local /api/torrent/stream passes straight through
+        const initialUrl = best.url.includes('/api/torrent/stream/') ? best.url : api.proxyUrl(best.url, ref);
+        setStreamUrl(initialUrl);
         setIsPlaying(true);
       } else {
         setError('Could not load this video right now. Please tap Retry.');

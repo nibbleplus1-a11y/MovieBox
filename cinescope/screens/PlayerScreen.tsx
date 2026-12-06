@@ -26,9 +26,9 @@ import { adManager } from '../services/adManager';
 const CACHE_KEY = 'movieverse_feed_cache_v2';
 
 export default function PlayerScreen() {
-  const insets    = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const route      = useRoute<any>();
+  const route = useRoute<any>();
   const { width: screenWidth } = useWindowDimensions();
   // Debounce back-press to prevent accidental double-tap app close
   const lastBackPressRef = useRef<number>(0);
@@ -121,7 +121,7 @@ export default function PlayerScreen() {
         let feedData: any = null;
         const cached = await AsyncStorage.getItem(CACHE_KEY);
         if (cached) {
-          try { feedData = JSON.parse(cached); } catch {}
+          try { feedData = JSON.parse(cached); } catch { }
         }
         if (!feedData) {
           feedData = await api.feed().catch(() => null);
@@ -147,10 +147,18 @@ export default function PlayerScreen() {
         }
 
         if (isMounted) setSimilarMovies(unique);
-      } catch {}
+      } catch { }
     };
 
     loadSimilar();
+    const [scaleMode, setScaleMode] = useState<'contain' | 'cover' | 'fill'>('contain');
+    const cycleScaleMode = () => {
+      const order: Array<'contain' | 'cover' | 'fill'> = ['contain', 'cover', 'fill'];
+      const next = order[(order.indexOf(scaleMode) + 1) % order.length];
+      setScaleMode(next);
+      webViewRef.current?.injectJavaScript(`if (window.setScaleMode) window.setScaleMode('${next}'); true;`);
+    };
+
     return () => { isMounted = false; };
   }, [currentId, isSeriesType]);
 
@@ -345,6 +353,14 @@ export default function PlayerScreen() {
     ? styles.playerContainerFullscreen
     : { height: (screenWidth * 9) / 16, width: '100%' };
 
+  const [scaleMode, setScaleMode] = useState<'contain' | 'cover' | 'fill'>('contain');
+  const cycleScaleMode = () => {
+    const order: Array<'contain' | 'cover' | 'fill'> = ['contain', 'cover', 'fill'];
+    const next = order[(order.indexOf(scaleMode) + 1) % order.length];
+    setScaleMode(next);
+    webViewRef.current?.injectJavaScript(`if (window.setScaleMode) window.setScaleMode('${next}'); true;`);
+  };
+
   return (
     <View style={styles.container}>
       <StatusBar hidden={isFullscreen} style="light" />
@@ -443,6 +459,9 @@ export default function PlayerScreen() {
           onSwitchQuality={switchQuality}
           onSwitchServer={switchServer}
           onSelectMovie={onSelectMovie}
+          onDownload={handleDownloadCurrent}
+          scaleMode={scaleMode}
+          onCycleScaleMode={cycleScaleMode}
         />
       )}
 

@@ -207,6 +207,13 @@ export const buildPlayerHTML = (
       post({ type: 'enhanceMode', mode: mode });
     };
 
+    // Video Scale / Aspect Ratio Switcher (contain | cover | fill)
+    window.setScaleMode = function(mode) {
+      if (v) {
+        v.style.objectFit = mode || 'contain';
+      }
+    };
+
     // Netflix / Prime Video style network speed & device detection
     function detectNetworkAndDisplay() {
       var speedMbps = 10.0;

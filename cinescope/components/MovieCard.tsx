@@ -35,6 +35,8 @@ function MovieCard({ id, title, cover, rating, type, onPress }: Props) {
           source={{ uri: cover || 'https://via.placeholder.com/120x180/1b1c26/666' }}
           style={styles.poster}
           resizeMode="cover"
+          fadeDuration={0}
+          resizeMethod="resize"
         />
         <View style={styles.overlay}>
           {parsedRating ? (

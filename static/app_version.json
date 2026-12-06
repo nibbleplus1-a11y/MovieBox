@@ -1,9 +1,9 @@
 {
-  "version": "1.5.10",
-  "version_code": 44,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.10/MovieVerse.apk",
+  "version": "1.5.11",
+  "version_code": 45,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.11/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.10: Responsive layout on all phone font sizes & narrow screens, fixed More Like This posters, clearer clickable player controls, proper audio dub language names, and faster Tier-2 streaming.",
+  "changelog": "✨ v1.5.11: Action bar with Download & Video Scale (Fit/Zoom/Stretch), 2-column non-truncating player controls, faster smooth scrolling on all phones, first-try stream loading, and clean Hindi/Original dub labels.",
   "force_update": false
 }

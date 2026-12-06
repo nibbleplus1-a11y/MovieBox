@@ -28,6 +28,9 @@ interface PlayerDashboardProps {
   onSwitchQuality: (stream: StreamSource) => void;
   onSwitchServer: (serverId: string) => void;
   onSelectMovie?: (movie: MovieCardData) => void;
+  onDownload?: () => void;
+  scaleMode?: 'contain' | 'cover' | 'fill';
+  onCycleScaleMode?: () => void;
 }
 
 export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
@@ -49,7 +52,11 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
   onSwitchQuality,
   onSwitchServer,
   onSelectMovie,
+  onDownload,
+  scaleMode = 'contain',
+  onCycleScaleMode,
 }) => {
+  const scaleLabel = scaleMode === 'cover' ? 'Zoom (Fill)' : scaleMode === 'fill' ? 'Stretch' : 'Fit Screen';
   const currentServerName = useIframe
     ? (fallbackServers.find((s) => s.id === selectedServer)?.name || 'Backup Player')
     : 'Standard Player';
@@ -85,16 +92,32 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
         </View>
       </View>
 
-      {/* ─── SIMPLE QUICK CONTROLS GRID ─── */}
+      {/* ─── ACTION ROW (Download & Video Scale) ─── */}
+      <View style={styles.actionChipsRow}>
+        {onDownload && (
+          <TouchableOpacity style={styles.primaryActionChip} onPress={onDownload} activeOpacity={0.75}>
+            <Ionicons name="download-outline" size={16} color="#fff" />
+            <Text style={styles.primaryActionText} numberOfLines={1}>Download</Text>
+          </TouchableOpacity>
+        )}
+        {onCycleScaleMode && (
+          <TouchableOpacity style={styles.secondaryActionChip} onPress={onCycleScaleMode} activeOpacity={0.75}>
+            <Ionicons name="expand-outline" size={16} color="#e2e8f0" />
+            <Text style={styles.secondaryActionText} numberOfLines={1}>Scale: {scaleLabel}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* ─── SIMPLE QUICK CONTROLS GRID (2-column so labels never truncate) ─── */}
       <View style={styles.compactSettingsContainer}>
         <Text style={styles.quickGridTitle}>Player Controls · Tap to change</Text>
         <View style={styles.quickGrid}>
           {([
             { key: 'audio' as const, icon: 'volume-high', label: 'Audio', value: (selectedDubName.replace('dub', '').trim() || 'Original').split(' ')[0] },
-            { key: 'subtitles' as const, icon: 'chatbox-ellipses', label: 'Subtitles', value: 'CC' },
+            { key: 'subtitles' as const, icon: 'chatbox-ellipses', label: 'Subtitles', value: 'CC / Off' },
             { key: 'quality' as const, icon: 'flash', label: 'Quality', value: activeStream?.quality || 'Auto' },
             { key: 'speed' as const, icon: 'speedometer', label: 'Speed', value: `${playbackSpeed}x` },
-            ...(seasonsCount > 0 ? [{ key: 'episodes' as const, icon: 'list', label: 'Episodes', value: `${seasonsCount} S` }] : []),
+            ...(seasonsCount > 0 ? [{ key: 'episodes' as const, icon: 'list', label: 'Episodes', value: `${seasonsCount} Seasons` }] : []),
           ] as Array<{ key: any; icon: any; label: string; value: string }>).map(item => (
             <TouchableOpacity
               key={item.key}
@@ -109,7 +132,7 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
                 <Text style={styles.quickBtnHeader} numberOfLines={1}>{item.label}</Text>
                 <Text style={styles.quickBtnValue} numberOfLines={1}>{item.value}</Text>
               </View>
-              <Ionicons name="chevron-down" size={13} color="#94a3b8" />
+              <Ionicons name="chevron-down" size={14} color="#94a3b8" />
             </TouchableOpacity>
           ))}
         </View>
@@ -148,6 +171,8 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
                       source={{ uri: api.resolvePoster(item.cover) }}
                       style={styles.posterImage}
                       resizeMode="cover"
+                      fadeDuration={0}
+                      resizeMethod="resize"
                     />
                     {rating ? (
                       <View style={styles.ratingBadge}>
@@ -243,19 +268,50 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 2,
   },
+  actionChipsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 14,
+  },
+  primaryActionChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#e50914',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  primaryActionText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  secondaryActionChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#1b1f2e',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  secondaryActionText: { color: '#e2e8f0', fontSize: 13, fontWeight: '700' },
   quickGridBtn: {
-    width: '30%',
+    width: '47%',
     flexGrow: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     backgroundColor: '#1b1f2e',
     borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.16)',
-    minWidth: 96,
+    minWidth: 135,
   },
   quickBtnIconBox: {
     width: 28,
