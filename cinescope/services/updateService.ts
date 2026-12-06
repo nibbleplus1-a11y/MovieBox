@@ -173,9 +173,10 @@ export async function downloadAndInstallApk(
 
   // 1. Preferred Android Native: Foreground Service with Status-Bar Notification & Range Resume
   if (Platform.OS === 'android' && MovieVerseDownloader) {
+    await cleanupUpdateInstallers();
     return new Promise<void>((resolve, reject) => {
-      const taskId = 'update_app_apk';
-      const filename = 'MovieVerse_Update.apk';
+      const taskId = `update_app_apk_${Date.now()}`;
+      const filename = `MovieVerse_Update_${Date.now()}.apk`;
       const title = 'MovieVerse App Update';
 
       const progressSub = DeviceEventEmitter.addListener('MVDownloadProgress', (ev) => {

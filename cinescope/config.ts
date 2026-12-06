@@ -30,8 +30,8 @@ export const CONFIG = {
   // App info
   APP_NAME: 'MovieVerse',
   APP_TAGLINE: '1080P CINEMA & STREAM HUB',
-  APP_VERSION: '1.5.9',
-  APP_BUILD: 43,
+  APP_VERSION: '1.5.12',
+  APP_BUILD: 46,
   IS_TV_BUILD: process.env.EXPO_PUBLIC_TV_BUILD === '1' || false,
 
   // ═══════════════════════════════════════════════════════════════
