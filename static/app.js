@@ -196,6 +196,17 @@ const AdEngine = {
      * or after the user skips / countdown expires. The stream should start
      * buffering in the background as soon as this function is called.
      */
+    _mountAdSlot(slotId) {
+        const el = document.getElementById(slotId);
+        if (!el) return;
+        el.innerHTML = `<iframe title="Sponsored Banner" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;" srcdoc="<!DOCTYPE html><html><body style='margin:0;padding:0;background:transparent;display:flex;justify-content:center;align-items:center;'><script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};<\\/script><script data-cfasync='false' src='https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492'><\\/script></body></html>"></iframe>`;
+    },
+
+    _unmountAdSlot(slotId) {
+        const el = document.getElementById(slotId);
+        if (el) el.innerHTML = '';
+    },
+
     runPrerollIfEligible(onComplete) {
         if (!this.canShowPreroll()) {
             if (typeof onComplete === 'function') onComplete();
@@ -205,6 +216,7 @@ const AdEngine = {
         this._setLastTime('mv_last_preroll');
         this.onPrerollCompleteCallback = onComplete;
         this.prerollSecondsLeft = this.PREROLL_DURATION;
+        this._mountAdSlot('prerollAdSlot');
 
         const overlay = document.getElementById('cinemaPrerollOverlay');
         const timerText = document.getElementById('prerollTimerText');
@@ -261,6 +273,7 @@ const AdEngine = {
         }
         const overlay = document.getElementById('cinemaPrerollOverlay');
         if (overlay) overlay.style.display = 'none';
+        this._unmountAdSlot('prerollAdSlot');
 
         if (fromUserClick) {
             try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch {}
@@ -284,6 +297,7 @@ const AdEngine = {
         this._setLastTime('mv_last_exit_ad');
         const modal = document.getElementById('exitInterstitialModal');
         if (modal) {
+            this._mountAdSlot('interstitialAdSlot');
             modal.style.display = 'flex';
             modal.classList.add('active');
         }
@@ -295,6 +309,7 @@ const AdEngine = {
             modal.classList.remove('active');
             modal.style.display = 'none';
         }
+        this._unmountAdSlot('interstitialAdSlot');
         if (fromUserClick) {
             try { window.open('https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41', '_blank', 'noopener'); } catch {}
         }

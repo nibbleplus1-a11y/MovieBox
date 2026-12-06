@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { useIsFocused } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../../config';
 import { useTVDetect } from '../../hooks/useTVDetect';
@@ -58,10 +59,14 @@ export const AdBannerPlaceholder: React.FC<AdBannerPlaceholderProps> = ({
   onPress,
 }) => {
   const { isTVDevice } = useTVDetect();
+  const isFocused = useIsFocused();
   const [adFailed, setAdFailed] = useState(false);
 
-  // On mobile phones, render the live Adsterra 320x50 banner inside a fixed-height WebView
+  // Only mount live Adsterra WebView on focused screen (prevents multi-WebView lag on budget phones)
   if (!isTVDevice && !adFailed) {
+    if (!isFocused) {
+      return <View style={styles.liveBannerWrap} />;
+    }
     return (
       <View style={styles.liveBannerWrap}>
         <WebView

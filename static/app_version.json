@@ -1,9 +1,9 @@
 {
-  "version": "1.5.14",
-  "version_code": 48,
-  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.14/MovieVerse.apk",
+  "version": "1.5.15",
+  "version_code": 49,
+  "download_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.15/MovieVerse.apk",
   "cdn_download_url": "https://movieverse.click/download/app",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk",
-  "changelog": "✨ v1.5.14: Live Adsterra 320x50 banner integration across Mobile & Web with zero layout shift.",
+  "changelog": "✨ v1.5.15: Optimized mobile ad WebView memory (unmounts off-screen ads to eliminate lag) with live Adsterra 320x50 banners.",
   "force_update": false
 }

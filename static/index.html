@@ -307,7 +307,8 @@
             <!-- In-Feed Native Ad Banner Slot 1 -->
             <div id="inFeedAdBanner" class="in-feed-ad-banner">
                 <div class="ad-pill-badge">Sponsored</div>
-                <div id="inFeedAdContainer" class="in-feed-ad-content" style="display:flex;justify-content:center;align-items:center;min-height:58px;">
+                <div id="inFeedAdContainer" class="in-feed-ad-content"
+                    style="display:flex;justify-content:center;align-items:center;min-height:58px;">
                     <iframe title="Sponsored Banner" width="320" height="50" scrolling="no" loading="lazy"
                         style="border:0;overflow:hidden;border-radius:8px;background:transparent;"
                         srcdoc="<!DOCTYPE html><html><body style='margin:0;padding:0;background:transparent;display:flex;justify-content:center;align-items:center;'><script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};</script><script data-cfasync='false' src='https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492'></script></body></html>"></iframe>
@@ -808,20 +809,11 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="preroll-ad-body" id="prerollAdBody">
-                            <div class="preroll-spotlight">
-                                <div class="preroll-icon">🎬</div>
-                                <div class="preroll-info">
-                                    <h4 class="preroll-ad-title" id="prerollAdTitle">Experience 1080p Cinema Streaming
-                                    </h4>
-                                    <p class="preroll-ad-desc" id="prerollAdDesc">Ultra HD resolution with
-                                        multi-language audio dubs & zero buffering on MovieVerse.</p>
-                                    <a id="prerollAdLink" href="https://uplcm.com/4/12213398" target="_blank"
-                                        rel="noopener" class="preroll-ad-cta">
-                                        Visit Sponsor ↗
-                                    </a>
-                                </div>
-                            </div>
+                        <div class="preroll-ad-body" id="prerollAdBody" style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+                            <div id="prerollAdSlot" style="display:flex;justify-content:center;align-items:center;min-height:54px;"></div>
+                            <a id="prerollAdLink" href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" class="preroll-ad-cta">
+                                Visit Sponsor ↗
+                            </a>
                         </div>
                         <div class="preroll-bottom-bar">
                             <div class="preroll-progress-track">
@@ -1426,11 +1418,8 @@
                 <p class="interstitial-desc">Discover more trending releases, Hollywood blockbusters, and 1080p
                     downloads.</p>
             </div>
-            <div id="interstitialAdSlot" class="interstitial-ad-slot" style="display:flex;justify-content:center;align-items:center;min-height:58px;">
-                <iframe title="Sponsored Recommendation" width="320" height="50" scrolling="no" loading="lazy"
-                    style="border:0;overflow:hidden;border-radius:8px;background:transparent;"
-                    srcdoc="<!DOCTYPE html><html><body style='margin:0;padding:0;background:transparent;display:flex;justify-content:center;align-items:center;'><script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};</script><script data-cfasync='false' src='https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492'></script></body></html>"></iframe>
-            </div>
+            <div id="interstitialAdSlot" class="interstitial-ad-slot"
+                style="display:flex;justify-content:center;align-items:center;min-height:58px;"></div>
             <div class="interstitial-actions">
                 <button class="btn btn-secondary btn-block" onclick="closeExitInterstitial()">Back to Movies</button>
             </div>
@@ -1574,12 +1563,12 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=7.5.6-subs"></script>
+    <script defer src="/static/app.js?v=7.5.7-ads"></script>
     <!-- Monetag Service Worker Registration -->
     <script>
-    if ('servi         gator) {
+        if ('servi         gator) {
         window.addEventList            ad', function() {
-            navigator. servi                ister('/sw.js').catch(function(){});
+        navigator.servi                ister('/sw.js').catch(function () { });
         });
     }
     </script>
