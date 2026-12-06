@@ -167,9 +167,9 @@ export async function downloadAndInstallApk(
   downloadUrl: string,
   onProgress?: (progress: DownloadProgress) => void
 ): Promise<void> {
-  const GITHUB_CDN_URL = 'https://github.com/nibbleplus1-a11y/MovieBox/releases/latest/download/MovieVerse.apk';
-  // Always prioritize GitHub global CDN edge for multi-megabyte/s download speeds
-  const targetUrl = downloadUrl && downloadUrl.includes('github.com') ? downloadUrl : GITHUB_CDN_URL;
+  const VPS_CDN_URL = 'https://movieverse.click/download/app';
+  // Prefer explicit downloadUrl (e.g. VPS /download/app or versioned GitHub release) — never /releases/latest which can point to TV release
+  const targetUrl = downloadUrl || VPS_CDN_URL;
 
   // 1. Preferred Android Native: Foreground Service with Status-Bar Notification & Range Resume
   if (Platform.OS === 'android' && MovieVerseDownloader) {

@@ -157,6 +157,8 @@ const AdEngine = {
 
     // ── Init (called once on page load) ────────────────────────────────────
     async init() {
+        // Defer in-feed Adsterra iframe until after initial page load so browser spinner finishes immediately
+        setTimeout(() => this._mountAdSlot('inFeedAdContainer'), 1200);
         // Run lightweight DOM bait check after page settles to detect adblockers
         setTimeout(() => {
             try {

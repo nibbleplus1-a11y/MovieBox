@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, Animated,
-  Dimensions
+  Dimensions, Image
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -92,21 +92,18 @@ export default function SplashScreen({ onFinish }: Props) {
         ]}
       />
 
-      {/* Logo */}
+      {/* Logo matching Mobile App Icon */}
       <Animated.View
         style={[
           styles.logoContainer,
           { opacity: logoOpacity, transform: [{ scale: logoScale }] },
         ]}
       >
-        <LinearGradient
-          colors={['#FF2E55', '#8B1A2A']}
-          style={styles.logoCircle}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-        >
-          <Text style={styles.logoIcon}>▶</Text>
-        </LinearGradient>
+        <Image
+          source={require('../assets/icon.png')}
+          style={{ width: 96, height: 96, borderRadius: 22 }}
+          resizeMode="cover"
+        />
       </Animated.View>
 
       {/* App name + tagline */}
