@@ -12448,11 +12448,7 @@ kbd {
     }
 }
 
-/* Prevent laptop GPU/CPU lag from offscreen shelves and infinite pulse animations */
-.shelf-row-wrapper {
-    content-visibility: auto;
-    contain-intrinsic-size: 340px;
-}
+/* Prevent laptop GPU/CPU lag from infinite pulse animations without re-rendering shelves on scroll */
 .preroll-pulse,
 .social-bar-pulse,
 .badge-pulse {

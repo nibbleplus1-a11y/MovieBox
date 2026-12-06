@@ -201,7 +201,7 @@ const AdEngine = {
     _mountAdSlot(slotId) {
         const el = document.getElementById(slotId);
         if (!el) return;
-        el.innerHTML = `<iframe title="Sponsored Banner" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;" srcdoc="<!DOCTYPE html><html><body style='margin:0;padding:0;background:transparent;display:flex;justify-content:center;align-items:center;'><script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};<\\/script><script data-cfasync='false' src='https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492'><\\/script></body></html>"></iframe>`;
+        el.innerHTML = `<iframe title="Sponsored Banner" src="/static/ad_banner.html?t=${Date.now()}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`;
     },
 
     _unmountAdSlot(slotId) {
