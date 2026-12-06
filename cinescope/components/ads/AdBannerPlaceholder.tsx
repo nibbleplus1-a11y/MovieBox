@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Linking } from 'react-native';
+import { WebView } from 'react-native-webview';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../../config';
 import { useTVDetect } from '../../hooks/useTVDetect';
+
+const ADSTERRA_BANNER_HTML = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><style>html,body{margin:0;padding:0;background:transparent;display:flex;align-items:center;justify-content:center;width:100%;height:50px;overflow:hidden;}</style></head><body><script>atOptions={'key':'f3918f5d4e57ad6e121654525d08f492','format':'iframe','height':50,'width':320,'params':{}};<\/script><script data-cfasync="false" src="https://bancadeltempoidea.org/22/f3918f5d4e57ad6e121654525d08f492"><\/script></body></html>`;
 
 interface AdBannerPlaceholderProps {
   variant?: 'feed' | 'compact' | 'player';
@@ -55,6 +58,35 @@ export const AdBannerPlaceholder: React.FC<AdBannerPlaceholderProps> = ({
   onPress,
 }) => {
   const { isTVDevice } = useTVDetect();
+  const [adFailed, setAdFailed] = useState(false);
+
+  // On mobile phones, render the live Adsterra 320x50 banner inside a fixed-height WebView
+  if (!isTVDevice && !adFailed) {
+    return (
+      <View style={styles.liveBannerWrap}>
+        <WebView
+          source={{ html: ADSTERRA_BANNER_HTML, baseUrl: 'https://movieverse.click' }}
+          style={styles.liveBannerWebView}
+          scrollEnabled={false}
+          bounces={false}
+          javaScriptEnabled
+          domStorageEnabled
+          originWhitelist={['*']}
+          mixedContentMode="always"
+          onError={() => setAdFailed(true)}
+          onHttpError={() => setAdFailed(true)}
+          onShouldStartLoadWithRequest={(req) => {
+            const u = req.url || '';
+            if (!u || u === 'about:blank' || u.startsWith('https://movieverse.click') || u.includes('bancadeltempoidea.org')) {
+              return true;
+            }
+            Linking.openURL(u).catch(() => {});
+            return false;
+          }}
+        />
+      </View>
+    );
+  }
 
   // Pick creative based on variant or provided props
   const defaultCampaign = variant === 'player' ? ACTIVE_CAMPAIGNS[2] : (variant === 'compact' ? ACTIVE_CAMPAIGNS[1] : ACTIVE_CAMPAIGNS[0]);
@@ -108,6 +140,23 @@ export const AdBannerPlaceholder: React.FC<AdBannerPlaceholderProps> = ({
 };
 
 const styles = StyleSheet.create({
+  liveBannerWrap: {
+    marginHorizontal: 12,
+    marginVertical: 8,
+    height: 56,
+    borderRadius: 10,
+    backgroundColor: '#0A0C14',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  liveBannerWebView: {
+    width: 320,
+    height: 50,
+    backgroundColor: 'transparent',
+  },
   container: {
     marginHorizontal: 16,
     marginVertical: 10,
