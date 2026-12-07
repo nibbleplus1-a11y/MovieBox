@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.HighQuality
@@ -61,6 +62,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -277,7 +279,14 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, showPreroll, state.loading) {
+    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    val scaleLabel = when (resizeMode) {
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+        AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
+        else -> "Fit"
+    }
+
+    LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showSubtitleMenu) {
         if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showSubtitleMenu && !showPostroll) {
             delay(80L)
             runCatching { playPauseFocus.requestFocus() }
@@ -346,7 +355,11 @@ fun PlayerScreen(
                     player = exoPlayer
                     useController = false
                     keepScreenOn = true
+                    this.resizeMode = resizeMode
                 }
+            },
+            update = { pv ->
+                pv.resizeMode = resizeMode
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -523,6 +536,27 @@ fun PlayerScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                resizeMode = when (resizeMode) {
+                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                            },
+                            colors = ButtonDefaults.colors(
+                                containerColor = CinemaColors.GlassSurface,
+                                contentColor = CinemaColors.TextPrimary,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
+                        ) {
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(scaleLabel)
+                        }
+
                         Button(
                             onClick = {
                                 showQualityMenu = !showQualityMenu

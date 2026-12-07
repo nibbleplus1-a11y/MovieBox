@@ -37,7 +37,8 @@ data class DubTrack(
 data class EpisodeInfo(
     val season: Int,
     val episode: Int,
-    val title: String
+    val title: String,
+    val thumbnail: String = ""
 )
 
 data class SeasonInfo(
@@ -133,7 +134,8 @@ data class DubDto(
 data class EpisodeDto(
     val season: Int = 1,
     val episode: Int = 1,
-    val title: String? = null
+    val title: String? = null,
+    val thumbnail: String? = null
 )
 
 data class SeasonDto(

@@ -241,7 +241,11 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                 episode = episode
             )
             try {
-                val bundle: PlaybackBundle = repository.getPlayback(subjectId, season, episode, detailPath)
+                var bundle: PlaybackBundle = repository.getPlayback(subjectId, season, episode, detailPath)
+                if (bundle.streams.isEmpty()) {
+                    kotlinx.coroutines.delay(600L)
+                    bundle = repository.getPlayback(subjectId, season, episode, detailPath)
+                }
                 val best = pickBestStream(bundle.streams)
                 if (best == null) {
                     _uiState.value = _uiState.value.copy(
@@ -260,7 +264,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     activeStream = best,
                     subtitles = bundle.subtitles,
                     activeSubtitle = defaultSub,
-                    useProxy = false
+                    useProxy = !best.url.contains("/api/torrent/stream/")
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
@@ -281,9 +285,21 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
 
     fun switchToProxyFallback(): Boolean {
         val cur = _uiState.value
-        if (cur.useProxy || cur.activeStream == null) return false
-        _uiState.value = cur.copy(useProxy = true)
-        return true
+        val active = cur.activeStream ?: return false
+        if (!cur.useProxy && !active.url.contains("/api/torrent/stream/")) {
+            _uiState.value = cur.copy(useProxy = true)
+            return true
+        }
+        val idx = cur.streams.indexOfFirst { it.url == active.url }
+        val next = if (idx >= 0 && idx + 1 < cur.streams.size) cur.streams[idx + 1] else null
+        if (next != null) {
+            _uiState.value = cur.copy(
+                activeStream = next,
+                useProxy = !next.url.contains("/api/torrent/stream/")
+            )
+            return true
+        }
+        return false
     }
 
     fun saveProgress(
@@ -291,9 +307,9 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         positionMs: Long,
         durationMs: Long
     ) {
-        if (durationMs <= 0L || positionMs < 5_000L) return
+        if (positionMs < 3_000L) return
         val cur = _uiState.value
-        val ratio = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        val ratio = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.05f, 1f) else 0.05f
         viewModelScope.launch {
             repository.saveProgress(
                 CinemaItem(

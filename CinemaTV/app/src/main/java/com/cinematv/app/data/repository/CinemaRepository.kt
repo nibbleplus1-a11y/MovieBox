@@ -114,7 +114,8 @@ class CinemaRepository(
                     EpisodeInfo(
                         season = s.season,
                         episode = e.episode,
-                        title = e.title?.takeIf { it.isNotBlank() } ?: "Episode ${e.episode}"
+                        title = e.title?.takeIf { it.isNotBlank() } ?: "Episode ${e.episode}",
+                        thumbnail = CinemaApiService.resolveImageUrl(e.thumbnail)
                     )
                 }
             } else {

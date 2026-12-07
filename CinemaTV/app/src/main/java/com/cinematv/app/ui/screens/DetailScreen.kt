@@ -286,12 +286,15 @@ fun DetailScreen(
         if (detail.dubs.size > 1) {
             item(key = "dub_languages") {
                 Column(modifier = Modifier.padding(horizontal = 48.dp)) {
-                    Text(
-                        text = "Audio Versions",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = CinemaColors.TextPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(modifier = Modifier.width(4.dp).height(20.dp).background(CinemaColors.PrimeBlue, RoundedCornerShape(2.dp)))
+                        Text(
+                            text = "Audio Versions",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CinemaColors.TextPrimary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(detail.dubs, key = { it.subjectId }) { dub ->
                             val isCurrent = dub.subjectId == detail.id
@@ -313,11 +316,10 @@ fun DetailScreen(
                                     }
                                 },
                                 colors = ButtonDefaults.colors(
-                                    containerColor = if (isCurrent) CinemaColors.ElectricCyan.copy(alpha = 0.22f)
-                                    else CinemaColors.ElevatedCard,
-                                    contentColor = if (isCurrent) CinemaColors.ElectricCyan else CinemaColors.TextSecondary,
-                                    focusedContainerColor = CinemaColors.ElectricCyan,
-                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                    containerColor = if (isCurrent) CinemaColors.TextPrimary else CinemaColors.ElevatedCard,
+                                    contentColor = if (isCurrent) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
+                                    focusedContainerColor = CinemaColors.PrimeBlue,
+                                    focusedContentColor = Color.White,
                                 ),
                                 shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                             ) {
@@ -332,11 +334,14 @@ fun DetailScreen(
         if (detail.isSeries && detail.seasons.isNotEmpty()) {
             item(key = "seasons_header") {
                 Column(modifier = Modifier.padding(horizontal = 48.dp)) {
-                    Text(
-                        text = "Episodes",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = CinemaColors.TextPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(modifier = Modifier.width(4.dp).height(22.dp).background(CinemaColors.PrimeBlue, RoundedCornerShape(2.dp)))
+                        Text(
+                            text = "Episodes",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = CinemaColors.TextPrimary,
+                        )
+                    }
                     if (detail.seasons.size > 1) {
                         Spacer(modifier = Modifier.height(12.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -345,10 +350,10 @@ fun DetailScreen(
                                 Button(
                                     onClick = { selectedSeason = seasonInfo.season },
                                     colors = ButtonDefaults.colors(
-                                        containerColor = if (active) CinemaColors.ElectricCyan else CinemaColors.ElevatedCard,
+                                        containerColor = if (active) CinemaColors.TextPrimary else CinemaColors.ElevatedCard,
                                         contentColor = if (active) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
-                                        focusedContainerColor = CinemaColors.TextPrimary,
-                                        focusedContentColor = CinemaColors.ObsidianBg,
+                                        focusedContainerColor = CinemaColors.PrimeBlue,
+                                        focusedContentColor = Color.White,
                                     ),
                                     shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                                 ) {
@@ -454,7 +459,7 @@ private fun EpisodeCard(
                     .aspectRatio(16f / 9f),
             ) {
                 AsyncImage(
-                    model = fallbackBackdrop,
+                    model = episode.thumbnail.ifBlank { fallbackBackdrop },
                     contentDescription = episode.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

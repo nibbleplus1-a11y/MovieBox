@@ -279,14 +279,13 @@ fun HeroBanner(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(CinemaColors.PrimeBlue.copy(alpha = 0.22f))
-                        .border(1.dp, CinemaColors.ElectricCyan.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .background(CinemaColors.PrimeBlue)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = if (item.isSeries) "FEATURED SERIES" else "FEATURED FILM",
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                        color = CinemaColors.ElectricCyan
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White
                     )
                 }
                 if (item.rating.isNotBlank()) {

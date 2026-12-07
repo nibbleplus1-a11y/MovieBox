@@ -2803,6 +2803,8 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
 
 def clean_to_webvtt(content: str) -> str:
     content = content.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    # Convert literal ASS/SSA newline markers (\N, \n) into real line breaks
+    content = content.replace("\\N", "\n").replace("\\n", "\n")
     if content.strip().startswith("WEBVTT"):
         return content.strip() + "\n"
     def _fix_ts(m):
@@ -3292,6 +3294,7 @@ def get_episodes(subject_id: str):
                         "season_number": se_num,
                         "episode": ep_num,
                         "title": v.get("name") or v.get("title") or f"Episode {ep_num}",
+                        "thumbnail": normalize_cover(v.get("thumbnail")) or "",
                     })
                 season_list = []
                 for se_num in sorted(by_season.keys()):
@@ -3309,7 +3312,50 @@ def get_episodes(subject_id: str):
         except Exception:
             pass
         return {"subject_id": subject_id, "seasons": []}
-    return {"subject_id": subject_id, "seasons": engine.get_episodes(subject_id)}
+    season_list = engine.get_episodes(subject_id)
+    # Enrich numeric MovieBox episodes with per-episode scene thumbnails from Cinemeta when available
+    if season_list:
+        try:
+            det_cached = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}") or {}
+            ep_imdb = det_cached.get("imdb_id")
+            if not ep_imdb and det_cached.get("title"):
+                ep_imdb = resolve_imdb_id(det_cached["title"], year=str(det_cached.get("release_date") or "")[:4] or None, is_series=True)
+            if ep_imdb and str(ep_imdb).startswith("tt"):
+                thumb_cache_key = f"ep_thumbs:{ep_imdb}"
+                thumb_map = app_cache.get(thumb_cache_key)
+                if thumb_map is None:
+                    thumb_map = {}
+                    cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                    if cr.status_code == 200:
+                        for v in (cr.json().get("meta", {}).get("videos") or []):
+                            se_n = int(v.get("season") or 0)
+                            ep_n = int(v.get("episode") or 0)
+                            th = normalize_cover(v.get("thumbnail"))
+                            if se_n > 0 and ep_n > 0 and th:
+                                thumb_map[f"{se_n}:{ep_n}"] = {
+                                    "thumbnail": th,
+                                    "title": v.get("name") or v.get("title") or "",
+                                }
+                    app_cache.set(thumb_cache_key, thumb_map, ttl=86400)
+                if thumb_map:
+                    enriched = []
+                    for s_obj in season_list:
+                        s_copy = dict(s_obj)
+                        new_eps = []
+                        for ep_obj in (s_obj.get("episodes") or []):
+                            e_copy = dict(ep_obj)
+                            meta_ep = thumb_map.get(f"{e_copy.get('season')}:{e_copy.get('episode')}")
+                            if meta_ep:
+                                e_copy["thumbnail"] = meta_ep["thumbnail"]
+                                if meta_ep.get("title") and str(e_copy.get("title", "")).startswith("Episode "):
+                                    e_copy["title"] = meta_ep["title"]
+                            new_eps.append(e_copy)
+                        s_copy["episodes"] = new_eps
+                        enriched.append(s_copy)
+                    season_list = enriched
+        except Exception:
+            pass
+    return {"subject_id": subject_id, "seasons": season_list}
 
 def _normalize_title_str(s: str) -> str:
     return re.sub(r'[^a-z0-9]', '', (s or "").lower())
