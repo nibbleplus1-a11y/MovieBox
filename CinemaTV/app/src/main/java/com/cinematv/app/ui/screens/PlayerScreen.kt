@@ -265,9 +265,14 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(exoPlayer) {
+        var tick = 0
         while (true) {
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            tick++
+            if (tick % 10 == 0 && exoPlayer.isPlaying && currentPositionMs >= 3_000L) {
+                viewModel.saveProgress(subjectId, currentPositionMs, durationMs)
+            }
             delay(500L)
         }
     }
@@ -530,6 +535,13 @@ fun PlayerScreen(
                                     text = "Season $season • Episode $episode",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = CinemaColors.ElectricCyan,
+                                )
+                            }
+                            if (!state.resolvedLanguage.isNullOrBlank()) {
+                                Text(
+                                    text = "Audio: ${state.resolvedLanguage}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CinemaColors.GoldAccent,
                                 )
                             }
                         }

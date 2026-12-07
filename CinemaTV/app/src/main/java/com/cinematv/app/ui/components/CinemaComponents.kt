@@ -32,7 +32,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
@@ -86,6 +88,170 @@ enum class TopDestination(val route: String, val label: String, val icon: ImageV
     Movies("movies", "Movies", Icons.Rounded.Movie),
     Series("series", "TV Shows", Icons.Rounded.Tv),
     Watchlist("watchlist", "My List", Icons.Rounded.Bookmark),
+}
+
+@Composable
+fun CinemaTopBar(
+    currentRoute: String,
+    onNavigate: (TopDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val centerTabs = listOf(
+        TopDestination.Home,
+        TopDestination.Movies,
+        TopDestination.Series,
+        TopDestination.Watchlist
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        CinemaColors.ObsidianBg.copy(alpha = 0.92f),
+                        CinemaColors.ObsidianBg.copy(alpha = 0.55f),
+                        Color.Transparent
+                    )
+                )
+            )
+            .padding(horizontal = 40.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Left: Brand logo + MOVIEVERSE
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(CinemaColors.PrimeBlue, Color(0xFF4F46E5))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "MOVIEVERSE",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.4.sp
+                ),
+                color = CinemaColors.TextPrimary
+            )
+        }
+
+        // Center: Floating glass pill navigation bar
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color(0x99111827))
+                .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            centerTabs.forEach { dest ->
+                val selected = currentRoute == dest.route
+                var isFocused by remember { mutableStateOf(false) }
+                Surface(
+                    onClick = { onNavigate(dest) },
+                    shape = ClickableSurfaceDefaults.shape(CircleShape),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = if (selected) Color.White else Color.Transparent,
+                        contentColor = if (selected) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
+                        focusedContainerColor = if (selected) Color.White else CinemaColors.PrimeBlue,
+                        focusedContentColor = if (selected) CinemaColors.ObsidianBg else Color.White
+                    ),
+                    border = ClickableSurfaceDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                    ),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .onFocusChanged { isFocused = it.isFocused }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = dest.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = when {
+                                selected -> CinemaColors.ObsidianBg
+                                isFocused -> Color.White
+                                else -> CinemaColors.TextSecondary
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Right: Search icon button + Profile Avatar badge
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val searchSelected = currentRoute == TopDestination.Search.route
+            Surface(
+                onClick = { onNavigate(TopDestination.Search) },
+                shape = ClickableSurfaceDefaults.shape(CircleShape),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (searchSelected) Color.White else Color(0x99111827),
+                    contentColor = if (searchSelected) CinemaColors.ObsidianBg else CinemaColors.TextPrimary,
+                    focusedContainerColor = CinemaColors.PrimeBlue,
+                    focusedContentColor = Color.White
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border(BorderStroke(1.dp, Color(0x28FFFFFF)), shape = CircleShape),
+                    focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                ),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(CinemaColors.PrimeBlue, Color(0xFF6366F1))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "M",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -224,12 +390,14 @@ fun HeroBanner(
     onWatchNow: (CinemaItem) -> Unit,
     onDetails: (CinemaItem) -> Unit,
     modifier: Modifier = Modifier,
-    watchNowFocusRequester: FocusRequester? = null
+    watchNowFocusRequester: FocusRequester? = null,
+    isInWatchlist: Boolean = false,
+    onToggleWatchlist: ((CinemaItem) -> Unit)? = null
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(370.dp)
+            .height(385.dp)
     ) {
         AsyncImage(
             model = item.backdropUrl,
@@ -238,7 +406,7 @@ fun HeroBanner(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Cinematic Prime-style multi-stop gradients
+        // Cinematic dark-red & obsidian multi-stop gradients matching reference
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -247,7 +415,7 @@ fun HeroBanner(
                         colors = listOf(
                             CinemaColors.ObsidianBg.copy(alpha = 0.96f),
                             CinemaColors.ObsidianBg.copy(alpha = 0.72f),
-                            Color.Transparent
+                            Color(0x552B0912)
                         )
                     )
                 )
@@ -258,8 +426,9 @@ fun HeroBanner(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
+                            CinemaColors.ObsidianBg.copy(alpha = 0.45f),
                             Color.Transparent,
-                            CinemaColors.ObsidianBg.copy(alpha = 0.35f),
+                            CinemaColors.ObsidianBg.copy(alpha = 0.45f),
                             CinemaColors.ObsidianBg
                         )
                     )
@@ -269,7 +438,7 @@ fun HeroBanner(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 40.dp, bottom = 28.dp, end = 48.dp)
+                .padding(start = 40.dp, bottom = 22.dp, end = 48.dp)
                 .fillMaxWidth(0.62f)
         ) {
             Row(
@@ -300,7 +469,7 @@ fun HeroBanner(
                         Text(
                             text = item.rating,
                             style = MaterialTheme.typography.labelMedium,
-                            color = CinemaColors.GoldAccent
+                            color = Color.White
                         )
                     }
                 }
@@ -311,31 +480,43 @@ fun HeroBanner(
                         color = CinemaColors.TextSecondary
                     )
                 }
+                if (item.genre.isNotBlank()) {
+                    Text(
+                        text = item.genre.replace(",", " ·"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CinemaColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
 
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (item.genre.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
+            if (item.description.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = item.genre,
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = item.description,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = CinemaColors.TextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             Spacer(Modifier.height(18.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Button(
                     onClick = { onWatchNow(item) },
                     modifier = if (watchNowFocusRequester != null) {
@@ -344,12 +525,15 @@ fun HeroBanner(
                         Modifier
                     },
                     colors = ButtonDefaults.colors(
-                        containerColor = CinemaColors.TextPrimary,
+                        containerColor = Color.White,
                         contentColor = CinemaColors.ObsidianBg,
-                        focusedContainerColor = CinemaColors.PrimeBlue,
-                        focusedContentColor = Color.White
+                        focusedContainerColor = Color.White,
+                        focusedContentColor = CinemaColors.ObsidianBg
                     ),
-                    shape = ButtonDefaults.shape(RoundedCornerShape(10.dp))
+                    border = ButtonDefaults.border(
+                        focusedBorder = Border(BorderStroke(2.5.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                    ),
+                    shape = ButtonDefaults.shape(CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
@@ -366,16 +550,16 @@ fun HeroBanner(
                 OutlinedButton(
                     onClick = { onDetails(item) },
                     colors = OutlinedButtonDefaults.colors(
-                        containerColor = Color(0x55141C2B),
+                        containerColor = Color(0x88141C2B),
                         contentColor = CinemaColors.TextPrimary,
-                        focusedContainerColor = Color(0xAA1E293B),
-                        focusedContentColor = CinemaColors.ElectricCyan
+                        focusedContainerColor = Color(0xCC1E293B),
+                        focusedContentColor = Color.White
                     ),
                     border = OutlinedButtonDefaults.border(
-                        border = Border(BorderStroke(1.dp, CinemaColors.GlassBorder)),
-                        focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan))
+                        border = Border(BorderStroke(1.dp, CinemaColors.GlassBorder), shape = CircleShape),
+                        focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
                     ),
-                    shape = OutlinedButtonDefaults.shape(RoundedCornerShape(10.dp))
+                    shape = OutlinedButtonDefaults.shape(CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Info,
@@ -384,6 +568,32 @@ fun HeroBanner(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("More Details", fontWeight = FontWeight.SemiBold)
+                }
+
+                if (onToggleWatchlist != null) {
+                    Surface(
+                        onClick = { onToggleWatchlist(item) },
+                        shape = ClickableSurfaceDefaults.shape(CircleShape),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color(0x88141C2B),
+                            contentColor = CinemaColors.TextPrimary,
+                            focusedContainerColor = CinemaColors.PrimeBlue,
+                            focusedContentColor = Color.White
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border(BorderStroke(1.dp, CinemaColors.GlassBorder), shape = CircleShape),
+                            focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                        ),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Icon(
+                                imageVector = if (isInWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = if (isInWatchlist) "In My List" else "Add to My List",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

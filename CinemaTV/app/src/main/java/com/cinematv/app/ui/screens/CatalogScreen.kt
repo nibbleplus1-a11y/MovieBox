@@ -64,7 +64,7 @@ fun CatalogScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(CinemaColors.ObsidianBg),
-        contentPadding = PaddingValues(top = 36.dp, bottom = 48.dp),
+        contentPadding = PaddingValues(top = 84.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
         item(key = "header") {

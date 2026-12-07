@@ -14,6 +14,7 @@ data class CinemaItem(
     val genre: String,
     val type: String,
     val detailPath: String? = null,
+    val description: String = "",
     val progressRatio: Float = 0f,
     val resumePositionMs: Long = 0L,
     val resumeSeason: Int = 0,
@@ -88,7 +89,8 @@ data class SubtitleOption(
 data class PlaybackBundle(
     val title: String,
     val streams: List<StreamOption>,
-    val subtitles: List<SubtitleOption>
+    val subtitles: List<SubtitleOption>,
+    val resolvedLanguage: String? = null
 )
 
 // ── Retrofit API DTOs ─────────────────────────────────────────────────────────
@@ -102,6 +104,7 @@ data class CardDto(
     val type: String? = null,
     val year: String? = null,
     val genre: String? = null,
+    val description: String? = null,
     @SerializedName("detail_path") val detailPath: String? = null,
 )
 
@@ -180,7 +183,9 @@ data class StreamSourceDto(
 
 data class StreamResponseDto(
     val title: String? = null,
-    val streams: List<StreamSourceDto> = emptyList()
+    val streams: List<StreamSourceDto> = emptyList(),
+    @SerializedName("resolved_subject_id") val resolvedSubjectId: String? = null,
+    @SerializedName("resolved_language") val resolvedLanguage: String? = null
 )
 
 data class CaptionDto(

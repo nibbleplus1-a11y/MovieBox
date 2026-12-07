@@ -3920,6 +3920,60 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 except Exception:
                     pass
 
+        # Auto-Failover across MovieBox Audio Versions (e.g., Coolie / Drishyam -> Drishyam [Hindi])
+        # when the primary subject_id has 0 direct streams, BEFORE hitting Tier-2 Torrent Bridge.
+        resolved_subject_id = subject_id
+        resolved_language = None
+        if len(streams) == 0 and not is_coming_soon:
+            if not dubs or len(dubs) <= 1:
+                try:
+                    d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
+                    discovered = await loop.run_in_executor(
+                        _bg_executor,
+                        lambda: engine.discover_all_audio_versions(subject_id, details, d_path)
+                    )
+                    if discovered:
+                        dubs = discovered
+                except Exception:
+                    pass
+
+            candidate_dubs = [
+                d for d in (dubs or [])
+                if d.get("subject_id")
+                and str(d.get("subject_id")) != str(subject_id)
+                and not str(d.get("subject_id")).startswith("t2m:")
+            ]
+            if candidate_dubs:
+                def _dub_prio(d: Dict[str, Any]) -> int:
+                    lang = f"{d.get('language', '')} {d.get('lang_name', '')}".lower()
+                    if "english" in lang or lang.strip() == "en":
+                        return 0
+                    if "hindi" in lang or lang.strip() == "hi":
+                        return 1
+                    if "urdu" in lang or lang.strip() == "ur":
+                        return 2
+                    return 3
+
+                candidate_dubs.sort(key=_dub_prio)
+                probe_list = candidate_dubs[:6]
+                probe_futs = [
+                    loop.run_in_executor(
+                        _bg_executor,
+                        lambda d_sid=str(d["subject_id"]): engine.get_streams(
+                            d_sid, season=local_se, episode=local_ep, client_ip=client_ip
+                        )
+                    )
+                    for d in probe_list
+                ]
+                probe_results = await asyncio.gather(*probe_futs, return_exceptions=True)
+                for d, res in zip(probe_list, probe_results):
+                    if isinstance(res, list) and len(res) > 0:
+                        streams = res
+                        resolved_subject_id = str(d["subject_id"])
+                        resolved_language = str(d.get("lang_name") or d.get("language") or "Alternate Audio").strip()
+                        app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=3600)
+                        break
+
         # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4 + Dubs)
         if len(streams) == 0 and title and not is_coming_soon:
             proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
@@ -4021,6 +4075,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         return {
             "subject_id": subject_id,
+            "resolved_subject_id": resolved_subject_id,
+            "resolved_language": resolved_language,
             "season": local_se,
             "episode": local_ep,
             "count": len(streams),

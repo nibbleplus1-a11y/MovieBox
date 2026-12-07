@@ -40,6 +40,7 @@ data class HomeUiState(
     val error: String? = null,
     val heroItems: List<CinemaItem> = emptyList(),
     val shelves: List<CinemaShelf> = emptyList(),
+    val watchlistIds: Set<String> = emptySet(),
 )
 
 class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
@@ -47,19 +48,28 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
 
     val uiState: StateFlow<HomeUiState> = combine(
         _baseState,
-        repository.continueWatchingFlow
-    ) { base, history ->
-        if (history.isEmpty()) {
-            base
+        repository.continueWatchingFlow,
+        repository.watchlistFlow
+    ) { base, history, watchlist ->
+        val wlIds = watchlist.map { it.id }.toSet()
+        val updatedShelves = if (history.isEmpty()) {
+            base.shelves
         } else {
             val cwShelf = CinemaShelf(
                 id = "continue_watching",
                 title = "Continue Watching",
                 items = history
             )
-            base.copy(shelves = listOf(cwShelf) + base.shelves)
+            listOf(cwShelf) + base.shelves
         }
+        base.copy(shelves = updatedShelves, watchlistIds = wlIds)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    fun toggleWatchlist(item: CinemaItem) {
+        viewModelScope.launch {
+            repository.toggleWatchlist(item)
+        }
+    }
 
     init {
         load()
@@ -215,7 +225,8 @@ data class PlayerUiState(
     val activeStream: StreamOption? = null,
     val subtitles: List<SubtitleOption> = emptyList(),
     val activeSubtitle: SubtitleOption? = null,
-    val useProxy: Boolean = false
+    val useProxy: Boolean = false,
+    val resolvedLanguage: String? = null
 )
 
 class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
@@ -264,7 +275,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     activeStream = best,
                     subtitles = bundle.subtitles,
                     activeSubtitle = defaultSub,
-                    useProxy = !best.url.contains("/api/torrent/stream/")
+                    useProxy = !best.url.contains("/api/torrent/stream/"),
+                    resolvedLanguage = bundle.resolvedLanguage
                 )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
@@ -310,24 +322,22 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         if (positionMs < 3_000L) return
         val cur = _uiState.value
         val ratio = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.05f, 1f) else 0.05f
-        viewModelScope.launch {
-            repository.saveProgress(
-                CinemaItem(
-                    id = subjectId,
-                    title = cur.title,
-                    posterUrl = cur.posterUrl,
-                    backdropUrl = cur.posterUrl,
-                    year = "",
-                    rating = "",
-                    genre = "",
-                    type = cur.type,
-                    progressRatio = ratio,
-                    resumePositionMs = positionMs,
-                    resumeSeason = cur.season,
-                    resumeEpisode = cur.episode
-                )
+        repository.saveProgressBackground(
+            CinemaItem(
+                id = subjectId,
+                title = cur.title,
+                posterUrl = cur.posterUrl,
+                backdropUrl = cur.posterUrl,
+                year = "",
+                rating = "",
+                genre = "",
+                type = cur.type,
+                progressRatio = ratio,
+                resumePositionMs = positionMs,
+                resumeSeason = cur.season,
+                resumeEpisode = cur.episode
             )
-        }
+        )
     }
 
     private fun pickBestStream(streams: List<StreamOption>): StreamOption? {

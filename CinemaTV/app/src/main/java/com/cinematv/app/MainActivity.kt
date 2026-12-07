@@ -48,7 +48,7 @@ import com.cinematv.app.data.model.CinemaDetail
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.data.model.TvVersionDto
 import com.cinematv.app.data.remote.TvUpdateManager
-import com.cinematv.app.ui.components.CinemaNavRail
+import com.cinematv.app.ui.components.CinemaTopBar
 import com.cinematv.app.ui.components.TopDestination
 import com.cinematv.app.ui.screens.CatalogScreen
 import com.cinematv.app.ui.screens.DetailScreen
@@ -117,27 +117,12 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
             navController.navigate(route)
         }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CinemaColors.ObsidianBg),
     ) {
-        if (showNavRail) {
-            CinemaNavRail(
-                currentRoute = currentRoute,
-                onNavigate = { dest ->
-                    if (dest.route != currentRoute) {
-                        navController.navigate(dest.route) {
-                            popUpTo(TopDestination.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                },
-            )
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = TopDestination.Home.route,
@@ -259,6 +244,38 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     )
                 }
             }
+        }
+
+        if (showNavRail) {
+            CinemaTopBar(
+                currentRoute = currentRoute,
+                onNavigate = { dest ->
+                    if (dest.route != currentRoute) {
+                        navController.navigate(dest.route) {
+                            popUpTo(TopDestination.Home.route) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        if (showNavRail) {
+            CinemaTopBar(
+                currentRoute = currentRoute,
+                onNavigate = { dest ->
+                    if (dest.route != currentRoute) {
+                        navController.navigate(dest.route) {
+                            popUpTo(TopDestination.Home.route) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
     }
 

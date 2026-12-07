@@ -52,7 +52,7 @@ fun WatchlistScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(CinemaColors.ObsidianBg)
-            .padding(top = 36.dp, start = 40.dp, end = 40.dp),
+            .padding(top = 84.dp, start = 40.dp, end = 40.dp),
     ) {
         Text(
             text = "My Watchlist",

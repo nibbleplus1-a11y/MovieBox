@@ -81,7 +81,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(CinemaColors.ObsidianBg),
         contentPadding = PaddingValues(bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (state.heroItems.isNotEmpty()) {
             val activeHero = state.heroItems[heroIndex.coerceIn(0, state.heroItems.lastIndex)]
@@ -92,12 +92,14 @@ fun HomeScreen(
                         onWatchNow = onWatchNow,
                         onDetails = onItemClick,
                         watchNowFocusRequester = heroWatchFocus,
+                        isInWatchlist = activeHero.id in state.watchlistIds,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
                     )
                     if (state.heroItems.size > 1) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 48.dp, bottom = 28.dp),
+                                .padding(end = 48.dp, bottom = 36.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

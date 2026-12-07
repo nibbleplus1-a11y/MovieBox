@@ -13,9 +13,13 @@ import com.cinematv.app.data.model.SeasonInfo
 import com.cinematv.app.data.model.StreamOption
 import com.cinematv.app.data.model.SubtitleOption
 import com.cinematv.app.data.remote.CinemaApiService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -23,6 +27,7 @@ class CinemaRepository(
     private val api: CinemaApiService,
     private val prefs: UserPreferencesStore
 ) {
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val feedMutex = Mutex()
     private var cachedFeed: FeedResponseDto? = null
     private var cachedFeedAt: Long = 0L
@@ -33,6 +38,12 @@ class CinemaRepository(
     suspend fun toggleWatchlist(item: CinemaItem): Boolean = prefs.toggleWatchlist(item)
 
     suspend fun saveProgress(item: CinemaItem) = prefs.saveWatchProgress(item)
+
+    fun saveProgressBackground(item: CinemaItem) {
+        persistScope.launch {
+            runCatching { prefs.saveWatchProgress(item) }
+        }
+    }
 
     private suspend fun fetchFeed(forceRefresh: Boolean = false): FeedResponseDto = feedMutex.withLock {
         val now = System.currentTimeMillis()
@@ -191,7 +202,13 @@ class CinemaRepository(
             )
         }
 
-        val subs = capDef.await()?.captions.orEmpty().mapNotNull { c ->
+        var rawCaptions = capDef.await()?.captions.orEmpty()
+        val resolvedSid = stResp.resolvedSubjectId
+        if (rawCaptions.isEmpty() && !resolvedSid.isNullOrBlank() && resolvedSid != subjectId) {
+            rawCaptions = runCatching { api.getCaptions(resolvedSid, season, episode).captions }.getOrDefault(emptyList())
+        }
+
+        val subs = rawCaptions.mapNotNull { c ->
             val resolved = CinemaApiService.resolveCaptionUrl(c.url) ?: return@mapNotNull null
             SubtitleOption(
                 id = c.id ?: resolved,
@@ -203,7 +220,8 @@ class CinemaRepository(
         PlaybackBundle(
             title = stResp.title ?: "Now Playing",
             streams = streams,
-            subtitles = subs
+            subtitles = subs,
+            resolvedLanguage = stResp.resolvedLanguage
         )
     }
 
@@ -225,7 +243,8 @@ class CinemaRepository(
             rating = (imdbRating ?: rating)?.takeIf { it.isNotBlank() && it != "N/A" }.orEmpty(),
             genre = genre.orEmpty(),
             type = type ?: "Movie",
-            detailPath = detailPath
+            detailPath = detailPath,
+            description = description.orEmpty()
         )
     }
 }
