@@ -20,6 +20,7 @@ import {
   Platform,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { WebView } from 'react-native-webview';
 import { adManager } from '../../services/adManager';
 import { AdCampaign, AD_CONFIG } from '../../constants/ads';
 
@@ -114,24 +115,19 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
             </View>
           </View>
 
-          {/* Visual Poster Banner */}
+          {/* Live Smartlink WebView (higher CPM than static banner) */}
           <View style={styles.posterContainer}>
-            <Image
-              source={{ uri: campaign.posterUri }}
-              style={styles.bannerImage}
-              resizeMode="cover"
+            <WebView
+              source={{ uri: campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL }}
+              style={{ flex: 1, backgroundColor: '#0A0C14' }}
+              javaScriptEnabled={true}
+              domStorageEnabled={true}
+              startInLoadingState={true}
+              onShouldStartLoadWithRequest={(req) => {
+                const u = req?.url || '';
+                return u.startsWith('http://') || u.startsWith('https://');
+              }}
             />
-            <View style={styles.bannerGradient}>
-              <View style={[styles.iconCircle, { backgroundColor: `${campaign.accentColor}25` }]}>
-                <Ionicons name={campaign.icon as any} size={28} color={campaign.accentColor} />
-              </View>
-              <Text style={styles.campaignTitle} numberOfLines={1}>
-                {campaign.title}
-              </Text>
-              <Text style={styles.campaignSubtitle} numberOfLines={2}>
-                {campaign.subtitle}
-              </Text>
-            </View>
           </View>
 
           {/* Action Row */}
@@ -236,12 +232,14 @@ const styles = StyleSheet.create({
   },
   posterContainer: {
     width: '100%',
-    height: 180,
+    height: 220,
     borderRadius: 14,
     overflow: 'hidden',
     position: 'relative',
     marginBottom: 16,
-    backgroundColor: '#000',
+    backgroundColor: '#0A0C14',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   bannerImage: {
     width: '100%',

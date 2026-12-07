@@ -215,9 +215,15 @@ data class VideoPrerollDto(
     @SerializedName("sponsor_url") val sponsorUrl: String = ""
 )
 
+data class AdsterraConfigDto(
+    val enabled: Boolean = true,
+    @SerializedName("direct_link") val directLink: String = ""
+)
+
 data class AdConfigDto(
     val enabled: Boolean = true,
     val monetag: MonetagConfigDto = MonetagConfigDto(),
+    val adsterra: AdsterraConfigDto = AdsterraConfigDto(),
     @SerializedName("video_preroll") val videoPreroll: VideoPrerollDto = VideoPrerollDto()
 )
 

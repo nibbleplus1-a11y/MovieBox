@@ -2,6 +2,7 @@ package com.cinematv.app.ui.components
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -821,40 +822,58 @@ private const val TV_ADSTERRA_HTML =
         "</body></html>"
 
 /**
- * Non-focusable Adsterra 320x50 WebView banner for Android TV overlays.
- * Never steals D-Pad focus from Skip/Continue buttons.
+ * Non-focusable Smartlink WebView for Android TV Pre-Roll & Post-Roll overlays.
+ * Loads the Monetag / Adsterra Smartlink directly (higher CPM than a 320x50 banner)
+ * while staying non-focusable and blocking external app/market redirects so the
+ * TV remote stays locked on Skip Ad / Continue.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TvAdsterraBanner(modifier: Modifier = Modifier) {
+fun TvSmartlinkAdView(
+    smartlinkUrl: String,
+    modifier: Modifier = Modifier
+) {
+    val safeUrl = remember(smartlinkUrl) {
+        smartlinkUrl.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: "https://uplcm.com/4/12213398"
+    }
     Box(
         modifier = modifier
-            .width(340.dp)
-            .height(58.dp)
-            .background(Color(0xFF0A0C14), RoundedCornerShape(10.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)),
+            .width(620.dp)
+            .height(270.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0A0C14))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(
-            modifier = Modifier
-                .width(320.dp)
-                .height(50.dp),
+            modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
                     isFocusable = false
                     isFocusableInTouchMode = false
-                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    setBackgroundColor(AndroidColor.parseColor("#0A0C14"))
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    webViewClient = WebViewClient()
-                    loadDataWithBaseURL(
-                        "https://movieverse.click",
-                        TV_ADSTERRA_HTML,
-                        "text/html",
-                        "utf-8",
-                        null
-                    )
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val u = request?.url?.toString().orEmpty()
+                            return !(u.startsWith("http://") || u.startsWith("https://"))
+                        }
+                    }
+                    loadUrl(safeUrl)
+                }
+            },
+            update = { webView ->
+                if (webView.tag != safeUrl) {
+                    webView.tag = safeUrl
+                    webView.loadUrl(safeUrl)
                 }
             }
         )

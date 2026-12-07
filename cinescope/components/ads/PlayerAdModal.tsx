@@ -9,6 +9,7 @@ import {
   Platform,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { WebView } from 'react-native-webview';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CONFIG } from '../../config';
 
@@ -136,20 +137,25 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
             Your movie is buffering in high quality. Support free streaming by checking out our sponsor!
           </Text>
 
-          {/* Sponsor CTA card */}
-          <TouchableOpacity
-            style={styles.sponsorBanner}
-            onPress={handleOpenSponsor}
-            activeOpacity={0.85}
-          >
-            <View style={styles.sponsorInfo}>
-              <Text style={styles.sponsorTitle}>{campaign.title}</Text>
-              <Text style={styles.sponsorDesc}>{campaign.subtitle}</Text>
-            </View>
-            <View style={[styles.sponsorCta, { backgroundColor: campaign.accentColor }]}>
-              <Text style={styles.sponsorCtaText}>{campaign.ctaText} ↗</Text>
-            </View>
-          </TouchableOpacity>
+          {/* Live Smartlink WebView (higher CPM than banner) */}
+          <View style={styles.smartlinkBox}>
+            <WebView
+              source={{
+                uri:
+                  mode === 'postroll'
+                    ? 'https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41'
+                    : campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL,
+              }}
+              style={{ flex: 1, backgroundColor: '#0A0C14' }}
+              javaScriptEnabled={true}
+              domStorageEnabled={true}
+              startInLoadingState={true}
+              onShouldStartLoadWithRequest={(req) => {
+                const u = req?.url || '';
+                return u.startsWith('http://') || u.startsWith('https://');
+              }}
+            />
+          </View>
 
           {/* Skip / Continue Button */}
           <View style={styles.btnRow}>
@@ -240,6 +246,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     lineHeight: 17,
+    marginBottom: 16,
+  },
+  smartlinkBox: {
+    width: '100%',
+    height: 210,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#0A0C14',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
     marginBottom: 16,
   },
   sponsorBanner: {

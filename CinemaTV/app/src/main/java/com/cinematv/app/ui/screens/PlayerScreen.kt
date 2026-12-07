@@ -75,7 +75,7 @@ import com.cinematv.app.data.remote.CinemaApiService
 import com.cinematv.app.data.remote.TvAdManager
 import com.cinematv.app.ui.components.CinemaErrorView
 import com.cinematv.app.ui.components.CinemaLoadingView
-import com.cinematv.app.ui.components.TvAdsterraBanner
+import com.cinematv.app.ui.components.TvSmartlinkAdView
 import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
@@ -109,10 +109,12 @@ fun PlayerScreen(
     var interactionTick by remember { mutableLongStateOf(0L) }
     val playPauseFocus = remember { FocusRequester() }
 
-    // Sponsor pre-roll & post-roll state (non-blocking: ExoPlayer buffers underneath)
+    // Sponsor pre-roll & post-roll Smartlink state (non-blocking: ExoPlayer buffers underneath)
     var showPreroll by remember { mutableStateOf(false) }
     var prerollSecondsLeft by remember { mutableIntStateOf(5) }
     var sponsorName by remember { mutableStateOf("MovieVerse Sponsor") }
+    var prerollSmartlinkUrl by remember { mutableStateOf("https://uplcm.com/4/12213398") }
+    var postrollSmartlinkUrl by remember { mutableStateOf("https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41") }
     val skipAdFocus = remember { FocusRequester() }
 
     var showPostroll by remember { mutableStateOf(false) }
@@ -133,6 +135,14 @@ fun PlayerScreen(
 
     LaunchedEffect(subjectId, season, episode) {
         val adCfg = TvAdManager.getConfig()
+        prerollSmartlinkUrl = adCfg.monetag.directLink
+            .ifBlank { adCfg.adsterra.directLink }
+            .ifBlank { adCfg.videoPreroll.sponsorUrl }
+            .ifBlank { "https://uplcm.com/4/12213398" }
+        postrollSmartlinkUrl = adCfg.adsterra.directLink
+            .ifBlank { adCfg.videoPreroll.sponsorUrl }
+            .ifBlank { adCfg.monetag.directLink }
+            .ifBlank { "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41" }
         if (TvAdManager.shouldShowPreroll(adCfg)) {
             TvAdManager.markPrerollShown()
             sponsorName = adCfg.videoPreroll.sponsorName.ifBlank { "MovieVerse Sponsor" }
@@ -407,7 +417,7 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = CinemaColors.TextSecondary,
                     )
-                    TvAdsterraBanner()
+                    TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
@@ -459,7 +469,7 @@ fun PlayerScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = CinemaColors.TextSecondary,
                     )
-                    TvAdsterraBanner()
+                    TvSmartlinkAdView(smartlinkUrl = postrollSmartlinkUrl)
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
                         onClick = { if (postrollSecondsLeft <= 0) onBack() },
