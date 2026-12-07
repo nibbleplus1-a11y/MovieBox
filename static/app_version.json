@@ -1,9 +1,9 @@
 {
-  "version": "1.5.16",
-  "version_code": 50,
+  "version": "1.5.17",
+  "version_code": 51,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.16/MovieVerse.apk",
-  "changelog": "✨ v1.5.16: Splash screen matches MovieVerse icon, fixed OTA download 404, and optimized ad memory.",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.17/MovieVerse.apk",
+  "changelog": "✨ v1.5.17: High-CPM Smartlink Pre-Roll & Post-Roll ads, Video Scale (Fit/Zoom/Fill) inside the player overlay, automatic dub stream failover, and subtitle line-break fixes.",
   "force_update": false
 }
