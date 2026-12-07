@@ -32,6 +32,7 @@ fun CatalogScreen(
     isSeries: Boolean,
     viewModel: CatalogViewModel,
     onItemClick: (CinemaItem) -> Unit,
+    contentFocusRequester: FocusRequester? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -52,7 +53,7 @@ fun CatalogScreen(
         return
     }
 
-    val firstCardFocus = remember { FocusRequester() }
+    val firstCardFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
     LaunchedEffect(state.shelves.isNotEmpty()) {
         if (state.shelves.isNotEmpty()) {
             kotlinx.coroutines.delay(100L)

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -298,6 +300,7 @@ fun DetailScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(detail.dubs, key = { it.subjectId }) { dub ->
                             val isCurrent = dub.subjectId == detail.id
+                            var isFocused by remember { mutableStateOf(false) }
                             Button(
                                 onClick = {
                                     if (!isCurrent) {
@@ -315,15 +318,20 @@ fun DetailScreen(
                                         )
                                     }
                                 },
+                                modifier = Modifier.onFocusChanged { isFocused = it.isFocused },
                                 colors = ButtonDefaults.colors(
-                                    containerColor = if (isCurrent) CinemaColors.TextPrimary else CinemaColors.ElevatedCard,
-                                    contentColor = if (isCurrent) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
+                                    containerColor = if (isCurrent) Color.White else CinemaColors.ElevatedCard,
+                                    contentColor = if (isCurrent) Color(0xFF0A0C14) else CinemaColors.TextSecondary,
                                     focusedContainerColor = CinemaColors.PrimeBlue,
                                     focusedContentColor = Color.White,
                                 ),
                                 shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                             ) {
-                                Text(dub.label)
+                                Text(
+                                    text = dub.label,
+                                    color = if (isFocused) Color.White else if (isCurrent) Color(0xFF0A0C14) else CinemaColors.TextSecondary,
+                                    fontWeight = if (isCurrent || isFocused) FontWeight.Bold else FontWeight.Medium,
+                                )
                             }
                         }
                     }
@@ -347,17 +355,23 @@ fun DetailScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(detail.seasons, key = { it.season }) { seasonInfo ->
                                 val active = seasonInfo.season == selectedSeason
+                                var isFocused by remember { mutableStateOf(false) }
                                 Button(
                                     onClick = { selectedSeason = seasonInfo.season },
+                                    modifier = Modifier.onFocusChanged { isFocused = it.isFocused },
                                     colors = ButtonDefaults.colors(
-                                        containerColor = if (active) CinemaColors.TextPrimary else CinemaColors.ElevatedCard,
-                                        contentColor = if (active) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
+                                        containerColor = if (active) Color.White else CinemaColors.ElevatedCard,
+                                        contentColor = if (active) Color(0xFF0A0C14) else CinemaColors.TextSecondary,
                                         focusedContainerColor = CinemaColors.PrimeBlue,
                                         focusedContentColor = Color.White,
                                     ),
                                     shape = ButtonDefaults.shape(RoundedCornerShape(50)),
                                 ) {
-                                    Text("Season ${seasonInfo.season}")
+                                    Text(
+                                        text = "Season ${seasonInfo.season}",
+                                        color = if (isFocused) Color.White else if (active) Color(0xFF0A0C14) else CinemaColors.TextSecondary,
+                                        fontWeight = if (active || isFocused) FontWeight.Bold else FontWeight.Medium,
+                                    )
                                 }
                             }
                         }

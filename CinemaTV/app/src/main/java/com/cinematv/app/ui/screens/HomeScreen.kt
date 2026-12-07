@@ -42,6 +42,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onItemClick: (CinemaItem) -> Unit,
     onWatchNow: (CinemaItem) -> Unit,
+    contentFocusRequester: FocusRequester? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
 
@@ -58,7 +59,7 @@ fun HomeScreen(
         return
     }
 
-    val heroWatchFocus = remember { FocusRequester() }
+    val heroWatchFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
     LaunchedEffect(state.heroItems.isNotEmpty()) {
         if (state.heroItems.isNotEmpty()) {
             delay(100L)

@@ -37,10 +37,11 @@ import com.cinematv.app.ui.viewmodel.WatchlistViewModel
 fun WatchlistScreen(
     viewModel: WatchlistViewModel,
     onItemClick: (CinemaItem) -> Unit,
+    contentFocusRequester: FocusRequester? = null,
 ) {
     val items by viewModel.items.collectAsState()
 
-    val firstItemFocus = remember { FocusRequester() }
+    val firstItemFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
     LaunchedEffect(items.isNotEmpty()) {
         if (items.isNotEmpty()) {
             kotlinx.coroutines.delay(100L)

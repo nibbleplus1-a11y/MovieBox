@@ -72,9 +72,10 @@ private val QuickTopics = listOf(
 fun SearchScreen(
     viewModel: SearchViewModel,
     onItemClick: (CinemaItem) -> Unit,
+    contentFocusRequester: FocusRequester? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
-    val searchInputFocus = remember { FocusRequester() }
+    val searchInputFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(100L)

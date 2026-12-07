@@ -1,8 +1,8 @@
 {
-  "version": "1.3.2",
-  "version_code": 6,
+  "version": "1.3.3",
+  "version_code": 7,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.2: Switched Pre-Roll & Post-Roll to high-CPM Smartlink WebView (Monetag + Adsterra Direct Links) instead of 320x50 banner ads.",
+  "changelog": "✨ MovieVerse TV v1.3.3: Sleek top nav pill UI, D-Pad Down focus fix from top bar to content, crisp Audio/Season pills, and per-episode scene thumbnails on Detail screen.",
   "force_update": false
 }

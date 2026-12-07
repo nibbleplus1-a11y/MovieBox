@@ -99,6 +99,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
     val currentRoute = backStackEntry?.destination?.route ?: TopDestination.Home.route
 
     val showNavRail = TopDestination.entries.any { it.route == currentRoute }
+    val contentFocusRequester = remember { FocusRequester() }
 
     val navigateToDetail: (CinemaItem) -> Unit = { item ->
         navController.navigate("detail/${Uri.encode(item.id)}")
@@ -148,6 +149,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                                 )
                             }
                         },
+                        contentFocusRequester = contentFocusRequester,
                     )
                 }
 
@@ -156,6 +158,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     SearchScreen(
                         viewModel = vm,
                         onItemClick = navigateToDetail,
+                        contentFocusRequester = contentFocusRequester,
                     )
                 }
 
@@ -167,6 +170,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         isSeries = false,
                         viewModel = vm,
                         onItemClick = navigateToDetail,
+                        contentFocusRequester = contentFocusRequester,
                     )
                 }
 
@@ -178,6 +182,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         isSeries = true,
                         viewModel = vm,
                         onItemClick = navigateToDetail,
+                        contentFocusRequester = contentFocusRequester,
                     )
                 }
 
@@ -186,6 +191,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     WatchlistScreen(
                         viewModel = vm,
                         onItemClick = navigateToDetail,
+                        contentFocusRequester = contentFocusRequester,
                     )
                 }
 
@@ -259,6 +265,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
+                downFocusRequester = contentFocusRequester,
             )
         }
 
@@ -275,6 +282,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
+                downFocusRequester = contentFocusRequester,
             )
         }
     }

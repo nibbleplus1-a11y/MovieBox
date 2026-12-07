@@ -60,6 +60,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,7 +98,8 @@ enum class TopDestination(val route: String, val label: String, val icon: ImageV
 fun CinemaTopBar(
     currentRoute: String,
     onNavigate: (TopDestination) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    downFocusRequester: FocusRequester? = null
 ) {
     val centerTabs = listOf(
         TopDestination.Home,
@@ -104,19 +108,31 @@ fun CinemaTopBar(
         TopDestination.Watchlist
     )
 
+    val handleDownKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { ev ->
+        if (ev.type == KeyEventType.KeyDown &&
+            ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
+            downFocusRequester != null
+        ) {
+            runCatching { downFocusRequester.requestFocus() }.isSuccess
+        } else {
+            false
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .onPreviewKeyEvent(handleDownKey)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        CinemaColors.ObsidianBg.copy(alpha = 0.92f),
-                        CinemaColors.ObsidianBg.copy(alpha = 0.55f),
+                        CinemaColors.ObsidianBg.copy(alpha = 0.94f),
+                        CinemaColors.ObsidianBg.copy(alpha = 0.58f),
                         Color.Transparent
                     )
                 )
             )
-            .padding(horizontal = 40.dp, vertical = 18.dp),
+            .padding(horizontal = 40.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -151,13 +167,13 @@ fun CinemaTopBar(
             )
         }
 
-        // Center: Floating glass pill navigation bar
+        // Center: Sleek floating glass pill navigation bar
         Row(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color(0x99111827))
-                .border(1.dp, Color(0x28FFFFFF), CircleShape)
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .background(Color(0xB30F172A))
+                .border(1.dp, Color(0x26FFFFFF), CircleShape)
+                .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -169,19 +185,25 @@ fun CinemaTopBar(
                     shape = ClickableSurfaceDefaults.shape(CircleShape),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = if (selected) Color.White else Color.Transparent,
-                        contentColor = if (selected) CinemaColors.ObsidianBg else CinemaColors.TextSecondary,
-                        focusedContainerColor = if (selected) Color.White else CinemaColors.PrimeBlue,
-                        focusedContentColor = if (selected) CinemaColors.ObsidianBg else Color.White
+                        contentColor = if (selected) Color(0xFF0A0C14) else Color(0xFFE2E8F0),
+                        focusedContainerColor = if (selected) Color.White else Color(0x38FFFFFF),
+                        focusedContentColor = if (selected) Color(0xFF0A0C14) else Color.White
                     ),
                     border = ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                        focusedBorder = Border(
+                            BorderStroke(
+                                2.dp,
+                                if (selected) CinemaColors.ElectricCyan else Color.White
+                            ),
+                            shape = CircleShape
+                        )
                     ),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(36.dp)
                         .onFocusChanged { isFocused = it.isFocused }
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -191,9 +213,9 @@ fun CinemaTopBar(
                                 fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = when {
-                                selected -> CinemaColors.ObsidianBg
+                                selected -> Color(0xFF0A0C14)
                                 isFocused -> Color.White
-                                else -> CinemaColors.TextSecondary
+                                else -> Color(0xFFE2E8F0)
                             }
                         )
                     }
@@ -211,14 +233,14 @@ fun CinemaTopBar(
                 onClick = { onNavigate(TopDestination.Search) },
                 shape = ClickableSurfaceDefaults.shape(CircleShape),
                 colors = ClickableSurfaceDefaults.colors(
-                    containerColor = if (searchSelected) Color.White else Color(0x99111827),
-                    contentColor = if (searchSelected) CinemaColors.ObsidianBg else CinemaColors.TextPrimary,
-                    focusedContainerColor = CinemaColors.PrimeBlue,
-                    focusedContentColor = Color.White
+                    containerColor = if (searchSelected) Color.White else Color(0xB30F172A),
+                    contentColor = if (searchSelected) Color(0xFF0A0C14) else CinemaColors.TextPrimary,
+                    focusedContainerColor = if (searchSelected) Color.White else Color(0x38FFFFFF),
+                    focusedContentColor = if (searchSelected) Color(0xFF0A0C14) else Color.White
                 ),
                 border = ClickableSurfaceDefaults.border(
-                    border = Border(BorderStroke(1.dp, Color(0x28FFFFFF)), shape = CircleShape),
-                    focusedBorder = Border(BorderStroke(2.dp, CinemaColors.ElectricCyan), shape = CircleShape)
+                    border = Border(BorderStroke(1.dp, Color(0x26FFFFFF)), shape = CircleShape),
+                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
                 ),
                 modifier = Modifier.size(38.dp)
             ) {

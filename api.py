@@ -3268,7 +3268,67 @@ def get_detail(subject_id: str, response: Response, title: Optional[str] = Query
         res["cover"] = normalize_cover(res["cover"])
     if res.get("backdrop"):
         res["backdrop"] = normalize_cover(res["backdrop"])
+    if res.get("seasons") and (res.get("type") in ("Series", "TV Series") or res.get("subject_type") == 2):
+        res["seasons"] = _enrich_seasons_with_thumbs(
+            res["seasons"],
+            title=res.get("title"),
+            release_date=res.get("release_date"),
+            imdb_id=res.get("imdb_id"),
+        )
     return res
+
+def _enrich_seasons_with_thumbs(season_list: List[Dict[str, Any]], title: Optional[str] = None, release_date: Optional[str] = None, imdb_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    if not season_list:
+        return season_list
+    try:
+        ep_imdb = imdb_id if (imdb_id and str(imdb_id).startswith("tt")) else None
+        if not ep_imdb and title:
+            ep_imdb = resolve_imdb_id(title, year=str(release_date or "")[:4] or None, is_series=True)
+        if not ep_imdb or not str(ep_imdb).startswith("tt"):
+            return season_list
+        thumb_cache_key = f"ep_thumbs:{ep_imdb}"
+        thumb_map = app_cache.get(thumb_cache_key)
+        if thumb_map is None:
+            thumb_map = {}
+            cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+            if cr.status_code == 200:
+                for v in (cr.json().get("meta", {}).get("videos") or []):
+                    se_n = int(v.get("season") or 0)
+                    ep_n = int(v.get("episode") or 0)
+                    th = normalize_cover(v.get("thumbnail"))
+                    if se_n > 0 and ep_n > 0 and th:
+                        thumb_map[f"{se_n}:{ep_n}"] = {
+                            "thumbnail": th,
+                            "title": v.get("name") or v.get("title") or "",
+                        }
+            app_cache.set(thumb_cache_key, thumb_map, ttl=86400)
+        if not thumb_map:
+            return season_list
+        enriched = []
+        for s_obj in season_list:
+            s_copy = dict(s_obj)
+            se_num = int(s_copy.get("season") or s_copy.get("season_number") or 1)
+            raw_eps = s_obj.get("episodes") or []
+            if not raw_eps and int(s_obj.get("episode_count") or 0) > 0:
+                raw_eps = [
+                    {"season": se_num, "episode": ep_i, "title": f"Episode {ep_i}"}
+                    for ep_i in range(1, int(s_obj["episode_count"]) + 1)
+                ]
+            new_eps = []
+            for ep_obj in raw_eps:
+                e_copy = dict(ep_obj)
+                ep_num = int(e_copy.get("episode") or 0)
+                meta_ep = thumb_map.get(f"{e_copy.get('season', se_num)}:{ep_num}")
+                if meta_ep:
+                    e_copy["thumbnail"] = meta_ep["thumbnail"]
+                    if meta_ep.get("title") and str(e_copy.get("title", "")).startswith("Episode "):
+                        e_copy["title"] = meta_ep["title"]
+                new_eps.append(e_copy)
+            s_copy["episodes"] = new_eps
+            enriched.append(s_copy)
+        return enriched
+    except Exception:
+        return season_list
 
 @app.get("/episodes/{subject_id}")
 def get_episodes(subject_id: str):
@@ -3313,48 +3373,14 @@ def get_episodes(subject_id: str):
             pass
         return {"subject_id": subject_id, "seasons": []}
     season_list = engine.get_episodes(subject_id)
-    # Enrich numeric MovieBox episodes with per-episode scene thumbnails from Cinemeta when available
     if season_list:
-        try:
-            det_cached = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}") or {}
-            ep_imdb = det_cached.get("imdb_id")
-            if not ep_imdb and det_cached.get("title"):
-                ep_imdb = resolve_imdb_id(det_cached["title"], year=str(det_cached.get("release_date") or "")[:4] or None, is_series=True)
-            if ep_imdb and str(ep_imdb).startswith("tt"):
-                thumb_cache_key = f"ep_thumbs:{ep_imdb}"
-                thumb_map = app_cache.get(thumb_cache_key)
-                if thumb_map is None:
-                    thumb_map = {}
-                    cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
-                    if cr.status_code == 200:
-                        for v in (cr.json().get("meta", {}).get("videos") or []):
-                            se_n = int(v.get("season") or 0)
-                            ep_n = int(v.get("episode") or 0)
-                            th = normalize_cover(v.get("thumbnail"))
-                            if se_n > 0 and ep_n > 0 and th:
-                                thumb_map[f"{se_n}:{ep_n}"] = {
-                                    "thumbnail": th,
-                                    "title": v.get("name") or v.get("title") or "",
-                                }
-                    app_cache.set(thumb_cache_key, thumb_map, ttl=86400)
-                if thumb_map:
-                    enriched = []
-                    for s_obj in season_list:
-                        s_copy = dict(s_obj)
-                        new_eps = []
-                        for ep_obj in (s_obj.get("episodes") or []):
-                            e_copy = dict(ep_obj)
-                            meta_ep = thumb_map.get(f"{e_copy.get('season')}:{e_copy.get('episode')}")
-                            if meta_ep:
-                                e_copy["thumbnail"] = meta_ep["thumbnail"]
-                                if meta_ep.get("title") and str(e_copy.get("title", "")).startswith("Episode "):
-                                    e_copy["title"] = meta_ep["title"]
-                            new_eps.append(e_copy)
-                        s_copy["episodes"] = new_eps
-                        enriched.append(s_copy)
-                    season_list = enriched
-        except Exception:
-            pass
+        det_cached = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}") or {}
+        season_list = _enrich_seasons_with_thumbs(
+            season_list,
+            title=det_cached.get("title"),
+            release_date=det_cached.get("release_date"),
+            imdb_id=det_cached.get("imdb_id"),
+        )
     return {"subject_id": subject_id, "seasons": season_list}
 
 def _normalize_title_str(s: str) -> str:
