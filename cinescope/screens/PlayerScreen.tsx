@@ -426,6 +426,8 @@ export default function PlayerScreen() {
             onResetTimer={resetControlsTimer}
             onTrackLayout={(w) => setTrackWidth(w)}
             onDownload={handleDownloadCurrent}
+            scaleMode={scaleMode}
+            onCycleScaleMode={cycleScaleMode}
           />
         )}
       </View>
@@ -452,8 +454,6 @@ export default function PlayerScreen() {
           onSwitchServer={switchServer}
           onSelectMovie={onSelectMovie}
           onDownload={handleDownloadCurrent}
-          scaleMode={scaleMode}
-          onCycleScaleMode={cycleScaleMode}
         />
       )}
 

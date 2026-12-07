@@ -39,6 +39,8 @@ interface PlayerControlsProps {
   onResetTimer: () => void;
   onTrackLayout: (width: number) => void;
   onDownload?: () => void;
+  scaleMode?: 'contain' | 'cover' | 'fill';
+  onCycleScaleMode?: () => void;
 }
 
 export const PlayerControls: React.FC<PlayerControlsProps> = ({
@@ -69,8 +71,12 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onResetTimer,
   onTrackLayout,
   onDownload,
+  scaleMode = 'contain',
+  onCycleScaleMode,
 }) => {
   if (!controlsVisible) return null;
+
+  const scaleLabel = scaleMode === 'cover' ? 'Zoom' : scaleMode === 'fill' ? 'Fill' : 'Fit';
 
   return (
     <Animated.View
@@ -287,6 +293,26 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                     />
                     <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact, { color: '#38bdf8' }]}>
                       {isFullscreen ? 'Download' : 'DL'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {onCycleScaleMode && (
+                  <TouchableOpacity
+                    style={[styles.trayActionBtn, !isFullscreen && styles.trayActionBtnCompact]}
+                    onPress={() => {
+                      onCycleScaleMode();
+                      onResetTimer();
+                    }}
+                  >
+                    <Ionicons
+                      name="expand-outline"
+                      size={isFullscreen ? 12 : 10}
+                      color="#cbd5e1"
+                      style={{ marginRight: 3 }}
+                    />
+                    <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact]}>
+                      {scaleLabel}
                     </Text>
                   </TouchableOpacity>
                 )}

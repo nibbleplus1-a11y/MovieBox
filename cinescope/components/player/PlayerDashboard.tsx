@@ -92,21 +92,15 @@ export const PlayerDashboard: React.FC<PlayerDashboardProps> = ({
         </View>
       </View>
 
-      {/* ─── ACTION ROW (Download & Video Scale) ─── */}
-      <View style={styles.actionChipsRow}>
-        {onDownload && (
+      {/* ─── ACTION ROW (Download) ─── */}
+      {onDownload && (
+        <View style={styles.actionChipsRow}>
           <TouchableOpacity style={styles.primaryActionChip} onPress={onDownload} activeOpacity={0.75}>
             <Ionicons name="download-outline" size={16} color="#fff" />
             <Text style={styles.primaryActionText} numberOfLines={1}>Download</Text>
           </TouchableOpacity>
-        )}
-        {onCycleScaleMode && (
-          <TouchableOpacity style={styles.secondaryActionChip} onPress={onCycleScaleMode} activeOpacity={0.75}>
-            <Ionicons name="expand-outline" size={16} color="#e2e8f0" />
-            <Text style={styles.secondaryActionText} numberOfLines={1}>Scale: {scaleLabel}</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+        </View>
+      )}
 
       {/* ─── SIMPLE QUICK CONTROLS GRID (2-column so labels never truncate) ─── */}
       <View style={styles.compactSettingsContainer}>
