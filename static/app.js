@@ -1455,8 +1455,6 @@ async function switchAudioDub(dubSubjectId, langName) {
             renderSettingsAudioList(activeDubsList);
             renderInPlayerAudioPopover();
         }
-            renderInPlayerAudioPopover();
-        }
     } catch (err) {
         showToast(`Failed to switch audio: ${err.message}`, 'error');
     }
