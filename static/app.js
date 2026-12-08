@@ -3958,15 +3958,33 @@ function hideTimelineHover() {
 function setCinemaVolume(val) {
     const video = getCinemaVideoElement();
     if (!video) return;
-    video.volume = parseFloat(val);
-    video.muted = (val <= 0);
+    const v = parseFloat(val);
+    video.volume = v;
+    video.muted = (v <= 0);
+    video.defaultMuted = (v <= 0);
+    if (v > 0) video.removeAttribute('muted');
+    if (plyrInstance) {
+        try { plyrInstance.volume = v; plyrInstance.muted = (v <= 0); } catch { }
+    }
     updateVolumeIcon();
 }
 
 function toggleCinemaMute() {
     const video = getCinemaVideoElement();
     if (!video) return;
-    video.muted = !video.muted;
+    const nextMuted = !video.muted;
+    video.muted = nextMuted;
+    video.defaultMuted = nextMuted;
+    if (!nextMuted) {
+        video.removeAttribute('muted');
+        if (!video.volume || video.volume <= 0.05) video.volume = 1;
+    }
+    if (plyrInstance) {
+        try {
+            plyrInstance.muted = nextMuted;
+            if (!nextMuted && (!plyrInstance.volume || plyrInstance.volume <= 0.05)) plyrInstance.volume = 1;
+        } catch { }
+    }
     const slider = document.getElementById('playerVolumeSlider');
     if (slider) slider.value = video.muted ? 0 : (video.volume || 1);
     updateVolumeIcon();
@@ -4670,8 +4688,10 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
         stageEl.dataset.unmuteListenerBound = 'true';
         const _unmuteOnInteraction = () => {
             const vid = getCinemaVideoElement();
-            if (vid && vid.muted) {
+            if (vid && (vid.muted || vid.volume === 0)) {
                 vid.muted = false;
+                vid.defaultMuted = false;
+                vid.removeAttribute('muted');
                 if (plyrInstance) plyrInstance.muted = false;
                 vid.volume = 1;
                 if (plyrInstance) plyrInstance.volume = 1;

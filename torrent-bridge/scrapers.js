@@ -47,10 +47,12 @@ function scoreTorrentName(name, seeds, preferMp4 = true) {
   else if (/480p/i.test(n)) score += 40;
   else if (/2160p|4k/i.test(n)) score -= 80; // avoid huge 4K files on 1GB VPS
 
-  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 400;
+  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 500;
+  if (/\.mkv\b/i.test(n)) score -= 180;
   if (/x264|h\.?264|avc/i.test(n)) score += 90;
-  if (/x265|hevc|h\.?265/i.test(n)) score -= 40; // browsers don't play HEVC reliably
-  if (/aac/i.test(n)) score += 60;
+  if (/x265|hevc|h\.?265/i.test(n)) score -= 80; // browsers don't play HEVC reliably
+  if (/\baac\b|\bmp3\b|\b2\.0\b|stereo/i.test(n)) score += 350;
+  if (/\b(ac3|eac3|ddp?5\.1|dd5\.1|dd\+?2\.0|dts|truehd|atmos|7\.1|5\.1)\b/i.test(n)) score -= 650; // browsers & many TVs have no AC3/DTS sound
   if (/web-?dl|webrip|bluray/i.test(n)) score += 40;
   return score;
 }
@@ -227,7 +229,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
     const merged = [...x1337, ...apibay]
       .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 4.5 * 1024 * 1024 * 1024) // avoid huge >4.5GB files on 1GB VPS
       .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
-      .filter((c) => c.score > 0)
+      .filter((c) => c.score > -5000)
       .sort((a, b) => b.score - a.score);
     return merged.slice(0, 2);
   }
@@ -245,7 +247,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
   let epMerged = [...epEztv, ...ep1337, ...epApibay]
     .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 3.5 * 1024 * 1024 * 1024)
     .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
-    .filter((c) => c.score > 0)
+    .filter((c) => c.score > -5000)
     .sort((a, b) => b.score - a.score);
 
   if (epMerged.length > 0) {
@@ -257,7 +259,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
   const [packApibay, pack1337] = await Promise.all([searchApibay(seasonQuery), search1337x(seasonQuery)]);
   const packMerged = [...pack1337, ...packApibay]
     .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
-    .filter((c) => c.score > 0)
+    .filter((c) => c.score > -5000)
     .sort((a, b) => b.score - a.score);
 
   return packMerged.slice(0, 2);

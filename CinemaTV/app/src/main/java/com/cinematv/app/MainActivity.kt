@@ -33,6 +33,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
@@ -328,23 +330,32 @@ private fun TvUpdateOverlay(
 ) {
     val updateBtnFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(120L)
         runCatching { updateBtnFocus.requestFocus() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xD907080B)),
-        contentAlignment = Alignment.Center,
+    Dialog(
+        onDismissRequest = { if (!update.forceUpdate && !downloading) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !update.forceUpdate && !downloading,
+            dismissOnClickOutside = false,
+        ),
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .width(520.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(CinemaColors.ElevatedCard)
-                .padding(32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .fillMaxSize()
+                .background(Color(0xD907080B)),
+            contentAlignment = Alignment.Center,
         ) {
+            Column(
+                modifier = Modifier
+                    .width(520.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(CinemaColors.ElevatedCard)
+                    .padding(32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             Text(
                 text = "UPDATE AVAILABLE • v${update.version}",
                 style = MaterialTheme.typography.labelMedium,
@@ -407,18 +418,19 @@ private fun TvUpdateOverlay(
                     Text(if (downloading) "Downloading…" else "Update Now")
                 }
 
-                if (!update.forceUpdate && !downloading) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.colors(
-                            containerColor = CinemaColors.GlassSurface,
-                            contentColor = CinemaColors.TextPrimary,
-                            focusedContainerColor = CinemaColors.TextPrimary,
-                            focusedContentColor = CinemaColors.ObsidianBg,
-                        ),
-                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                    ) {
-                        Text("Later")
+                    if (!update.forceUpdate && !downloading) {
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.colors(
+                                containerColor = CinemaColors.GlassSurface,
+                                contentColor = CinemaColors.TextPrimary,
+                                focusedContainerColor = CinemaColors.TextPrimary,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                        ) {
+                            Text("Later")
+                        }
                     }
                 }
             }

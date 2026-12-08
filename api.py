@@ -4061,7 +4061,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         except Exception:
             pass
 
-        # Deduplicate dubs so Hindi-original movies (e.g. Drishyam) don't list both "Original Audio" (hi) and broken "Hindi Dub" (hi)
+        # Deduplicate dubs ONLY by subject_id so all distinct audio versions (Original + Dubs) appear
         if dubs:
             _LANG_NAMES = {
                 "hi": "Hindi", "ur": "Urdu", "en": "English", "ta": "Tamil",
@@ -4070,14 +4070,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 "fr": "French", "de": "German", "ar": "Arabic", "ru": "Russian",
                 "pt": "Portuguese", "ptbr": "Portuguese (Brazil)", "id": "Indonesian",
             }
-            orig_langs = {
-                str(d.get("language") or "").lower().strip()
-                for d in dubs
-                if d.get("original") and d.get("language")
-            }
             clean_dubs = []
             seen_dub_sids = set()
-            seen_dub_langs = set()
             for d in dubs:
                 d_sid = str(d.get("subject_id") or "")
                 if not d_sid or d_sid in seen_dub_sids:
@@ -4086,13 +4080,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 d_name = str(d.get("lang_name") or d.get("language") or "Audio").strip()
                 if d.get("original") and d_code in _LANG_NAMES and d_name.lower() in ("original", "original audio"):
                     d_name = f"{_LANG_NAMES[d_code]} (Original)"
-                if not d.get("original") and d_code and d_code in orig_langs:
-                    continue
-                norm_key = d_code or d_name.lower()
-                if norm_key in seen_dub_langs:
-                    continue
                 seen_dub_sids.add(d_sid)
-                seen_dub_langs.add(norm_key)
                 d_copy = dict(d)
                 d_copy["lang_name"] = d_name
                 if not d_copy.get("language"):
