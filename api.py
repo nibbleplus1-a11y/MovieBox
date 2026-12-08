@@ -3028,7 +3028,8 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
     return results[:limit]
 
 @app.get("/search")
-def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, per_page: int = 20, _bust: Optional[str] = Query(None)):
+def search(request: Request, response: Response, q: str = Query(..., min_length=1), page: int = 1, per_page: int = 20, _bust: Optional[str] = Query(None)):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     if is_adult_query(q):
         return {"query": q, "page": page, "results": []}
     safe_per_page = min(max(1, int(per_page or 20)), 20)
@@ -3693,8 +3694,8 @@ async def _resolve_torrent_streams(
         # Include Original Audio first so user can switch back from a dub
         t2_dubs.append({
             "subject_id": parent_subject_id,
-            "language": "Original (English)",
-            "lang_name": "Original (English)",
+            "language": "Original Audio",
+            "lang_name": "Original Audio",
             "detail_path": "",
         })
         for d in raw_dubs:

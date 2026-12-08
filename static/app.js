@@ -3301,10 +3301,10 @@ async function quickPlay(subjectId, title, startTime = 0) {
             _testedServersList = [{ id: 'direct', name: '⚡ S1 Direct (1080p Ultra HD)', status: 'healthy', latency_ms: 0, type: 'direct', stream_meta: bestStream }];
             renderSettingsServerList(_testedServersList, 'direct');
 
-            // Begin video connection and buffering immediately!
+            // Use real duration if available (from stream metadata or detail); never invent a fake 50m guess
             window._fallbackDurationSec = (bestStream && bestStream.duration_sec > 0)
                 ? Number(bestStream.duration_sec)
-                : ((detail && detail.duration_seconds) ? Number(detail.duration_seconds) : (isFinalSeries ? 3200 : 6600));
+                : ((detail && detail.duration_seconds > 0) ? Number(detail.duration_seconds) : 0);
             playInCinemaModal(encodeURIComponent(JSON.stringify(bestStream)), startTime);
 
             // Preload fallback servers immediately — non-blocking
@@ -4032,10 +4032,8 @@ function updateUnifiedPlayerTimeline() {
     let dur = (plyrInstance && typeof plyrInstance.duration === 'number' && !isNaN(plyrInstance.duration) && plyrInstance.duration > 0 && isFinite(plyrInstance.duration))
         ? plyrInstance.duration
         : (video && typeof video.duration === 'number' && isFinite(video.duration) && video.duration > 0 ? video.duration : 0);
-    if (!dur && cur > 0) {
-        dur = (typeof window._fallbackDurationSec === 'number' && window._fallbackDurationSec > 0)
-            ? window._fallbackDurationSec
-            : Math.max(cur + 60, 3000);
+    if (!dur && cur > 0 && typeof window._fallbackDurationSec === 'number' && window._fallbackDurationSec > 0) {
+        dur = window._fallbackDurationSec;
     }
 
     safeText('playerCurrentTime', formatTime(cur));
