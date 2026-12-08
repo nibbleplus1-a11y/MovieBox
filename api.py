@@ -3167,6 +3167,7 @@ def get_detail(subject_id: str, response: Response, title: Optional[str] = Query
                                 "duration": c_meta.get("runtime", "2h"),
                                 "duration_formatted": c_meta.get("runtime", "2h"),
                                 "imdb_rating": str(c_meta.get("imdbRating") or "7.5"),
+                                "content_rating": c_meta.get("certification") or c_meta.get("ageRating") or c_meta.get("rated"),
                                 "genre": ", ".join(c_genres) if isinstance(c_genres, list) else str(c_meta.get("genre", "Drama")),
                                 "cover": normalize_cover(c_meta.get("poster")),
                                 "backdrop": normalize_cover(c_meta.get("background") or c_meta.get("poster")),

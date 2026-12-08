@@ -202,6 +202,9 @@ fun DetailScreen(
                         if (detail.duration.isNotBlank()) {
                             MetaBadge(text = detail.duration)
                         }
+                        if (!detail.contentRating.isNullOrBlank()) {
+                            MetaBadge(text = detail.contentRating)
+                        }
                         if (!detail.language.isNullOrBlank()) {
                             MetaBadge(text = detail.language)
                         }

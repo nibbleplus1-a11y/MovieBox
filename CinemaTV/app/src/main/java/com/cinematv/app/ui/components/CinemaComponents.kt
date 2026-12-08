@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,7 +120,7 @@ fun CinemaTopBar(
         }
     }
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .onPreviewKeyEvent(handleDownKey)
@@ -133,11 +134,12 @@ fun CinemaTopBar(
                 )
             )
             .padding(horizontal = 40.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         // Left: Brand logo + MOVIEVERSE
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.align(Alignment.CenterStart)
+        ) {
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -167,9 +169,10 @@ fun CinemaTopBar(
             )
         }
 
-        // Center: Sleek floating glass pill navigation bar
+        // Center: Sleek floating glass pill navigation bar (mathematically centered)
         Row(
             modifier = Modifier
+                .align(Alignment.Center)
                 .clip(CircleShape)
                 .background(Color(0xB30F172A))
                 .border(1.dp, Color(0x26FFFFFF), CircleShape)
@@ -203,13 +206,18 @@ fun CinemaTopBar(
                         .onFocusChanged { isFocused = it.isFocused }
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 20.dp),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        @Suppress("DEPRECATION")
                         Text(
                             text = dest.label,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontSize = 13.sp,
+                                lineHeight = 14.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = when {
@@ -225,6 +233,7 @@ fun CinemaTopBar(
 
         // Right: Search icon button + Profile Avatar badge
         Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

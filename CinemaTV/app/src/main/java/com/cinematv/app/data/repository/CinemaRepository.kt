@@ -157,6 +157,7 @@ class CinemaRepository(
             cast = det.cast,
             language = det.language,
             detailPath = det.detailPath,
+            contentRating = det.contentRating?.takeIf { it.isNotBlank() },
             dubs = dubs,
             seasons = seasons
         )

@@ -152,7 +152,7 @@ const AdEngine = {
         try { return parseInt(localStorage.getItem(key) || '0', 10); } catch { return 0; }
     },
     _setLastTime(key) {
-        try { localStorage.setItem(key, String(Date.now())); } catch {}
+        try { localStorage.setItem(key, String(Date.now())); } catch { }
     },
 
     // ── Init (called once on page load) ────────────────────────────────────
@@ -171,7 +171,7 @@ const AdEngine = {
                     bait.remove();
                     if (blocked) this.onAdBlocked();
                 });
-            } catch {}
+            } catch { }
         }, 3500);
     },
 
@@ -201,7 +201,14 @@ const AdEngine = {
     _mountAdSlot(slotId) {
         const el = document.getElementById(slotId);
         if (!el) return;
-        el.innerHTML = `<iframe title="Sponsored Banner" src="/static/ad_banner.html?t=${Date.now()}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`;
+        const ts = Date.now();
+        if (slotId === 'inFeedAdContainer') {
+            el.innerHTML = [1, 2, 3].map((s) =>
+                `<iframe title="Sponsored Banner ${s}" src="/static/ad_banner.html?slot=${s}&t=${ts}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`
+            ).join('');
+            return;
+        }
+        el.innerHTML = `<iframe title="Sponsored Banner" src="/static/ad_banner.html?slot=1&t=${ts}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`;
     },
 
     _unmountAdSlot(slotId) {
@@ -278,7 +285,7 @@ const AdEngine = {
         this._unmountAdSlot('prerollAdSlot');
 
         if (fromUserClick) {
-            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch {}
+            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch { }
         }
 
         if (typeof this.onPrerollCompleteCallback === 'function') {
@@ -313,7 +320,27 @@ const AdEngine = {
         }
         this._unmountAdSlot('interstitialAdSlot');
         if (fromUserClick) {
-            try { window.open('https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41', '_blank', 'noopener'); } catch {}
+            try { window.open('https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41', '_blank', 'noopener'); } catch { }
+        }
+    },
+
+    // ── Pause Smartlink Overlay ─────────────────────────────────────────────
+    showPauseSmartlink() {
+        const last = this._getLastTime('mv_last_pause_ad');
+        if ((Date.now() - last) < 60000) return;
+        const overlay = document.getElementById('pauseSmartlinkOverlay');
+        if (!overlay) return;
+        this._setLastTime('mv_last_pause_ad');
+        this._mountAdSlot('pauseAdSlot');
+        overlay.style.display = 'flex';
+    },
+
+    hidePauseSmartlink(openSmartlink = false) {
+        const overlay = document.getElementById('pauseSmartlinkOverlay');
+        if (overlay) overlay.style.display = 'none';
+        this._unmountAdSlot('pauseAdSlot');
+        if (openSmartlink) {
+            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch { }
         }
     },
 
@@ -333,6 +360,11 @@ const AdEngine = {
 
 window.skipPrerollAd = () => AdEngine.dismissPreroll(true);
 window.closeExitInterstitial = () => AdEngine.closeExitInterstitial(true);
+window.resumeFromPauseAd = () => {
+    AdEngine.hidePauseSmartlink(true);
+    const v = document.getElementById('videoPlayer');
+    if (v && v.paused) v.play().catch(() => {});
+};
 window.dismissSocialBar = (e) => {
     if (e) e.stopPropagation();
     AdEngine.dismissSocialBar();
@@ -908,12 +940,12 @@ function createMediaCardHtml(item) {
     const poster = item.cover || fallback;
     const rating = item.rating || item.imdb_rating || '';
     const year = item.year || (item.release_date ? item.release_date.slice(0, 4) : '');
-    
+
     // Robust detection of TV Series vs Movie
     const titleLower = (item.title || item.raw_title || '').toLowerCase();
     const hasSeriesPattern = /season\s*\d+|s\d{1,2}\b|tv\s*series|mini-series|complete\s*series|episode\s*\d+/i.test(titleLower);
     const isKnownSeries = /(breaking bad|better call saul|game of thrones|house of the dragon|stranger things|the mentalist|the boys|the last of us|succession|peaky blinders|the sopranos|the wire|chernobyl|fargo|true detective|sherlock|dexter|friends|the office|vikings|prison break|narcos|money heist|squid game|dark|westworld|black mirror|rick and morty|attack on titan|death note|jujutsu kaisen|demon slayer|naruto|one piece|bleach|chainsaw man|solo leveling|vinland saga|arcane|the mandalorian|loki|wandavision|daredevil|the walking dead)/i.test(titleLower);
-    
+
     let type = item.type;
     if (isKnownSeries || hasSeriesPattern) {
         type = 'TV Series';
@@ -1163,21 +1195,21 @@ async function executeResolver() {
             fetch(`/episodes/${subjectId}`).then(r => r.json())
         ]);
 
-        const streamData  = streamRes.status  === 'fulfilled' ? streamRes.value  : { streams: [] };
+        const streamData = streamRes.status === 'fulfilled' ? streamRes.value : { streams: [] };
         const captionData = captionRes.status === 'fulfilled' ? captionRes.value : { captions: [] };
-        const detail      = detailRes.status  === 'fulfilled' ? detailRes.value  : null;
+        const detail = detailRes.status === 'fulfilled' ? detailRes.value : null;
         const episodeData = episodeRes.status === 'fulfilled' ? episodeRes.value : null;
 
-        const rawStreams  = streamData.streams || [];
+        const rawStreams = streamData.streams || [];
         const cleanStreams = rawStreams.filter(s => !isNoticeStream(s));
-        activeStreamList  = cleanStreams.length > 0 ? cleanStreams : rawStreams;
+        activeStreamList = cleanStreams.length > 0 ? cleanStreams : rawStreams;
         activeCaptionList = captionData.captions || [];
         // Always take the LARGEST dubs list from stream or detail response
         const _sDubs = streamData.dubs || [];
         const _dDubs = (detail && detail.dubs) ? detail.dubs : [];
-        activeDubsList    = (_sDubs.length >= _dDubs.length && _sDubs.length > 0) ? _sDubs : (_dDubs.length > 0 ? _dDubs : []);
-        currentTitleDubs  = activeDubsList;
-        activeMediaMeta   = detail;
+        activeDubsList = (_sDubs.length >= _dDubs.length && _sDubs.length > 0) ? _sDubs : (_dDubs.length > 0 ? _dDubs : []);
+        currentTitleDubs = activeDubsList;
+        activeMediaMeta = detail;
         // Track the true original language subject_id (may differ from current subject if this is a dub entry)
         activeOriginalSubjectId = (detail && detail.original_subject_id) ? String(detail.original_subject_id) : String(subjectId);
 
@@ -1292,11 +1324,11 @@ function safelyResumePlaybackAt(targetTime) {
             try {
                 currentV.currentTime = targetTime;
                 if (plyrInstance) {
-                    try { plyrInstance.currentTime = targetTime; } catch {}
+                    try { plyrInstance.currentTime = targetTime; } catch { }
                 }
                 seekDone = true;
-                currentV.play().catch(() => {});
-            } catch (e) {}
+                currentV.play().catch(() => { });
+            } catch (e) { }
         }
     };
 
@@ -1415,7 +1447,7 @@ async function switchAudioDub(dubSubjectId, langName) {
                         renderSettingsSubsList(activeCaptionList);
                     }
                 })
-                .catch(() => {});
+                .catch(() => { });
 
             showToast(`Switched to ${langName}`, 'success');
         } else {
@@ -1539,7 +1571,7 @@ function getCinemaVideoElement() {
                 stage.prepend(video);
             }
             if (typeof initPlyr === 'function') {
-                try { initPlyr(); } catch {}
+                try { initPlyr(); } catch { }
             }
         }
     }
@@ -1551,7 +1583,7 @@ function setCinemaVideoSource(src, stream, titleText) {
     if (!video || !src) return;
 
     if (hlsInstance) {
-        try { hlsInstance.destroy(); } catch {}
+        try { hlsInstance.destroy(); } catch { }
         hlsInstance = null;
     }
 
@@ -1615,20 +1647,20 @@ function setCinemaVideoSource(src, stream, titleText) {
                     renderInPlayerAudioPopover();
                 }
                 if (plyrInstance) {
-                    try { plyrInstance.play().catch(() => {}); } catch {}
+                    try { plyrInstance.play().catch(() => { }); } catch { }
                 }
             });
             hlsInstance.on(Hls.Events.ERROR, (event, data) => {
                 if (data.fatal) {
                     switch (data.type) {
                         case Hls.ErrorTypes.NETWORK_ERROR:
-                            try { hlsInstance.startLoad(); } catch {}
+                            try { hlsInstance.startLoad(); } catch { }
                             break;
                         case Hls.ErrorTypes.MEDIA_ERROR:
-                            try { hlsInstance.recoverMediaError(); } catch {}
+                            try { hlsInstance.recoverMediaError(); } catch { }
                             break;
                         default:
-                            try { hlsInstance.destroy(); } catch {}
+                            try { hlsInstance.destroy(); } catch { }
                             hlsInstance = null;
                             break;
                     }
@@ -1691,14 +1723,14 @@ function setCinemaVideoSource(src, stream, titleText) {
                             t.src = td.src;
                             if (td.default) {
                                 t.default = true;
-                                t.addEventListener('load', function() { if (this.track) attachSubtitleCueListener(this.track); });
+                                t.addEventListener('load', function () { if (this.track) attachSubtitleCueListener(this.track); });
                             } else {
-                                t.addEventListener('load', function() { if (this.track) this.track.mode = 'hidden'; });
+                                t.addEventListener('load', function () { if (this.track) this.track.mode = 'hidden'; });
                             }
                             video.appendChild(t);
                             if (t.track && td.default) attachSubtitleCueListener(t.track);
                         });
-                        try { if (plyrInstance) plyrInstance.toggleCaptions(true); } catch {}
+                        try { if (plyrInstance) plyrInstance.toggleCaptions(true); } catch { }
                     }
                 }, 400);
             }
@@ -1706,12 +1738,12 @@ function setCinemaVideoSource(src, stream, titleText) {
             console.warn('Plyr source setter warning:', e);
             if (video && video.src !== src) {
                 video.src = src;
-                try { video.load(); } catch {}
+                try { video.load(); } catch { }
             }
         }
     } else if (video && video.src !== src) {
         video.src = src;
-        try { video.load(); } catch {}
+        try { video.load(); } catch { }
     }
 
     ensurePlaybackStarted(0);
@@ -1741,12 +1773,12 @@ function ensurePlaybackStarted(seekToTime = 0) {
                         try {
                             if (plyrInstance) plyrInstance.currentTime = seekToTime;
                             else currentV.currentTime = seekToTime;
-                        } catch {}
+                        } catch { }
                     }
                 }).catch(err => {
                     console.warn('[MovieVerse] Play rejected, attempting muted autoplay:', err);
                     if (plyrInstance) {
-                        try { plyrInstance.muted = true; } catch {}
+                        try { plyrInstance.muted = true; } catch { }
                     }
                     if (currentV) {
                         currentV.muted = true;
@@ -1763,7 +1795,7 @@ function ensurePlaybackStarted(seekToTime = 0) {
                                     try {
                                         if (plyrInstance) plyrInstance.currentTime = seekToTime;
                                         else currentV.currentTime = seekToTime;
-                                    } catch {}
+                                    } catch { }
                                 }
                                 showToast('🔇 Audio muted — tap screen to unmute', 'info');
                             }).catch(() => {
@@ -1861,7 +1893,7 @@ function initPlyr() {
     if (!video || typeof Plyr === 'undefined') return;
 
     if (plyrInstance) {
-        try { plyrInstance.destroy(); } catch {}
+        try { plyrInstance.destroy(); } catch { }
         plyrInstance = null;
     }
 
@@ -1964,9 +1996,9 @@ function initPlyr() {
 
     window._clearStreamWatchdog = () => clearStreamWatchdog();
     window._startStreamWatchdog = (ms) => startStreamWatchdog(ms || 30000);
-    window._resetFallbackFlag = () => {};
+    window._resetFallbackFlag = () => { };
 
-    window.triggerAutoStreamFallback = async function(reason = 'error') {
+    window.triggerAutoStreamFallback = async function (reason = 'error') {
         const modal = document.getElementById('playerModal');
         if (!modal || !modal.classList.contains('active')) return;
 
@@ -1990,7 +2022,7 @@ function initPlyr() {
                 showToast('Fresh stream URLs loaded.', 'success');
                 return;
             }
-        } catch {}
+        } catch { }
         showToast('Stream buffer interrupted. Reload to continue.', 'warning');
     };
 
@@ -2001,7 +2033,7 @@ function initPlyr() {
                 console.log('[MovieVerse] Direct CDN error, switching to proxy stream');
                 video.src = proxyUrl;
                 video.load();
-                video.play().catch(() => {});
+                video.play().catch(() => { });
                 return;
             }
         }
@@ -2131,15 +2163,15 @@ function toggleCinemaFullscreen() {
         try {
             if (screen.orientation && screen.orientation.lock) {
                 screen.orientation.lock('landscape').catch(() => {
-                    screen.orientation.lock('landscape-primary').catch(() => {});
+                    screen.orientation.lock('landscape-primary').catch(() => { });
                 });
             }
-        } catch {}
+        } catch { }
 
         const video = getCinemaVideoElement();
         // On iOS Safari / mobile WebKit, invoke native video enterFullscreen if available
         if (video && video.webkitEnterFullscreen && !stage.classList.contains('is-iframe-mode')) {
-            try { video.webkitEnterFullscreen(); } catch {}
+            try { video.webkitEnterFullscreen(); } catch { }
         }
 
         const req = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.msRequestFullscreen;
@@ -2151,7 +2183,7 @@ function toggleCinemaFullscreen() {
                 stage.classList.add('is-fullscreen');
                 handleFullscreenStateChange();
                 if (plyrInstance && plyrInstance.fullscreen && !plyrInstance.fullscreen.active) {
-                    try { plyrInstance.fullscreen.enter(); } catch {}
+                    try { plyrInstance.fullscreen.enter(); } catch { }
                 }
             });
         } else {
@@ -2163,14 +2195,14 @@ function toggleCinemaFullscreen() {
             if (screen.orientation && screen.orientation.unlock) {
                 screen.orientation.unlock();
             }
-        } catch {}
+        } catch { }
 
         const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
         if (exit && (document.fullscreenElement || document.webkitFullscreenElement)) {
-            exit.call(document).catch(() => {});
+            exit.call(document).catch(() => { });
         }
         if (plyrInstance && plyrInstance.fullscreen && plyrInstance.fullscreen.active) {
-            try { plyrInstance.fullscreen.exit(); } catch {}
+            try { plyrInstance.fullscreen.exit(); } catch { }
         }
         stage.classList.remove('is-fullscreen');
         handleFullscreenStateChange();
@@ -2192,16 +2224,16 @@ function handleFullscreenStateChange() {
         try {
             if (screen.orientation && screen.orientation.lock) {
                 screen.orientation.lock('landscape').catch(() => {
-                    screen.orientation.lock('landscape-primary').catch(() => {});
+                    screen.orientation.lock('landscape-primary').catch(() => { });
                 });
             }
-        } catch {}
+        } catch { }
     } else {
         try {
             if (screen.orientation && screen.orientation.unlock) {
                 screen.orientation.unlock();
             }
-        } catch {}
+        } catch { }
     }
 
     resetInPlayerHudTimer();
@@ -2273,7 +2305,7 @@ function renderInPlayerServerDropdown() {
         : [
             { id: 'direct', name: 'Server 1 (Direct 1080p)', status: 'unknown', type: 'direct' },
             ...((activeFallbackServers || []).map(s => ({ ...s, status: 'healthy' })))
-          ];
+        ];
 
     if (servers.length === 0) {
         dd.innerHTML = '<span style="color:#94a3b8;font-size:0.8rem;padding:8px 12px;">No servers available</span>';
@@ -2289,8 +2321,8 @@ function renderInPlayerServerDropdown() {
         const statusDot = s.status === 'healthy'
             ? '<span style="color:#22c55e;font-size:10px;">●</span>'
             : s.status === 'failed'
-            ? '<span style="color:#ef4444;font-size:10px;">●</span>'
-            : '<span style="color:#f59e0b;font-size:10px;">●</span>';
+                ? '<span style="color:#ef4444;font-size:10px;">●</span>'
+                : '<span style="color:#f59e0b;font-size:10px;">●</span>';
         return `<button class="server-opt-btn${isActive ? ' active' : ''}" onclick="toggleInPlayerServerDropdown(null); changePlayerServer('${s.id}')">${statusDot} ${label}${isActive ? ' ✓' : ''}</button>`;
     }).join('');
 }
@@ -2299,7 +2331,7 @@ function selectInPlayerAudio(dubId, dubName) {
     closeAllInPlayerMenus();
     const audioSelect = document.getElementById('playerAudioSelect');
     if (audioSelect) {
-        try { audioSelect.value = dubId; } catch {}
+        try { audioSelect.value = dubId; } catch { }
     }
     changePlayerAudioDub(dubId);
     safeText('inPlayerCurrentAudioText', `Audio: ${dubName}`);
@@ -2310,7 +2342,7 @@ function selectInPlayerQuality(encodedStream, qualityLabel) {
     closeAllInPlayerMenus();
     const qualitySelect = document.getElementById('playerQualitySelect');
     if (qualitySelect) {
-        try { qualitySelect.value = encodedStream; } catch {}
+        try { qualitySelect.value = encodedStream; } catch { }
     }
     changePlayerQuality(encodedStream);
     safeText('inPlayerCurrentQualityText', `Quality: ${qualityLabel}`);
@@ -2458,7 +2490,7 @@ function confirmResumePlayback() {
     clearTimeout(resumePromptTimer);
     if (pendingResumeTimestamp > 0 && plyrInstance) {
         plyrInstance.currentTime = pendingResumeTimestamp;
-        plyrInstance.play().catch(() => {});
+        plyrInstance.play().catch(() => { });
         showToast(`Resumed at ${formatTime(pendingResumeTimestamp)}`);
     }
 }
@@ -2470,7 +2502,7 @@ function dismissResumePlayback() {
     pendingResumeTimestamp = 0;
     if (plyrInstance) {
         plyrInstance.currentTime = 0;
-        plyrInstance.play().catch(() => {});
+        plyrInstance.play().catch(() => { });
     }
 }
 
@@ -2961,7 +2993,7 @@ async function _loadFallbackServersInBackground(subjectId, title, year, isSeries
             renderInPlayerServerDropdown();
             renderPlayerServerPills();
         }
-    } catch {}
+    } catch { }
 }
 
 // ─── CLIENT-SIDE DIRECT STREAM RESOLUTION (bypasses datacenter VPS IP blocking) ─
@@ -2995,7 +3027,7 @@ async function clientResolveDirectStreams(subjectId, season = 0, episode = 0, de
                 dPath = first.detail_path;
                 if (activeMediaMeta) activeMediaMeta.detail_path = dPath;
             }
-        } catch {}
+        } catch { }
     }
 
     for (const domain of candidateDomains) {
@@ -3066,10 +3098,10 @@ async function quickPlay(subjectId, title, startTime = 0) {
     // Stop and reset any previous video before changing state so timeupdate can NEVER leak into new movie
     const prevVid = getCinemaVideoElement();
     if (prevVid) {
-        try { prevVid.pause(); prevVid.currentTime = 0; } catch {}
+        try { prevVid.pause(); prevVid.currentTime = 0; } catch { }
     }
     if (plyrInstance) {
-        try { plyrInstance.pause(); plyrInstance.currentTime = 0; } catch {}
+        try { plyrInstance.pause(); plyrInstance.currentTime = 0; } catch { }
     }
     currentPlayingSubjectId = null;
     currentPlayingStream = null;
@@ -3164,14 +3196,14 @@ async function quickPlay(subjectId, title, startTime = 0) {
             const caps = (cRes && cRes.captions) ? cRes.captions : [];
             if (caps.length > 0) {
                 activeCaptionList = caps;
-                try { renderSettingsSubsList(activeCaptionList); } catch {}
+                try { renderSettingsSubsList(activeCaptionList); } catch { }
                 const eng = caps.find(c => (c.language || '').toLowerCase().includes('eng')) || caps[0];
                 if (eng && eng.url && !currentSelectedCaption) {
                     currentSelectedCaption = eng.url;
-                    try { changePlayerSubtitle(eng.url); } catch {}
+                    try { changePlayerSubtitle(eng.url); } catch { }
                 }
             }
-        }).catch(() => {});
+        }).catch(() => { });
 
         detailPromise.then(dRes => {
             if (dRes && dRes.title) {
@@ -3180,20 +3212,20 @@ async function quickPlay(subjectId, title, startTime = 0) {
                 if (dRes.dubs && dRes.dubs.length > (activeDubsList || []).length) {
                     activeDubsList = dRes.dubs;
                     currentTitleDubs = dRes.dubs;
-                    try { renderSettingsAudioList(activeDubsList); renderInPlayerAudioPopover(); } catch {}
+                    try { renderSettingsAudioList(activeDubsList); renderInPlayerAudioPopover(); } catch { }
                 }
             }
-        }).catch(() => {});
+        }).catch(() => { });
 
         const streamData = streamRes || { streams: [] };
 
         // Cache fetched detail for fast re-use in openDetailsModal
         if (detail && detail.title) _setCachedDetail(subjectId, detail);
 
-        const rawStreams   = streamData.streams || [];
+        const rawStreams = streamData.streams || [];
         const cleanStreams = rawStreams.filter(s => !isNoticeStream(s));
-        activeStreamList   = cleanStreams.length > 0 ? cleanStreams : rawStreams;
-        activeCaptionList  = captionData.captions || [];
+        activeStreamList = cleanStreams.length > 0 ? cleanStreams : rawStreams;
+        activeCaptionList = captionData.captions || [];
 
         // Collect dubs from ALL sources — merge stream endpoint + detail fetch + existing meta.
         // Always prefer the longest list; never replace a full list with a shorter one.
@@ -3350,7 +3382,7 @@ function openSettingsSubpage(subpage) {
     // Always re-render lists on demand so they're never stale / empty
     if (subpage === 'quality') {
         const streams = (activeStreamList && activeStreamList.length > 0) ? activeStreamList : [];
-        const active  = currentPlayingStream || null;
+        const active = currentPlayingStream || null;
         renderSettingsQualityList(streams, active);
     }
     if (subpage === 'audio') {
@@ -3390,11 +3422,11 @@ document.addEventListener('click', (e) => {
 
     if (menu && menu.classList.contains('open')) {
         const isClickOnToggle = (gearBtn && gearBtn.contains(e.target)) ||
-                                (qBtn && qBtn.contains(e.target)) ||
-                                (sBtn && sBtn.contains(e.target)) ||
-                                (aBtn && aBtn.contains(e.target)) ||
-                                (qBadge && qBadge.contains(e.target)) ||
-                                (dBadge && dBadge.contains(e.target));
+            (qBtn && qBtn.contains(e.target)) ||
+            (sBtn && sBtn.contains(e.target)) ||
+            (aBtn && aBtn.contains(e.target)) ||
+            (qBadge && qBadge.contains(e.target)) ||
+            (dBadge && dBadge.contains(e.target));
         if (!menu.contains(e.target) && !isClickOnToggle) {
             menu.classList.remove('open');
         }
@@ -3412,8 +3444,8 @@ function renderSettingsServerList(servers, activeId) {
         const isSel = (s.id === (currentSelectedServer || activeId));
         const icon = s.id === 'direct' ? '⚡' : '☁';
         const isHealthy = s.status === 'healthy';
-        const tag = isHealthy 
-            ? `<span style="color:#10b981; font-size:11px; font-weight:700;">${s.latency_ms ? s.latency_ms + 'ms' : 'Fast'} ✓</span>` 
+        const tag = isHealthy
+            ? `<span style="color:#10b981; font-size:11px; font-weight:700;">${s.latency_ms ? s.latency_ms + 'ms' : 'Fast'} ✓</span>`
             : `<span style="color:#ef4444; font-size:11px;">Offline</span>`;
         return `
             <button class="settings-opt-item ${isSel ? 'active' : ''}" onclick="selectServerFromGear('${s.id}')">
@@ -3606,7 +3638,7 @@ function renderSettingsAudioList(dubs) {
                                 renderInPlayerAudioPopover();
                             }
                         })
-                        .catch(() => {});
+                        .catch(() => { });
                 }
             })
             .catch(() => { window[`_dubsLock_${origSid}`] = false; });
@@ -3828,7 +3860,7 @@ function toggleCinemaPlayPause() {
     const video = getCinemaVideoElement();
     if (!video) return;
     if (video.paused) {
-        video.play().catch(() => {});
+        video.play().catch(() => { });
     } else {
         video.pause();
     }
@@ -3865,10 +3897,10 @@ function seekCinemaRelative(sec) {
     const cur = (plyrInstance && typeof plyrInstance.currentTime === 'number' && !isNaN(plyrInstance.currentTime)) ? plyrInstance.currentTime : (video ? (video.currentTime || 0) : 0);
     const target = Math.max(0, Math.min(dur || Infinity, cur + sec));
     if (plyrInstance) {
-        try { plyrInstance.currentTime = target; } catch {}
+        try { plyrInstance.currentTime = target; } catch { }
     }
     if (video) {
-        try { video.currentTime = target; } catch {}
+        try { video.currentTime = target; } catch { }
     }
     if (sec > 0) {
         triggerSeekRipple('right');
@@ -3890,10 +3922,10 @@ function handleTimelineSeek(e) {
     const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const target = pos * dur;
     if (plyrInstance) {
-        try { plyrInstance.currentTime = target; } catch {}
+        try { plyrInstance.currentTime = target; } catch { }
     }
     if (video) {
-        try { video.currentTime = target; } catch {}
+        try { video.currentTime = target; } catch { }
     }
     updateUnifiedPlayerTimeline();
 }
@@ -3997,7 +4029,7 @@ function updateUnifiedPlayerTimeline() {
         } else if (video && video.buffered && video.buffered.length > 0) {
             try {
                 bufEnd = video.buffered.end(video.buffered.length - 1);
-            } catch {}
+            } catch { }
         }
         const bufPct = (dur > 0) ? Math.min(100, Math.max(0, (bufEnd / dur) * 100)) : 0;
         bufferEl.style.width = `${bufPct}%`;
@@ -4053,10 +4085,16 @@ function setupPlaybackWatchdog(video) {
     video.addEventListener('play', () => {
         updatePlayPauseIcon();
         resetInPlayerInactivityTimer();
+        if (typeof AdEngine !== 'undefined') AdEngine.hidePauseSmartlink(false);
     });
     video.addEventListener('pause', () => {
         updatePlayPauseIcon();
         resetInPlayerInactivityTimer();
+        const pre = document.getElementById('cinemaPrerollOverlay');
+        const preVisible = pre && pre.style.display !== 'none';
+        if (!video.ended && !video.seeking && video.currentTime > 2 && !preVisible && typeof AdEngine !== 'undefined') {
+            AdEngine.showPauseSmartlink();
+        }
     });
 
     // Video buffering events: show buffering indicator with 1-tap fast switch
@@ -4206,7 +4244,7 @@ function changePlayerServer(serverId) {
             tryDirectThenProxy(currentPlayingStream, activeMediaMeta?.title, resumeSec);
         } else if (video) {
             if (resumeSec > 0) video.currentTime = resumeSec;
-            video.play().catch(() => {});
+            video.play().catch(() => { });
         }
         showToast('Switched to Server 1 (MovieVerse Direct 1080p)');
         renderSettingsServerList(_testedServersList, 'direct');
@@ -4217,7 +4255,7 @@ function changePlayerServer(serverId) {
 
     // Switch to a fallback server (iframe-based embed)
     const targetServer = (activeFallbackServers || []).find(s => s.id === serverId) ||
-                         (_testedServersList || []).find(s => s.id === serverId);
+        (_testedServersList || []).find(s => s.id === serverId);
 
     if (!targetServer) {
         showToast('Server not found', 'error');
@@ -4225,11 +4263,11 @@ function changePlayerServer(serverId) {
     }
 
     if (hlsInstance) {
-        try { hlsInstance.destroy(); } catch {}
+        try { hlsInstance.destroy(); } catch { }
         hlsInstance = null;
     }
     if (video) {
-        try { video.pause(); } catch {}
+        try { video.pause(); } catch { }
         video.style.display = 'none';
     }
     if (plyrEl) plyrEl.style.display = 'none';
@@ -4293,7 +4331,7 @@ function changePlayerServer(serverId) {
 function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null) {
     let stream = null;
     if (encodedStream) {
-        try { stream = JSON.parse(decodeURIComponent(encodedStream)); } catch {}
+        try { stream = JSON.parse(decodeURIComponent(encodedStream)); } catch { }
     }
     currentPlayingStream = stream;
 
@@ -4374,7 +4412,7 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
 
         // Trigger pre-roll ad overlay if eligible
         if (typeof AdEngine !== 'undefined') {
-            AdEngine.runPrerollIfEligible(() => {});
+            AdEngine.runPrerollIfEligible(() => { });
         }
         return;
     }
@@ -4643,8 +4681,8 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
                 showToast('🔊 Audio restored', 'success');
             }
             if (vid && vid.paused) {
-                if (plyrInstance) plyrInstance.play().catch(() => {});
-                else vid.play().catch(() => {});
+                if (plyrInstance) plyrInstance.play().catch(() => { });
+                else vid.play().catch(() => { });
             }
             stageEl.removeEventListener('click', _unmuteOnInteraction);
             stageEl.removeEventListener('touchstart', _unmuteOnInteraction);
@@ -4709,7 +4747,7 @@ function changePlayerQuality(encodedStream) {
     try { stream = JSON.parse(decodeURIComponent(encodedStream)); } catch { return; }
     const video = getCinemaVideoElement();
     const t = (plyrInstance && isFinite(plyrInstance.currentTime)) ? plyrInstance.currentTime
-               : (video && isFinite(video.currentTime)) ? video.currentTime : 0;
+        : (video && isFinite(video.currentTime)) ? video.currentTime : 0;
     currentPlayingStream = stream;
 
     tryDirectThenProxy(stream, activeMediaMeta?.title, t);
@@ -4733,7 +4771,7 @@ function attachSubtitleCueListener(textTrack) {
     _activeSubtitleTrack = textTrack;
     try {
         textTrack.mode = 'hidden'; // 'hidden' loads cues and triggers oncuechange reliably
-    } catch {}
+    } catch { }
 
     const overlay = document.getElementById('cinemaSubtitleOverlay');
     if (!overlay) return;
@@ -4820,14 +4858,14 @@ function changePlayerSubtitle(subUrl) {
 
     if (video && video.querySelectorAll) {
         video.querySelectorAll('track').forEach(t => {
-            try { if (t.track) t.track.mode = 'disabled'; } catch {}
+            try { if (t.track) t.track.mode = 'disabled'; } catch { }
             t.remove();
         });
     }
 
     if (!subUrl) {
         if (hlsInstance) {
-            try { hlsInstance.subtitleTrack = -1; } catch {}
+            try { hlsInstance.subtitleTrack = -1; } catch { }
         }
         _activeSubtitleTrack = null;
         if (overlay) {
@@ -4835,7 +4873,7 @@ function changePlayerSubtitle(subUrl) {
             overlay.style.display = 'none';
         }
         if (plyrInstance) {
-            try { plyrInstance.toggleCaptions(false); } catch {}
+            try { plyrInstance.toggleCaptions(false); } catch { }
         }
         safeText('settingsValSubs', 'Off');
         safeText('inPlayerCurrentSubText', 'Subtitles: Off');
@@ -4870,13 +4908,13 @@ function changePlayerSubtitle(subUrl) {
     track.srclang = code;
     track.src = finalTrackUrl;
     track.default = true;
-    
-    track.addEventListener('load', function() {
+
+    track.addEventListener('load', function () {
         if (this.track) {
             attachSubtitleCueListener(this.track);
         }
         if (plyrInstance) {
-            try { plyrInstance.toggleCaptions(true); } catch {}
+            try { plyrInstance.toggleCaptions(true); } catch { }
         }
     });
 
@@ -4889,7 +4927,7 @@ function changePlayerSubtitle(subUrl) {
     }
 
     if (plyrInstance) {
-        try { plyrInstance.toggleCaptions(true); } catch {}
+        try { plyrInstance.toggleCaptions(true); } catch { }
     }
     showToast(`Subtitles active: ${displayLabel}`, 'success');
 }
@@ -4915,7 +4953,7 @@ function handleLocalSubtitleUpload(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.onload = function (e) {
         let content = e.target.result;
         if (!content || !content.trim()) {
             showToast('Empty subtitle file', 'error');
@@ -4940,7 +4978,7 @@ function handleLocalSubtitleUpload(event) {
         changePlayerSubtitle(blobUrl);
         showToast(`Loaded local subtitle: ${file.name}`, 'success');
     };
-    reader.onerror = function() {
+    reader.onerror = function () {
         showToast('Failed to read subtitle file', 'error');
     };
     reader.readAsText(file);
@@ -5129,7 +5167,7 @@ function closePlayerModal() {
     const modal = document.getElementById('playerModal');
     // Exit full screen if browser or stage is in fullscreen
     if (document.fullscreenElement || document.webkitFullscreenElement) {
-        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {}
+        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch { }
     }
     const stage = document.getElementById('videoStage');
     if (stage) {
@@ -5140,12 +5178,12 @@ function closePlayerModal() {
     }
     if (window._clearStreamWatchdog) window._clearStreamWatchdog();
     if (hlsInstance) {
-        try { hlsInstance.destroy(); } catch {}
+        try { hlsInstance.destroy(); } catch { }
         hlsInstance = null;
     }
     if (plyrInstance) {
         saveContinueWatching();
-        try { plyrInstance.pause(); } catch {}
+        try { plyrInstance.pause(); } catch { }
     }
     const iframe = document.getElementById('cinemaIframe');
     if (iframe) {
@@ -5157,8 +5195,8 @@ function closePlayerModal() {
     const video = getCinemaVideoElement();
     if (video) {
         video.style.display = 'block';
-        try { video.pause(); } catch {}
-        try { video.removeAttribute('src'); video.load(); } catch {}
+        try { video.pause(); } catch { }
+        try { video.removeAttribute('src'); video.load(); } catch { }
     }
     const quickBar = document.getElementById('inPlayerQuickBar');
     if (quickBar) quickBar.style.display = 'flex';
@@ -5178,7 +5216,7 @@ function closePlayerModal() {
         // Resetting inline display here would prevent the modal from being shown again via classList.add('active')
         modal.style.display = '';
         // Ensure no child element retains focus (blocks search input)
-        try { modal.blur(); document.activeElement && document.activeElement.blur(); } catch {}
+        try { modal.blur(); document.activeElement && document.activeElement.blur(); } catch { }
     }
     document.body.style.overflow = '';
 
@@ -5230,7 +5268,7 @@ async function renderPlayerSeriesRibbon() {
                 if (!activeMediaMeta) activeMediaMeta = {};
                 activeMediaMeta.seasons = seasonList;
             }
-        } catch {}
+        } catch { }
     }
 
     const curSeNum = Number(currentSeason || 1);
@@ -5300,7 +5338,7 @@ function copyStreamUrl(url) {
 function toggleMiniPlayer() {
     // Exit browser fullscreen if active
     if (document.fullscreenElement || document.webkitFullscreenElement) {
-        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {}
+        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch { }
     }
     const stage = document.getElementById('videoStage');
     if (stage) stage.classList.remove('is-fullscreen');
@@ -5506,7 +5544,7 @@ async function openDetailsModal(subjectId) {
 
         document.getElementById('detailTitleText').textContent = d.title || 'Untitled';
         document.getElementById('detailPlotText').textContent = d.description || 'No synopsis available.';
-        
+
         if (d.type) {
             const tb = document.getElementById('detailTypeBadge');
             tb.textContent = d.type;
@@ -5552,7 +5590,7 @@ async function openDetailsModal(subjectId) {
         const voteBlock = document.getElementById('detailVoteBlock');
         if (voteEl && d.viewers) {
             const viewNum = parseInt(d.viewers);
-            voteEl.textContent = viewNum > 1000000 ? `${(viewNum/1000000).toFixed(1)}M viewers` : viewNum > 1000 ? `${(viewNum/1000).toFixed(0)}K viewers` : `${viewNum} viewers`;
+            voteEl.textContent = viewNum > 1000000 ? `${(viewNum / 1000000).toFixed(1)}M viewers` : viewNum > 1000 ? `${(viewNum / 1000).toFixed(0)}K viewers` : `${viewNum} viewers`;
             if (voteBlock) voteBlock.style.display = 'block';
         } else if (voteBlock) voteBlock.style.display = 'none';
 
@@ -5625,11 +5663,11 @@ async function openDetailsModal(subjectId) {
         const saved = getLastWatchedProgress(subjectId);
         const hasSeries = Boolean((seasons && seasons.length > 0) || d.type === 'Series' || d.type === 'TV Series');
         const isMovie = !hasSeries && Boolean(d.subject_type === 1 || d.type === 'Movie');
-        
+
         let resumeSeason = 1;
         let resumeEpisode = 1;
         let resumeTime = 0;
-        
+
         if (saved) {
             if (hasSeries && saved.season > 0) resumeSeason = Number(saved.season);
             if (hasSeries && saved.episode > 0) resumeEpisode = Number(saved.episode);
@@ -5654,7 +5692,7 @@ async function openDetailsModal(subjectId) {
         } else {
             if (streamBtn) {
                 if (resumeTime > 0) {
-                    const label = hasSeries 
+                    const label = hasSeries
                         ? `Resume S${resumeSeason}E${resumeEpisode} (${formatDuration(resumeTime)})`
                         : `Resume (${formatDuration(resumeTime)})`;
                     streamBtn.innerHTML = `
@@ -5709,14 +5747,14 @@ async function openDetailsModal(subjectId) {
             subsEl.textContent = d.subtitles_available;
             if (subsBlock) subsBlock.style.display = 'block';
         } else if (subsBlock) subsBlock.style.display = 'none';
-        
+
         // Set activeMediaMeta so the player ribbon has all data when playback starts
         activeMediaMeta = {
             ...d,
             seasons: (seasons && seasons.length > 0) ? seasons : (d.seasons || [])
         };
         currentPlayingSubjectId = subjectId;
-        
+
         if (hasSeries) {
             const sc = document.getElementById('detailSeriesContainer');
             sc.style.display = 'block';
@@ -5861,7 +5899,7 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
             savedAt: Date.now()
         });
         localStorage.setItem('moviebox_continue', JSON.stringify(continueList.slice(0, 30)));
-    } catch {}
+    } catch { }
 
     // Reset playback server state for the new episode so stale URLs from previous episodes are never reused
     activeFallbackServers = [];
@@ -5921,14 +5959,14 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
             const caps = (cRes && cRes.captions) ? cRes.captions : [];
             if (caps.length > 0) {
                 activeCaptionList = caps;
-                try { renderSettingsSubsList(activeCaptionList); } catch {}
+                try { renderSettingsSubsList(activeCaptionList); } catch { }
                 const eng = caps.find(c => (c.language || '').toLowerCase().includes('eng')) || caps[0];
                 if (eng && eng.url && !currentSelectedCaption) {
                     currentSelectedCaption = eng.url;
-                    try { changePlayerSubtitle(eng.url); } catch {}
+                    try { changePlayerSubtitle(eng.url); } catch { }
                 }
             }
-        }).catch(() => {});
+        }).catch(() => { });
 
         const rawStreams = streamRes.streams || [];
         const streams = rawStreams.filter(s => !isNoticeStream(s));
@@ -6111,7 +6149,7 @@ function initKeyboardShortcuts() {
             return;
         }
 
-        const isInput = document.activeElement && 
+        const isInput = document.activeElement &&
             (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA');
 
         if (!isInput) {

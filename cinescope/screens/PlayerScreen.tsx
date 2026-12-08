@@ -37,6 +37,7 @@ export default function PlayerScreen() {
   const [showPrerollAd, setShowPrerollAd] = useState<boolean>(false);
   const [prerollShown, setPrerollShown] = useState<boolean>(false);
   const [showPostrollAd, setShowPostrollAd] = useState<boolean>(false);
+  const [showPauseAd, setShowPauseAd] = useState<boolean>(false);
 
 
   // Download state
@@ -287,6 +288,16 @@ export default function PlayerScreen() {
       });
   };
 
+  const handleTogglePlayPauseWithAd = () => {
+    const pausing = isPlaying;
+    togglePlayPause();
+    if (pausing && !showPrerollAd && !showPostrollAd) {
+      adManager.canShowPauseAd().then((ok) => {
+        if (ok) setShowPauseAd(true);
+      }).catch(() => {});
+    }
+  };
+
   const handleBackAction = () => {
     if (isFullscreen) {
       toggleFullscreen();
@@ -313,6 +324,10 @@ export default function PlayerScreen() {
       if (now - lastBackPressRef.current < 300) return true;
       lastBackPressRef.current = now;
 
+      if (showPauseAd) {
+        setShowPauseAd(false);
+        return true;
+      }
       if (showPostrollAd) {
         onCompletePostroll();
         return true;
@@ -414,7 +429,7 @@ export default function PlayerScreen() {
             playbackSpeed={playbackSpeed}
             seasonsCount={seasonsData.length}
             formatTime={formatTime}
-            onTogglePlayPause={togglePlayPause}
+            onTogglePlayPause={handleTogglePlayPauseWithAd}
             onSeekRelative={seekRelative}
             onSeekAbsolute={seekAbsolute}
             onToggleFullscreen={toggleFullscreen}
@@ -508,6 +523,21 @@ export default function PlayerScreen() {
         mode="download"
         title={pendingDownload?.filename || title || ''}
         onComplete={onDownloadAdComplete}
+      />
+
+      {/* PAUSE SMARTLINK AD MODAL */}
+      <PlayerAdModal
+        visible={showPauseAd}
+        mode="pause"
+        title={title || streamData?.title}
+        onComplete={() => {
+          setShowPauseAd(false);
+          if (!isPlaying) togglePlayPause();
+        }}
+        onClose={() => {
+          setShowPauseAd(false);
+          if (!isPlaying) togglePlayPause();
+        }}
       />
 
       {/* POST-ROLL AD MODAL (After Closing Player) */}

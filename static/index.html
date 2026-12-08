@@ -310,7 +310,7 @@
             <div id="inFeedAdBanner" class="in-feed-ad-banner">
                 <div class="ad-pill-badge">Sponsored</div>
                 <div id="inFeedAdContainer" class="in-feed-ad-content"
-                    style="display:flex;justify-content:center;align-items:center;min-height:58px;"></div>
+                    style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;min-height:58px;"></div>
             </div>
 
             <!-- Shelf 3: Top Rated Cinema & Masterpieces -->
@@ -790,6 +790,22 @@
                             <polygon points="2 19 11 12 2 5 2 19" />
                         </svg>
                     </span>
+                </div>
+
+                <!-- PAUSE SMARTLINK OVERLAY -->
+                <div id="pauseSmartlinkOverlay" style="display:none;position:absolute;inset:0;z-index:24;background:rgba(6,8,13,0.78);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
+                    <div style="background:#111827;border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:18px 22px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+                        <div style="font-size:11px;font-weight:800;letter-spacing:1px;color:#fbbf24;text-transform:uppercase;margin-bottom:6px;">Paused · Sponsored Partner</div>
+                        <div id="pauseAdSlot" style="display:flex;justify-content:center;align-items:center;min-height:54px;margin:8px 0 12px;"></div>
+                        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+                            <a href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" class="preroll-ad-cta" style="text-decoration:none;">
+                                Visit Sponsor ↗
+                            </a>
+                            <button onclick="resumeFromPauseAd()" style="background:#ffffff;color:#0a0c14;border:0;border-radius:10px;padding:9px 18px;font-weight:800;cursor:pointer;">
+                                ▶ Resume
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- CINEMA PRE-ROLL AD OVERLAY -->

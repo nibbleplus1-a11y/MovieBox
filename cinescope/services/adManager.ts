@@ -21,6 +21,8 @@ class AdManagerService {
   private isInitialized: boolean = false;
   private listeners: Set<CoinsListener> = new Set();
   private lastPreRollTime: number = 0;
+  private lastPostRollTime: number = 0;
+  private lastPauseAdTime: number = 0;
 
   constructor() {
     this.init();
@@ -164,6 +166,24 @@ class AdManagerService {
     try {
       await AsyncStorage.setItem(LAST_AD_TIME_KEY, String(now));
     } catch {}
+  }
+
+  public async canShowPostRoll(): Promise<boolean> {
+    if (await this.isAdFree()) return false;
+    return Date.now() - this.lastPostRollTime >= 60 * 1000;
+  }
+
+  public recordPostRoll(): void {
+    this.lastPostRollTime = Date.now();
+  }
+
+  public async canShowPauseAd(): Promise<boolean> {
+    if (await this.isAdFree()) return false;
+    return Date.now() - this.lastPauseAdTime >= 60 * 1000;
+  }
+
+  public recordPauseAd(): void {
+    this.lastPauseAdTime = Date.now();
   }
 
   /**

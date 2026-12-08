@@ -1,12 +1,16 @@
 package com.cinematv.app.ui.screens
 
+import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.util.TypedValue
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
@@ -50,9 +55,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -63,6 +71,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -103,6 +112,17 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var showQualityMenu by remember { mutableStateOf(false) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
+    var showSubStyleMenu by remember { mutableStateOf(false) }
+    var subColorIndex by remember { mutableIntStateOf(0) } // 0=White,1=Yellow,2=Cyan,3=Green
+    var subBgIndex by remember { mutableIntStateOf(0) } // 0=Transparent,1=Semi-Black,2=Solid Black
+    var subSizeIndex by remember { mutableIntStateOf(1) } // 0=Small,1=Medium,2=Large
+    var showPauseAd by remember { mutableStateOf(false) }
+    val pauseResumeFocus = remember { FocusRequester() }
+    var seekPreviewActive by remember { mutableStateOf(false) }
+    var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
+    var seekPreviewDeltaSec by remember { mutableIntStateOf(0) }
+    var seekPreviewRateLabel by remember { mutableStateOf("1x") }
+    var seekPreviewTick by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -287,10 +307,35 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, isPlaying, interactionTick, showQualityMenu, showSubtitleMenu) {
-        if (showControls && isPlaying && !showQualityMenu && !showSubtitleMenu) {
+    LaunchedEffect(showControls, isPlaying, interactionTick, showQualityMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
+        if (showControls && isPlaying && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd) {
             delay(5000L)
             showControls = false
+        }
+    }
+
+    LaunchedEffect(seekPreviewTick) {
+        if (seekPreviewTick > 0L) {
+            seekPreviewActive = true
+            delay(1400L)
+            seekPreviewActive = false
+            seekPreviewDeltaSec = 0
+        }
+    }
+
+    LaunchedEffect(showPauseAd) {
+        if (showPauseAd) {
+            delay(80L)
+            runCatching { pauseResumeFocus.requestFocus() }
+        }
+    }
+
+    val triggerPauseWithSmartlink: () -> Unit = {
+        exoPlayer.pause()
+        val adCfg = TvAdManager.getCachedOrDefault()
+        if (!showPreroll && !showPostroll && TvAdManager.shouldShowPauseAd(adCfg)) {
+            TvAdManager.markPauseAdShown()
+            showPauseAd = true
         }
     }
 
@@ -301,11 +346,29 @@ fun PlayerScreen(
         else -> "Fit"
     }
 
-    LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showSubtitleMenu) {
-        if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showSubtitleMenu && !showPostroll) {
+    LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
+        if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPostroll && !showPauseAd) {
             delay(80L)
             runCatching { playPauseFocus.requestFocus() }
         }
+    }
+
+    val triggerSeekStep: (Int, Int) -> Unit = { dir, repeatCount ->
+        val (stepSec, rateLabel) = when {
+            repeatCount > 12 -> 60 to "8x"
+            repeatCount > 4 -> 35 to "4x"
+            repeatCount > 0 -> 20 to "2x"
+            else -> 10 to "1x"
+        }
+        val basePos = if (seekPreviewActive) seekPreviewTargetMs else exoPlayer.currentPosition.coerceAtLeast(0L)
+        val rawTarget = basePos + (dir * stepSec * 1000L)
+        val maxPos = if (durationMs > 0L) durationMs else Long.MAX_VALUE
+        val clamped = rawTarget.coerceIn(0L, maxPos)
+        seekPreviewTargetMs = clamped
+        seekPreviewDeltaSec += dir * stepSec
+        seekPreviewRateLabel = rateLabel
+        seekPreviewTick++
+        exoPlayer.seekTo(clamped)
     }
 
     Box(
@@ -320,6 +383,8 @@ fun PlayerScreen(
                     KeyEvent.KEYCODE_BACK -> {
                         when {
                             showPostroll -> { if (postrollSecondsLeft <= 0) onBack(); true }
+                            showPauseAd -> { showPauseAd = false; exoPlayer.play(); true }
+                            showSubStyleMenu -> { showSubStyleMenu = false; true }
                             showQualityMenu -> { showQualityMenu = false; true }
                             showSubtitleMenu -> { showSubtitleMenu = false; true }
                             showControls -> { showControls = false; true }
@@ -327,12 +392,19 @@ fun PlayerScreen(
                         }
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        if (showPauseAd) {
+                            showPauseAd = false
+                            exoPlayer.play()
+                        } else if (exoPlayer.isPlaying) {
+                            triggerPauseWithSmartlink()
+                        } else {
+                            exoPlayer.play()
+                        }
                         showControls = true
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (!showControls) {
+                        if (!showControls && !showPauseAd) {
                             showControls = true
                             true
                         } else {
@@ -340,18 +412,24 @@ fun PlayerScreen(
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!showControls) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        if (!showControls && !showPauseAd) {
+                            triggerSeekStep(-1, event.nativeKeyEvent.repeatCount)
                             showControls = true
+                            true
+                        } else if (event.nativeKeyEvent.repeatCount > 0 && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd) {
+                            triggerSeekStep(-1, event.nativeKeyEvent.repeatCount)
                             true
                         } else {
                             false
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!showControls) {
-                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                        if (!showControls && !showPauseAd) {
+                            triggerSeekStep(1, event.nativeKeyEvent.repeatCount)
                             showControls = true
+                            true
+                        } else if (event.nativeKeyEvent.repeatCount > 0 && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd) {
+                            triggerSeekStep(1, event.nativeKeyEvent.repeatCount)
                             true
                         } else {
                             false
@@ -374,7 +452,45 @@ fun PlayerScreen(
                 }
             },
             update = { pv ->
-                pv.resizeMode = resizeMode
+                if (pv.resizeMode != resizeMode) {
+                    pv.resizeMode = resizeMode
+                    pv.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.let { frame ->
+                        frame.resizeMode = resizeMode
+                        frame.requestLayout()
+                    }
+                    pv.requestLayout()
+                }
+                pv.subtitleView?.let { sv ->
+                    val fg = when (subColorIndex) {
+                        1 -> AndroidColor.parseColor("#FACC15")
+                        2 -> AndroidColor.parseColor("#38BDF8")
+                        3 -> AndroidColor.parseColor("#4ADE80")
+                        else -> AndroidColor.WHITE
+                    }
+                    val bg = when (subBgIndex) {
+                        1 -> AndroidColor.argb(145, 0, 0, 0)
+                        2 -> AndroidColor.argb(235, 0, 0, 0)
+                        else -> AndroidColor.TRANSPARENT
+                    }
+                    val sizeSp = when (subSizeIndex) {
+                        0 -> 16f
+                        2 -> 28f
+                        else -> 22f
+                    }
+                    sv.setApplyEmbeddedStyles(false)
+                    sv.setApplyEmbeddedFontSizes(false)
+                    sv.setStyle(
+                        CaptionStyleCompat(
+                            fg,
+                            bg,
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                            AndroidColor.BLACK,
+                            null
+                        )
+                    )
+                    sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+                }
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -601,6 +717,7 @@ fun PlayerScreen(
                             onClick = {
                                 showSubtitleMenu = !showSubtitleMenu
                                 showQualityMenu = false
+                                showSubStyleMenu = false
                             },
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
@@ -613,6 +730,25 @@ fun PlayerScreen(
                             Icon(Icons.Rounded.ClosedCaption, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(activeSub?.language ?: "CC Off")
+                        }
+
+                        Button(
+                            onClick = {
+                                showSubStyleMenu = !showSubStyleMenu
+                                showSubtitleMenu = false
+                                showQualityMenu = false
+                            },
+                            colors = ButtonDefaults.colors(
+                                containerColor = CinemaColors.GlassSurface,
+                                contentColor = CinemaColors.TextPrimary,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sub Style")
                         }
                     }
                 }
@@ -682,7 +818,7 @@ fun PlayerScreen(
 
                         IconButton(
                             onClick = {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                if (exoPlayer.isPlaying) triggerPauseWithSmartlink() else exoPlayer.play()
                             },
                             colors = IconButtonDefaults.colors(
                                 containerColor = CinemaColors.PrimeBlue,
@@ -719,6 +855,121 @@ fun PlayerScreen(
                     }
                 }
             }
+        }
+
+        if (seekPreviewActive) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 128.dp)
+                    .width(230.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(CinemaColors.DeepSurface.copy(alpha = 0.94f))
+                    .border(1.5.dp, CinemaColors.ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black),
+                ) {
+                    if (posterUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = posterUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CinemaColors.PrimeBlue)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        val sign = if (seekPreviewDeltaSec >= 0) "+" else ""
+                        Text(
+                            text = "${sign}${seekPreviewDeltaSec}s · $seekPreviewRateLabel",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Text(
+                    text = "${formatMs(seekPreviewTargetMs)} / ${formatMs(durationMs)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CinemaColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (showPauseAd) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.92f))
+                    .padding(48.dp),
+            ) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = "PAUSED · SPONSORED",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CinemaColors.GoldAccent,
+                    )
+                    TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
+                    Button(
+                        onClick = {
+                            showPauseAd = false
+                            exoPlayer.play()
+                        },
+                        modifier = Modifier.focusRequester(pauseResumeFocus),
+                        colors = ButtonDefaults.colors(
+                            containerColor = Color.White,
+                            contentColor = CinemaColors.ObsidianBg,
+                            focusedContainerColor = CinemaColors.PrimeBlue,
+                            focusedContentColor = Color.White,
+                        ),
+                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    ) {
+                        Text("▶ Resume Movie", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (showSubStyleMenu) {
+            val colorNames = listOf("White", "Yellow", "Cyan", "Green")
+            val bgNames = listOf("Transparent", "Semi-Black", "Solid Black")
+            val sizeNames = listOf("Small", "Medium", "Large")
+            PickerOverlay(
+                title = "Subtitle Style",
+                items = listOf(
+                    "Color: ${colorNames[subColorIndex]}" to false,
+                    "Background: ${bgNames[subBgIndex]}" to false,
+                    "Size: ${sizeNames[subSizeIndex]}" to false,
+                ),
+                onSelect = { index ->
+                    when (index) {
+                        0 -> subColorIndex = (subColorIndex + 1) % colorNames.size
+                        1 -> subBgIndex = (subBgIndex + 1) % bgNames.size
+                        2 -> subSizeIndex = (subSizeIndex + 1) % sizeNames.size
+                    }
+                },
+                onDismiss = { showSubStyleMenu = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
 
         if (showQualityMenu) {

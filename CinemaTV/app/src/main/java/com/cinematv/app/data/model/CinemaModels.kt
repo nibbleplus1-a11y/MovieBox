@@ -62,6 +62,7 @@ data class CinemaDetail(
     val cast: String?,
     val language: String?,
     val detailPath: String?,
+    val contentRating: String? = null,
     val dubs: List<DubTrack>,
     val seasons: List<SeasonInfo>
 ) {
@@ -167,6 +168,7 @@ data class DetailResponseDto(
     val director: String? = null,
     val cast: String? = null,
     val language: String? = null,
+    @SerializedName("content_rating") val contentRating: String? = null,
     @SerializedName("detail_path") val detailPath: String? = null,
     val dubs: List<DubDto> = emptyList(),
     val seasons: List<SeasonDto> = emptyList()

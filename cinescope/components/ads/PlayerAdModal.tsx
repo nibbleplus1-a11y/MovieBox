@@ -18,7 +18,7 @@ import { AD_CAMPAIGNS, AdCampaign, AD_CONFIG } from '../../constants/ads';
 
 interface PlayerAdModalProps {
   visible: boolean;
-  mode?: 'preroll' | 'postroll' | 'download';
+  mode?: 'preroll' | 'postroll' | 'pause' | 'download';
   title?: string;
   onComplete: () => void;
   onClose?: () => void;
@@ -51,7 +51,21 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
           return;
         }
 
-        if (mode !== 'download') {
+        if (mode === 'postroll') {
+          const eligible = await adManager.canShowPostRoll();
+          if (!eligible) {
+            onComplete();
+            return;
+          }
+          adManager.recordPostRoll();
+        } else if (mode === 'pause') {
+          const eligible = await adManager.canShowPauseAd();
+          if (!eligible) {
+            onComplete();
+            return;
+          }
+          adManager.recordPauseAd();
+        } else if (mode !== 'download') {
           const eligible = await adManager.canShowPreRoll();
           if (!eligible) {
             onComplete();

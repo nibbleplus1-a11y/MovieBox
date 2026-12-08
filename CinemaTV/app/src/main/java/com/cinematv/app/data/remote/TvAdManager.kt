@@ -6,6 +6,7 @@ object TvAdManager {
     private var cachedConfig: AdConfigDto? = null
     private var lastPrerollAtMs: Long = 0L
     private var lastPostrollAtMs: Long = 0L
+    private var lastPauseAdAtMs: Long = 0L
 
     suspend fun getConfig(api: CinemaApiService = CinemaApiService.create()): AdConfigDto {
         cachedConfig?.let { return it }
@@ -34,5 +35,14 @@ object TvAdManager {
 
     fun markPostrollShown() {
         lastPostrollAtMs = System.currentTimeMillis()
+    }
+
+    fun shouldShowPauseAd(config: AdConfigDto): Boolean {
+        if (!config.enabled) return false
+        return (System.currentTimeMillis() - lastPauseAdAtMs) >= 60_000L
+    }
+
+    fun markPauseAdShown() {
+        lastPauseAdAtMs = System.currentTimeMillis()
     }
 }

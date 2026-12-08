@@ -1,9 +1,9 @@
 {
-  "version": "1.5.17",
-  "version_code": 51,
+  "version": "1.5.18",
+  "version_code": 52,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.17/MovieVerse.apk",
-  "changelog": "✨ v1.5.17: High-CPM Smartlink Pre-Roll & Post-Roll ads, Video Scale (Fit/Zoom/Fill) inside the player overlay, automatic dub stream failover, and subtitle line-break fixes.",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.5.18/MovieVerse.apk",
+  "changelog": "✨ v1.5.18: Fixed Post-Roll Smartlink ad on movie close, added Pause Smartlink ad overlay, Video Scale inside player, and Auto-Dub failover.",
   "force_update": false
 }
