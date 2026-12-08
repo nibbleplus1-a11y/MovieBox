@@ -266,7 +266,7 @@ def download_apk(request: Request, direct: Optional[int] = None):
                 "Accept-Ranges": "bytes",
                 "Content-Length": str(file_size),
                 "Content-Disposition": 'attachment; filename="MovieVerse.apk"',
-                "Cache-Control": "public, max-age=3600"
+                "Cache-Control": "no-store, no-cache, must-revalidate"
             }
             if request.method == "HEAD":
                 return Response(status_code=200, headers=headers, media_type="application/vnd.android.package-archive")
@@ -293,7 +293,7 @@ def download_tv_apk(request: Request):
             "Accept-Ranges": "bytes",
             "Content-Length": str(file_size),
             "Content-Disposition": 'attachment; filename="MovieVerse-TV.apk"',
-            "Cache-Control": "public, max-age=3600"
+            "Cache-Control": "no-store, no-cache, must-revalidate"
         }
         if request.method == "HEAD":
             return Response(status_code=200, headers=headers, media_type="application/vnd.android.package-archive")
@@ -3559,7 +3559,7 @@ async def _resolve_torrent_streams(
     """Tier-2 fallback: query local torrent-bridge for playable MP4/MKV HTTP streams + dubbed versions."""
     if not title:
         return [], []
-    cache_key = f"torrent_resolve_v2:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
+    cache_key = f"torrent_resolve_v3:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
     cached = app_cache.get(cache_key)
     if cached is not None:
         return cached.get("streams", []), cached.get("dubs", [])
@@ -3590,13 +3590,20 @@ async def _resolve_torrent_streams(
                 continue
             q_str = str(item.get("quality") or "720p")
             q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
+            fname = str(item.get("fileName") or "")
+            needs_remux = bool(item.get("needsRemux")) or bool(
+                re.search(r"\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b|\.mkv$", fname, re.I)
+            )
+            stream_url = f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}"
+            if needs_remux:
+                stream_url += "?remux=1"
             items.append({
                 "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
                 "format": "MP4",
                 "quality": q_str,
                 "quality_value": q_val,
                 "resolution_tag": q_str,
-                "url": f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}",
+                "url": stream_url,
                 "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
                 "codec": "h264/aac",
                 "duration_sec": 0,

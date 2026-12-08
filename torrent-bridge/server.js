@@ -373,6 +373,7 @@ app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
       '-i', 'pipe:0',
       '-c:v', 'copy',
       '-c:a', 'aac',
+      '-ac', '2',
       '-b:a', '128k',
       '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
       '-f', 'mp4',
