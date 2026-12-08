@@ -136,7 +136,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         viewModel = vm,
                         onItemClick = navigateToDetail,
                         onWatchNow = { item ->
-                            if (item.isSeries) {
+                            if (item.isSeries && (item.resumeSeason <= 0 || item.resumeEpisode <= 0 || item.resumePositionMs <= 0L)) {
                                 navigateToDetail(item)
                             } else {
                                 navigateToPlayer(
@@ -144,8 +144,8 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                                     item.title,
                                     item.posterUrl,
                                     item.type,
-                                    0,
-                                    0,
+                                    if (item.isSeries) item.resumeSeason else 0,
+                                    if (item.isSeries) item.resumeEpisode else 0,
                                     item.detailPath,
                                     item.resumePositionMs,
                                 )
@@ -207,7 +207,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         subjectId = subjectId,
                         viewModel = vm,
                         onBack = { navController.popBackStack() },
-                        onPlay = { detail: CinemaDetail, season: Int, episode: Int ->
+                        onPlay = { detail: CinemaDetail, season: Int, episode: Int, resumePos: Long ->
                             navigateToPlayer(
                                 detail.id,
                                 detail.title,
@@ -216,7 +216,7 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                                 if (detail.isSeries) season else 0,
                                 if (detail.isSeries) episode else 0,
                                 detail.detailPath,
-                                0L,
+                                resumePos,
                             )
                         },
                         onOpenDetail = navigateToDetail,
@@ -238,37 +238,38 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                 ) { entry ->
                     val args = entry.arguments!!
                     val vm: PlayerViewModel = viewModel(factory = factory)
+                    val pSubjectId = args.getString("subjectId").orEmpty()
+                    val pTitle = args.getString("title").orEmpty()
+                    val pPoster = args.getString("poster").orEmpty()
+                    val pType = args.getString("type").orEmpty()
+                    val pDetailPath = args.getString("detailPath")?.takeIf { it.isNotBlank() }
                     PlayerScreen(
-                        subjectId = args.getString("subjectId").orEmpty(),
-                        title = args.getString("title").orEmpty(),
-                        posterUrl = args.getString("poster").orEmpty(),
-                        type = args.getString("type").orEmpty(),
+                        subjectId = pSubjectId,
+                        title = pTitle,
+                        posterUrl = pPoster,
+                        type = pType,
                         season = args.getInt("season"),
                         episode = args.getInt("episode"),
-                        detailPath = args.getString("detailPath")?.takeIf { it.isNotBlank() },
+                        detailPath = pDetailPath,
                         resumePositionMs = args.getLong("resume"),
                         viewModel = vm,
                         onBack = { navController.popBackStack() },
+                        onPlayNextEpisode = { nextSe, nextEp ->
+                            navController.popBackStack()
+                            navigateToPlayer(
+                                pSubjectId,
+                                pTitle,
+                                pPoster,
+                                pType,
+                                nextSe,
+                                nextEp,
+                                pDetailPath,
+                                0L,
+                            )
+                        },
                     )
                 }
             }
-        }
-
-        if (showNavRail) {
-            CinemaTopBar(
-                currentRoute = currentRoute,
-                onNavigate = { dest ->
-                    if (dest.route != currentRoute) {
-                        navController.navigate(dest.route) {
-                            popUpTo(TopDestination.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                },
-                modifier = Modifier.align(Alignment.TopCenter),
-                downFocusRequester = contentFocusRequester,
-            )
         }
 
         if (showNavRail) {

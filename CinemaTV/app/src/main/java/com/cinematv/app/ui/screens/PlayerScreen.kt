@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -106,6 +108,7 @@ fun PlayerScreen(
     resumePositionMs: Long,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onPlayNextEpisode: (season: Int, episode: Int) -> Unit = { _, _ -> },
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -119,6 +122,10 @@ fun PlayerScreen(
     var subSizeIndex by remember { mutableIntStateOf(1) } // 0=Small,1=Medium,2=Large
     var showPauseAd by remember { mutableStateOf(false) }
     val pauseResumeFocus = remember { FocusRequester() }
+    var showNextEpisodeOverlay by remember { mutableStateOf(false) }
+    var nextEpSecondsLeft by remember { mutableIntStateOf(8) }
+    val nextEpPlayFocus = remember { FocusRequester() }
+    var pendingRestoreMs by remember(subjectId, season, episode) { mutableLongStateOf(resumePositionMs) }
     var seekPreviewActive by remember { mutableStateOf(false) }
     var seekPreviewTargetMs by remember { mutableLongStateOf(0L) }
     var seekPreviewDeltaSec by remember { mutableIntStateOf(0) }
@@ -141,6 +148,23 @@ fun PlayerScreen(
     var showPostroll by remember { mutableStateOf(false) }
     var postrollSecondsLeft by remember { mutableIntStateOf(4) }
     val postrollContinueFocus = remember { FocusRequester() }
+
+    LaunchedEffect(showNextEpisodeOverlay) {
+        if (showNextEpisodeOverlay) {
+            nextEpSecondsLeft = 8
+            delay(100L)
+            runCatching { nextEpPlayFocus.requestFocus() }
+            while (nextEpSecondsLeft > 0) {
+                delay(1000L)
+                nextEpSecondsLeft--
+            }
+            val nx = state.nextEpisode
+            if (nx != null && showNextEpisodeOverlay) {
+                showNextEpisodeOverlay = false
+                onPlayNextEpisode(nx.season, nx.episode)
+            }
+        }
+    }
 
     LaunchedEffect(showPostroll) {
         if (showPostroll) {
@@ -247,8 +271,17 @@ fun PlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    if (pendingRestoreMs > 0L) {
+                        exoPlayer.seekTo(pendingRestoreMs)
+                        pendingRestoreMs = 0L
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
-                    handleExitRequest()
+                    val nx = state.nextEpisode
+                    if (nx != null) {
+                        showNextEpisodeOverlay = true
+                    } else {
+                        handleExitRequest()
+                    }
                 }
             }
 
@@ -514,104 +547,122 @@ fun PlayerScreen(
         }
 
         if (showPreroll) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.94f))
-                    .padding(48.dp),
+            Dialog(
+                onDismissRequest = { if (prerollSecondsLeft <= 0) showPreroll = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = prerollSecondsLeft <= 0,
+                    dismissOnClickOutside = false,
+                ),
             ) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.94f))
+                        .padding(48.dp),
                 ) {
-                    Text(
-                        text = "SPONSORED",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CinemaColors.GoldAccent,
-                    )
-                    Text(
-                        text = sponsorName,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = CinemaColors.TextPrimary,
-                    )
-                    Text(
-                        text = "Your 1080p stream is buffering in the background…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = CinemaColors.TextSecondary,
-                    )
-                    TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
-                        enabled = prerollSecondsLeft <= 0,
-                        modifier = Modifier.focusRequester(skipAdFocus),
-                        colors = ButtonDefaults.colors(
-                            containerColor = CinemaColors.PrimeBlue,
-                            contentColor = Color.White,
-                            focusedContainerColor = CinemaColors.ElectricCyan,
-                            focusedContentColor = CinemaColors.ObsidianBg,
-                            disabledContainerColor = CinemaColors.ElevatedCard,
-                            disabledContentColor = CinemaColors.TextMuted,
-                        ),
-                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            if (prerollSecondsLeft > 0) "Skip Ad in ${prerollSecondsLeft}s"
-                            else "Skip Ad →"
+                            text = "SPONSORED",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.GoldAccent,
                         )
+                        Text(
+                            text = sponsorName,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = CinemaColors.TextPrimary,
+                        )
+                        Text(
+                            text = "Your 1080p stream is buffering in the background…",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = CinemaColors.TextSecondary,
+                        )
+                        TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
+                            enabled = prerollSecondsLeft <= 0,
+                            modifier = Modifier.focusRequester(skipAdFocus),
+                            colors = ButtonDefaults.colors(
+                                containerColor = CinemaColors.PrimeBlue,
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                                disabledContainerColor = CinemaColors.ElevatedCard,
+                                disabledContentColor = CinemaColors.TextMuted,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                        ) {
+                            Text(
+                                if (prerollSecondsLeft > 0) "Skip Ad in ${prerollSecondsLeft}s"
+                                else "Skip Ad →"
+                            )
+                        }
                     }
                 }
             }
         }
 
         if (showPostroll) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.96f))
-                    .padding(48.dp),
+            Dialog(
+                onDismissRequest = { if (postrollSecondsLeft <= 0) onBack() },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = postrollSecondsLeft <= 0,
+                    dismissOnClickOutside = false,
+                ),
             ) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.96f))
+                        .padding(48.dp),
                 ) {
-                    Text(
-                        text = "SPONSORED",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CinemaColors.GoldAccent,
-                    )
-                    Text(
-                        text = "Thanks for watching on MovieVerse",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = CinemaColors.TextPrimary,
-                    )
-                    Text(
-                        text = sponsorName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = CinemaColors.TextSecondary,
-                    )
-                    TvSmartlinkAdView(smartlinkUrl = postrollSmartlinkUrl)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { if (postrollSecondsLeft <= 0) onBack() },
-                        enabled = postrollSecondsLeft <= 0,
-                        modifier = Modifier.focusRequester(postrollContinueFocus),
-                        colors = ButtonDefaults.colors(
-                            containerColor = CinemaColors.PrimeBlue,
-                            contentColor = Color.White,
-                            focusedContainerColor = CinemaColors.TextPrimary,
-                            focusedContentColor = CinemaColors.ObsidianBg,
-                            disabledContainerColor = CinemaColors.ElevatedCard,
-                            disabledContentColor = CinemaColors.TextMuted,
-                        ),
-                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            if (postrollSecondsLeft > 0) "Continue in ${postrollSecondsLeft}s"
-                            else "Continue →"
+                            text = "SPONSORED",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.GoldAccent,
                         )
+                        Text(
+                            text = "Thanks for watching on MovieVerse",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = CinemaColors.TextPrimary,
+                        )
+                        Text(
+                            text = sponsorName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = CinemaColors.TextSecondary,
+                        )
+                        TvSmartlinkAdView(smartlinkUrl = postrollSmartlinkUrl)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { if (postrollSecondsLeft <= 0) onBack() },
+                            enabled = postrollSecondsLeft <= 0,
+                            modifier = Modifier.focusRequester(postrollContinueFocus),
+                            colors = ButtonDefaults.colors(
+                                containerColor = CinemaColors.PrimeBlue,
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.TextPrimary,
+                                focusedContentColor = CinemaColors.ObsidianBg,
+                                disabledContainerColor = CinemaColors.ElevatedCard,
+                                disabledContentColor = CinemaColors.TextMuted,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                        ) {
+                            Text(
+                                if (postrollSecondsLeft > 0) "Continue in ${postrollSecondsLeft}s"
+                                else "Continue →"
+                            )
+                        }
                     }
                 }
             }
@@ -919,38 +970,144 @@ fun PlayerScreen(
         }
 
         if (showPauseAd) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(CinemaColors.ObsidianBg.copy(alpha = 0.92f))
-                    .padding(48.dp),
+            Dialog(
+                onDismissRequest = {
+                    showPauseAd = false
+                    exoPlayer.play()
+                },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false,
+                ),
             ) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.92f))
+                        .padding(48.dp),
                 ) {
-                    Text(
-                        text = "PAUSED · SPONSORED",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CinemaColors.GoldAccent,
-                    )
-                    TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
-                    Button(
-                        onClick = {
-                            showPauseAd = false
-                            exoPlayer.play()
-                        },
-                        modifier = Modifier.focusRequester(pauseResumeFocus),
-                        colors = ButtonDefaults.colors(
-                            containerColor = Color.White,
-                            contentColor = CinemaColors.ObsidianBg,
-                            focusedContainerColor = CinemaColors.PrimeBlue,
-                            focusedContentColor = Color.White,
-                        ),
-                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text("▶ Resume Movie", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "PAUSED · SPONSORED",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.GoldAccent,
+                        )
+                        TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
+                        Button(
+                            onClick = {
+                                showPauseAd = false
+                                exoPlayer.play()
+                            },
+                            modifier = Modifier.focusRequester(pauseResumeFocus),
+                            colors = ButtonDefaults.colors(
+                                containerColor = Color.White,
+                                contentColor = CinemaColors.ObsidianBg,
+                                focusedContainerColor = CinemaColors.PrimeBlue,
+                                focusedContentColor = Color.White,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                        ) {
+                            Text("▶ Resume Movie", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        val nextEp = state.nextEpisode
+        if (showNextEpisodeOverlay && nextEp != null) {
+            Dialog(
+                onDismissRequest = {
+                    showNextEpisodeOverlay = false
+                    handleExitRequest()
+                },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false,
+                ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.92f))
+                        .padding(48.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .width(520.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(CinemaColors.DeepSurface)
+                            .border(1.dp, CinemaColors.GlassBorder, RoundedCornerShape(18.dp))
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = "UP NEXT • SEASON ${nextEp.season} EPISODE ${nextEp.episode}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.ElectricCyan,
+                        )
+                        Text(
+                            text = nextEp.title.ifBlank { "Episode ${nextEp.episode}" },
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = CinemaColors.TextPrimary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = {
+                                    showNextEpisodeOverlay = false
+                                    onPlayNextEpisode(nextEp.season, nextEp.episode)
+                                },
+                                modifier = Modifier.focusRequester(nextEpPlayFocus),
+                                colors = ButtonDefaults.colors(
+                                    containerColor = Color.White,
+                                    contentColor = CinemaColors.ObsidianBg,
+                                    focusedContainerColor = CinemaColors.PrimeBlue,
+                                    focusedContentColor = Color.White,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                            ) {
+                                Text("▶ Play Next (${nextEpSecondsLeft}s)", fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    showNextEpisodeOverlay = false
+                                    exoPlayer.seekTo(0L)
+                                    exoPlayer.play()
+                                },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = CinemaColors.ElevatedCard,
+                                    contentColor = CinemaColors.TextPrimary,
+                                    focusedContainerColor = CinemaColors.ElectricCyan,
+                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                            ) {
+                                Text("Replay")
+                            }
+                            Button(
+                                onClick = {
+                                    showNextEpisodeOverlay = false
+                                    handleExitRequest()
+                                },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = CinemaColors.GlassSurface,
+                                    contentColor = CinemaColors.TextSecondary,
+                                    focusedContainerColor = CinemaColors.TextPrimary,
+                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                            ) {
+                                Text("Exit")
+                            }
+                        }
                     }
                 }
             }
@@ -1021,48 +1178,67 @@ private fun PickerOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .padding(end = 44.dp)
-            .width(260.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(CinemaColors.DeepSurface.copy(alpha = 0.96f))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val firstItemFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80L)
+        runCatching { firstItemFocus.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+        ),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = CinemaColors.TextPrimary,
-        )
-        items.forEachIndexed { idx, (label, selected) ->
-            Button(
-                onClick = { onSelect(idx) },
-                colors = ButtonDefaults.colors(
-                    containerColor = if (selected) CinemaColors.ElectricCyan.copy(alpha = 0.22f)
-                    else CinemaColors.ElevatedCard,
-                    contentColor = if (selected) CinemaColors.ElectricCyan else CinemaColors.TextPrimary,
-                    focusedContainerColor = CinemaColors.ElectricCyan,
-                    focusedContentColor = CinemaColors.ObsidianBg,
-                ),
-                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(label)
-            }
-        }
-        Button(
-            onClick = onDismiss,
-            colors = ButtonDefaults.colors(
-                containerColor = CinemaColors.GlassSurface,
-                contentColor = CinemaColors.TextSecondary,
-                focusedContainerColor = CinemaColors.TextPrimary,
-                focusedContentColor = CinemaColors.ObsidianBg,
-            ),
-            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            Text("Close")
+            Column(
+                modifier = modifier
+                    .padding(end = 44.dp)
+                    .width(260.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CinemaColors.DeepSurface.copy(alpha = 0.96f))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CinemaColors.TextPrimary,
+                )
+                items.forEachIndexed { idx, (label, selected) ->
+                    Button(
+                        onClick = { onSelect(idx) },
+                        colors = ButtonDefaults.colors(
+                            containerColor = if (selected) CinemaColors.ElectricCyan.copy(alpha = 0.22f)
+                            else CinemaColors.ElevatedCard,
+                            contentColor = if (selected) CinemaColors.ElectricCyan else CinemaColors.TextPrimary,
+                            focusedContainerColor = CinemaColors.ElectricCyan,
+                            focusedContentColor = CinemaColors.ObsidianBg,
+                        ),
+                        shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                        modifier = if (idx == 0) Modifier.fillMaxWidth().focusRequester(firstItemFocus) else Modifier.fillMaxWidth(),
+                    ) {
+                        Text(label)
+                    }
+                }
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.colors(
+                        containerColor = CinemaColors.GlassSurface,
+                        contentColor = CinemaColors.TextSecondary,
+                        focusedContainerColor = CinemaColors.TextPrimary,
+                        focusedContentColor = CinemaColors.ObsidianBg,
+                    ),
+                    shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Close")
+                }
+            }
         }
     }
 }

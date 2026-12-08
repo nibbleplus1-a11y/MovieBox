@@ -45,6 +45,19 @@ class CinemaRepository(
         }
     }
 
+    suspend fun getNextEpisode(subjectId: String, currentSeason: Int, currentEpisode: Int): EpisodeInfo? {
+        return runCatching {
+            val (det, _) = getDetail(subjectId)
+            val seasons = det.seasons
+            if (seasons.isEmpty()) return null
+            val curSeasonObj = seasons.firstOrNull { it.season == currentSeason }
+            val nextInSame = curSeasonObj?.episodes?.firstOrNull { it.episode == currentEpisode + 1 }
+            if (nextInSame != null) return nextInSame
+            val nextSeasonObj = seasons.firstOrNull { it.season > currentSeason && it.episodes.isNotEmpty() }
+            nextSeasonObj?.episodes?.firstOrNull()
+        }.getOrNull()
+    }
+
     private suspend fun fetchFeed(forceRefresh: Boolean = false): FeedResponseDto = feedMutex.withLock {
         val now = System.currentTimeMillis()
         val cur = cachedFeed

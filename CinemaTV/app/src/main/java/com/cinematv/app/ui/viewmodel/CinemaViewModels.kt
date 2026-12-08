@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.cinematv.app.data.model.CinemaDetail
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.data.model.CinemaShelf
+import com.cinematv.app.data.model.EpisodeInfo
 import com.cinematv.app.data.model.PlaybackBundle
 import com.cinematv.app.data.model.StreamOption
 import com.cinematv.app.data.model.SubtitleOption
@@ -226,7 +227,8 @@ data class PlayerUiState(
     val subtitles: List<SubtitleOption> = emptyList(),
     val activeSubtitle: SubtitleOption? = null,
     val useProxy: Boolean = false,
-    val resolvedLanguage: String? = null
+    val resolvedLanguage: String? = null,
+    val nextEpisode: EpisodeInfo? = null
 )
 
 class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
@@ -278,6 +280,14 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     useProxy = !best.url.contains("/api/torrent/stream/"),
                     resolvedLanguage = bundle.resolvedLanguage
                 )
+                if (type.equals("series", ignoreCase = true) || type.equals("tv series", ignoreCase = true) || season > 0) {
+                    viewModelScope.launch {
+                        val nextEp = repository.getNextEpisode(subjectId, season.coerceAtLeast(1), episode.coerceAtLeast(1))
+                        if (nextEp != null) {
+                            _uiState.value = _uiState.value.copy(nextEpisode = nextEp)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     loading = false,

@@ -1,8 +1,8 @@
 {
-  "version": "1.3.5",
-  "version_code": 9,
+  "version": "1.3.6",
+  "version_code": 10,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.5: Fixed Tier-2 silent audio (MP4/AAC priority + ExoPlayer audio focus), restored all audio dubs, and isolated Update popup D-Pad focus.",
+  "changelog": "✨ MovieVerse TV v1.3.6: Working Continue Watching Resume (movies & series), Up Next Episode auto-play prompt, and Dialog-isolated popups so D-Pad never goes behind menus.",
   "force_update": false
 }

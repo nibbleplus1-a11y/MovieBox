@@ -71,7 +71,7 @@ fun DetailScreen(
     subjectId: String,
     viewModel: DetailViewModel,
     onBack: () -> Unit,
-    onPlay: (detail: CinemaDetail, season: Int, episode: Int) -> Unit,
+    onPlay: (detail: CinemaDetail, season: Int, episode: Int, resumePositionMs: Long) -> Unit,
     onOpenDetail: (CinemaItem) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -246,7 +246,11 @@ fun DetailScreen(
                         }
 
                         Button(
-                            onClick = { onPlay(detail, playSeason, playEpisode) },
+                            onClick = {
+                                val sameEp = !detail.isSeries || (resume != null && resume.resumeSeason == playSeason && resume.resumeEpisode == playEpisode)
+                                val rPos = if (sameEp) (resume?.resumePositionMs ?: 0L) else 0L
+                                onPlay(detail, playSeason, playEpisode, rPos)
+                            },
                             modifier = Modifier.focusRequester(watchNowFocus),
                             colors = ButtonDefaults.colors(
                                 containerColor = CinemaColors.PrimeBlue,
@@ -392,7 +396,7 @@ fun DetailScreen(
                             EpisodeCard(
                                 episode = ep,
                                 fallbackBackdrop = detail.backdropUrl.ifBlank { detail.posterUrl },
-                                onClick = { onPlay(detail, ep.season, ep.episode) },
+                                onClick = { onPlay(detail, ep.season, ep.episode, 0L) },
                             )
                         }
                     }

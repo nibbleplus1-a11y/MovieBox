@@ -135,7 +135,13 @@ fun HomeScreen(
         items(state.shelves, key = { it.title }) { shelf ->
             CinemaShelfRow(
                 shelf = shelf,
-                onItemClick = onItemClick,
+                onItemClick = { item ->
+                    if (shelf.id == "continue_watching" && item.resumePositionMs > 0L) {
+                        onWatchNow(item)
+                    } else {
+                        onItemClick(item)
+                    }
+                },
             )
         }
     }
