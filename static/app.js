@@ -4026,9 +4026,14 @@ function updateUnifiedPlayerTimeline() {
     const cur = (plyrInstance && typeof plyrInstance.currentTime === 'number' && !isNaN(plyrInstance.currentTime))
         ? plyrInstance.currentTime
         : (video && typeof video.currentTime === 'number' ? video.currentTime : 0);
-    const dur = (plyrInstance && typeof plyrInstance.duration === 'number' && !isNaN(plyrInstance.duration) && plyrInstance.duration > 0 && isFinite(plyrInstance.duration))
+    let dur = (plyrInstance && typeof plyrInstance.duration === 'number' && !isNaN(plyrInstance.duration) && plyrInstance.duration > 0 && isFinite(plyrInstance.duration))
         ? plyrInstance.duration
         : (video && typeof video.duration === 'number' && isFinite(video.duration) && video.duration > 0 ? video.duration : 0);
+    if (!dur && cur > 0) {
+        dur = (typeof window._fallbackDurationSec === 'number' && window._fallbackDurationSec > 0)
+            ? window._fallbackDurationSec
+            : Math.max(cur + 60, 3000);
+    }
 
     safeText('playerCurrentTime', formatTime(cur));
     safeText('playerDuration', formatTime(dur));
