@@ -1451,8 +1451,10 @@ async function switchAudioDub(dubSubjectId, langName) {
 
             showToast(`Switched to ${langName}`, 'success');
         } else {
-            showToast(`No direct streams found for ${langName}`, 'warning');
+            showToast(`${langName} audio is unavailable here — keeping current audio`, 'warning');
             renderSettingsAudioList(activeDubsList);
+            renderInPlayerAudioPopover();
+        }
             renderInPlayerAudioPopover();
         }
     } catch (err) {
@@ -3302,7 +3304,9 @@ async function quickPlay(subjectId, title, startTime = 0) {
             renderSettingsServerList(_testedServersList, 'direct');
 
             // Begin video connection and buffering immediately!
-            window._fallbackDurationSec = (detail && detail.duration_seconds) ? Number(detail.duration_seconds) : (isFinalSeries ? 3200 : 6600);
+            window._fallbackDurationSec = (bestStream && bestStream.duration_sec > 0)
+                ? Number(bestStream.duration_sec)
+                : ((detail && detail.duration_seconds) ? Number(detail.duration_seconds) : (isFinalSeries ? 3200 : 6600));
             playInCinemaModal(encodeURIComponent(JSON.stringify(bestStream)), startTime);
 
             // Preload fallback servers immediately — non-blocking

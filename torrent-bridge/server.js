@@ -227,13 +227,56 @@ function prewarmFileEdges(file) {
   }
 }
 
+function probeMediaMeta(file) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish({ audioCodec: '', durationSec: 0 }), 2500);
+    try {
+      const ff = spawn('ffprobe', [
+        '-v', 'quiet',
+        '-print_format', 'json',
+        '-show_streams',
+        '-show_format',
+        '-i', 'pipe:0',
+      ]);
+      let out = '';
+      ff.stdout.on('data', (d) => { out += d.toString(); });
+      ff.on('close', () => {
+        clearTimeout(timer);
+        try {
+          const parsed = JSON.parse(out || '{}');
+          const a = (parsed.streams || []).find((s) => s.codec_type === 'audio');
+          const dur = Math.round(Number(parsed.format?.duration || 0));
+          finish({ audioCodec: String(a?.codec_name || '').toLowerCase(), durationSec: isFinite(dur) ? dur : 0 });
+        } catch {
+          finish({ audioCodec: '', durationSec: 0 });
+        }
+      });
+      ff.on('error', () => { clearTimeout(timer); finish({ audioCodec: '', durationSec: 0 }); });
+      const end = Math.min(2 * 1024 * 1024 - 1, Math.max(0, file.length - 1));
+      const rs = file.createReadStream({ start: 0, end });
+      rs.on('error', () => {});
+      rs.pipe(ff.stdin);
+      ff.stdin.on('error', () => {});
+    } catch {
+      clearTimeout(timer);
+      finish({ audioCodec: '', durationSec: 0 });
+    }
+  });
+}
+
 app.post('/resolve', async (req, res) => {
   try {
-    const { title, year, type, season = 0, episode = 0, imdbId } = req.body || {};
+    const { title, year, type, season = 0, episode = 0, imdbId, preferredLang } = req.body || {};
     if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
 
     const [candidates, dubs] = await Promise.all([
-      findCandidates({ title, year, type, season, episode, imdbId }),
+      findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
       findDubs({ title, year, type, season, episode }).catch(() => []),
     ]);
     if (candidates.length === 0) {
@@ -253,15 +296,17 @@ app.post('/resolve', async (req, res) => {
             if (i !== picked.idx) f.deselect();
           });
           picked.file.select();
-          // Lightly prewarm only the first 256 KB so ExoPlayer/Plyr gets header bytes immediately
-          try {
-            const headEnd = Math.min(256 * 1024 - 1, picked.file.length - 1);
-            if (headEnd > 0) {
-              const s = picked.file.createReadStream({ start: 0, end: headEnd });
-              s.on('data', () => {});
-              s.on('error', () => {});
-            }
-          } catch {}
+          const probed = await probeMediaMeta(picked.file);
+          const badCodecs = ['ac3', 'eac3', 'dts', 'truehd', 'mlp'];
+          const goodCodecs = ['aac', 'mp3', 'opus', 'vorbis'];
+          let needsRemux = false;
+          if (badCodecs.includes(probed.audioCodec)) {
+            needsRemux = true;
+          } else if (goodCodecs.includes(probed.audioCodec)) {
+            needsRemux = false;
+          } else if (!isMp4 && /\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b/i.test(picked.file.name)) {
+            needsRemux = true;
+          }
           resolvedStreams.push({
             infoHash: rec.hash,
             fileIndex: picked.idx,
@@ -271,7 +316,9 @@ app.post('/resolve', async (req, res) => {
             source: primaryCand.source,
             seeds: primaryCand.seeds,
             isMp4,
-            needsRemux: !isMp4,
+            needsRemux,
+            audioCodec: probed.audioCodec || (isMp4 ? 'aac' : ''),
+            durationSec: probed.durationSec || 0,
           });
         }
       } catch (err) {
@@ -300,7 +347,14 @@ app.post('/resolve-magnet', async (req, res) => {
       if (i !== picked.idx) f.deselect();
     });
     picked.file.select();
-    prewarmFileEdges(picked.file);
+    const probed = await probeMediaMeta(picked.file);
+    const badCodecs = ['ac3', 'eac3', 'dts', 'truehd', 'mlp'];
+    const goodCodecs = ['aac', 'mp3', 'opus', 'vorbis'];
+    const needsRemux = badCodecs.includes(probed.audioCodec)
+      ? true
+      : goodCodecs.includes(probed.audioCodec)
+      ? false
+      : (!isMp4 && /\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b/i.test(picked.file.name));
 
     res.json({
       ok: true,
@@ -313,7 +367,9 @@ app.post('/resolve-magnet', async (req, res) => {
           quality,
           source,
           isMp4,
-          needsRemux: !isMp4,
+          needsRemux,
+          audioCodec: probed.audioCodec || (isMp4 ? 'aac' : ''),
+          durationSec: probed.durationSec || 0,
         },
       ],
     });

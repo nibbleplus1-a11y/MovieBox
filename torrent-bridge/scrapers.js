@@ -232,11 +232,23 @@ function pickQualityLabel(name) {
   return '720p';
 }
 
-async function findCandidates({ title, year, type, season, episode, imdbId }) {
+async function findCandidates({ title, year, type, season, episode, imdbId, preferredLang }) {
   const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
   const cleanTitle = String(title || '').replace(/[\[\(].*?[\]\)]/g, '').trim();
+  const langClean = String(preferredLang || '').replace(/\b(dub|audio|original)\b/gi, '').replace(/[\[\]()]/g, '').trim();
+  const langRe = langClean ? new RegExp(`\\b${langClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b|dual[\\s._-]*audio`, 'i') : null;
 
   if (!isSeries) {
+    if (langRe) {
+      const lq = year ? `${cleanTitle} ${year} ${langClean}` : `${cleanTitle} ${langClean}`;
+      const [lBay, l1337] = await Promise.all([searchApibay(lq), search1337x(lq)]);
+      const langHits = [...l1337, ...lBay]
+        .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, year) && langRe.test(c.title))
+        .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) + 1500 }))
+        .filter((c) => c.score > -5000)
+        .sort((a, b) => b.score - a.score);
+      if (langHits.length > 0) return langHits.slice(0, 2);
+    }
     // 1. YTS first (clean MP4 H.264/AAC)
     const yts = await fetchYtsMovie(cleanTitle, year, imdbId);
     if (yts.length > 0) return yts.slice(0, 2);
@@ -257,6 +269,17 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
   const se = String(Number(season) || 1).padStart(2, '0');
   const ep = String(Number(episode) || 1).padStart(2, '0');
   const epQuery = `${cleanTitle} S${se}E${ep}`;
+
+  if (langRe) {
+    const langEpQuery = `${epQuery} ${langClean}`;
+    const [lBay, l1337] = await Promise.all([searchApibay(langEpQuery), search1337x(langEpQuery)]);
+    const langEpHits = [...l1337, ...lBay]
+      .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, null) && langRe.test(c.title))
+      .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) + 1500 }))
+      .filter((c) => c.score > -5000)
+      .sort((a, b) => b.score - a.score);
+    if (langEpHits.length > 0) return langEpHits.slice(0, 2);
+  }
 
   const [epEztv, epApibay, ep1337] = await Promise.all([
     searchEztvEpisode(imdbId, season || 1, episode || 1),
