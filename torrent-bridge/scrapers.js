@@ -38,6 +38,25 @@ function normalizeTitle(s) {
     .trim();
 }
 
+function isTorrentTitleMatch(torrentName, targetTitle, year) {
+  const normTor = normalizeTitle(torrentName);
+  const normTarget = normalizeTitle(targetTitle);
+  if (!normTor || !normTarget) return false;
+  const torWords = new Set(normTor.split(' '));
+  const targetWords = normTarget.split(' ').filter((w) => w.length >= 2 || /^\d+$/.test(w));
+  if (targetWords.length === 0) return false;
+  for (const w of targetWords) {
+    if (!torWords.has(w)) return false;
+  }
+  if (year && Number(year) >= 1950) {
+    const yearMatch = String(torrentName).match(/\b(19\d{2}|20\d{2})\b/);
+    if (yearMatch && Math.abs(Number(yearMatch[1]) - Number(year)) > 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function scoreTorrentName(name, seeds, preferMp4 = true) {
   const n = String(name || '');
   if (BAD_RELEASE_RE.test(n)) return -10000;
@@ -72,12 +91,11 @@ async function fetchYtsMovie(title, year, imdbId) {
       const normTarget = normalizeTitle(title);
       let best = movies.find((m) => imdbId && m.imdb_code === imdbId);
       if (!best) {
-        best =
-          movies.find((m) => {
-            const mt = normalizeTitle(m.title);
-            const yearMatch = !year || Math.abs(Number(m.year) - Number(year)) <= 1;
-            return mt === normTarget && yearMatch;
-          }) || movies[0];
+        best = movies.find((m) => {
+          const mt = normalizeTitle(m.title);
+          const yearMatch = !year || Math.abs(Number(m.year) - Number(year)) <= 1;
+          return mt === normTarget && yearMatch;
+        });
       }
 
       if (!best || !Array.isArray(best.torrents)) continue;
@@ -120,7 +138,7 @@ async function searchApibay(query) {
       return [];
     }
     return res.data
-      .filter((item) => item.info_hash && Number(item.seeders || 0) >= 2)
+      .filter((item) => item.info_hash && Number(item.seeders || 0) >= 5)
       .map((item) => ({
         source: 'TPB/Apibay',
         title: item.name,
@@ -148,7 +166,7 @@ async function search1337x(query) {
       const name = nameEl.text().trim();
       const href = nameEl.attr('href');
       const seeds = Number($(el).find('td.seeds').text().trim() || 0);
-      if (name && href && seeds >= 2 && !BAD_RELEASE_RE.test(name)) {
+      if (name && href && seeds >= 5 && !BAD_RELEASE_RE.test(name)) {
         rows.push({ name, url: `https://1337x.to${href}`, seeds });
       }
     });
@@ -227,6 +245,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
     const q = year ? `${cleanTitle} ${year}` : cleanTitle;
     const [apibay, x1337] = await Promise.all([searchApibay(q), search1337x(q)]);
     const merged = [...x1337, ...apibay]
+      .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, year))
       .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 4.5 * 1024 * 1024 * 1024) // avoid huge >4.5GB files on 1GB VPS
       .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
       .filter((c) => c.score > -5000)
@@ -245,6 +264,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId }) {
     search1337x(epQuery),
   ]);
   let epMerged = [...epEztv, ...ep1337, ...epApibay]
+    .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, null))
     .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 3.5 * 1024 * 1024 * 1024)
     .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
     .filter((c) => c.score > -5000)

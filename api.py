@@ -2987,6 +2987,9 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
                     mid = m.get("id") or m.get("imdb_id")
                     if not mid or mid in seen_ids:
                         continue
+                    raw_poster = m.get("poster")
+                    if not raw_poster:
+                        continue
                     seen_ids.add(mid)
                     m_type = "TV Series" if (cat == "series" or m.get("type") == "series") else "Movie"
                     m_subj_type = 2 if m_type == "TV Series" else 1
@@ -3002,9 +3005,9 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
                         "coming_soon": False,
                         "imdb_rating": str(m.get("imdbRating") or ""),
                         "genre": g_str,
-                        "cover": normalize_cover(m.get("poster")),
+                        "cover": normalize_cover(raw_poster),
                         "detail_path": None,
-                        "language": "English",
+                        "language": None,
                         "imdb_id": str(mid)
                     })
         except Exception:
@@ -3059,11 +3062,11 @@ def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, p
                 t_norm = t_base.rstrip('s')
                 return t_base == q_lower or t_norm == q_norm or t_low == q_lower
             has_relevant = any(_is_relevant_video(r) for r in results)
-            if not has_relevant:
+            if not has_relevant and len(results) < 5:
                 cm_results = _search_cinemeta_fallback(q, safe_per_page)
                 if cm_results:
-                    seen_titles = {((r.get("title") or "").lower(), r.get("subject_id")) for r in cm_results}
-                    results = cm_results + [r for r in results if ((r.get("title") or "").lower(), r.get("subject_id")) not in seen_titles]
+                    seen_titles = {((r.get("title") or "").lower(), r.get("subject_id")) for r in results}
+                    results = results + [r for r in cm_results if ((r.get("title") or "").lower(), r.get("subject_id")) not in seen_titles]
         return {"query": q, "page": page, "results": results}
     except Exception as e:
         print(f"[search] engine.search error for '{q}': {e}", flush=True)
