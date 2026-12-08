@@ -2995,7 +2995,6 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
                     m_subj_type = 2 if m_type == "TV Series" else 1
                     y = str(m.get("year") or m.get("releaseInfo") or "")[:4]
                     rating_str = str(m.get("imdbRating") or "").strip()
-                    is_future_unreleased = bool(y.isdigit() and int(y) >= 2026 and not rating_str)
                     g = m.get("genres", [])
                     g_str = ", ".join(g) if isinstance(g, list) else str(m.get("genre", "") or "")
                     results.append({
@@ -3004,7 +3003,7 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
                         "type": m_type,
                         "subject_type": m_subj_type,
                         "release_date": y,
-                        "coming_soon": is_future_unreleased,
+                        "coming_soon": False,
                         "imdb_rating": rating_str,
                         "genre": g_str,
                         "cover": normalize_cover(raw_poster),
@@ -3067,17 +3066,21 @@ def search(request: Request, q: str = Query(..., min_length=1), page: int = 1, p
             if not has_relevant:
                 cm_results = _search_cinemeta_fallback(q, safe_per_page)
                 if cm_results:
-                    q_words = [w for w in re.sub(r'[^a-z0-9 ]', ' ', q_lower).split() if len(w) >= 2 or w.isdigit()]
+                    alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_lower).split() if len(w) >= 2]
+                    digit_words = [w for w in re.sub(r'[^0-9 ]', ' ', q_lower).split() if w]
                     def _word_score(item):
                         t_l = (item.get("title") or "").lower()
-                        hits = sum(1 for w in q_words if w in t_l)
+                        a_hits = sum(1 for w in alpha_words if w in t_l)
+                        d_hits = sum(1 for w in digit_words if re.search(rf'\b{re.escape(w)}\b', t_l))
                         exact = 1 if t_l == q_lower else 0
+                        has_cover = 1 if item.get("cover") else 0
                         playable_bonus = 1 if not str(item.get("subject_id", "")).startswith("tt") else 0
-                        return (-exact, -hits, -playable_bonus)
+                        return (-exact, -(a_hits * 10 + d_hits), -has_cover, -playable_bonus)
                     seen_titles = set()
                     merged = []
                     for item in (cm_results + results):
-                        key = ((item.get("title") or "").lower(), item.get("subject_id"))
+                        base_norm = re.sub(r'\[.*?\]|\(.*?\)', '', (item.get("title") or "").lower()).strip()
+                        key = (base_norm, item.get("type") or "")
                         if key in seen_titles:
                             continue
                         seen_titles.add(key)
@@ -3579,7 +3582,7 @@ async def _resolve_torrent_streams(
     """Tier-2 fallback: query local torrent-bridge for playable MP4/MKV HTTP streams + dubbed versions."""
     if not title:
         return [], []
-    cache_key = f"torrent_resolve_v4:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
+    cache_key = f"torrent_resolve_v5:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}"
     cached = app_cache.get(cache_key)
     if cached is not None:
         return cached.get("streams", []), cached.get("dubs", [])
@@ -3611,9 +3614,10 @@ async def _resolve_torrent_streams(
             q_str = str(item.get("quality") or "720p")
             q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
             fname = str(item.get("fileName") or "")
-            # Only force chunked ?remux=1 pipe when filename explicitly shows AC3/EAC3/DTS/TrueHD without AAC;
-            # normal MP4/MKV-AAC keeps full Range byte-seeking and duration headers!
-            needs_remux = bool(re.search(r"\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b", fname, re.I)) and not bool(re.search(r"\baac\b", fname, re.I))
+            # Force ?remux=1 ONLY when AC3/EAC3/DTS/TrueHD is present (or .mkv without explicit AAC/MP3)
+            has_bad_audio = bool(re.search(r"\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b", fname, re.I))
+            has_good_audio = bool(re.search(r"\b(aac|mp3|opus)\b", fname, re.I))
+            needs_remux = has_bad_audio or (fname.lower().endswith(".mkv") and not has_good_audio)
             stream_url = f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}"
             if needs_remux:
                 stream_url += "?remux=1"
@@ -3732,7 +3736,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             host = request.headers.get("host") or "movieverse.click"
             req_base_url = f"{proto}://{host}"
             try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+                async with httpx.AsyncClient(timeout=22.0) as client:
                     r = await client.post(f"{TORRENT_BRIDGE_URL}/resolve-magnet", json={
                         "magnet": meta.get("magnet"),
                         "infoHash": d_hash,
@@ -3751,13 +3755,19 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if not ih or fi is None:
                     continue
                 q_str = str(item.get("quality") or "720p")
+                dfname = str(item.get("fileName") or "")
+                d_bad = bool(re.search(r"\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b", dfname, re.I))
+                d_good = bool(re.search(r"\b(aac|mp3|opus)\b", dfname, re.I))
+                d_url = f"{req_base_url}/api/torrent/stream/{ih}/{fi}"
+                if d_bad or (dfname.lower().endswith(".mkv") and not d_good):
+                    d_url += "?remux=1"
                 dub_streams.append({
                     "source": f"Cloud P2P ({meta.get('language', 'Dub')})",
                     "format": "MP4",
                     "quality": q_str,
                     "quality_value": 1080 if "1080" in q_str else 720,
                     "resolution_tag": q_str,
-                    "url": f"{req_base_url}/api/torrent/stream/{ih}/{fi}",
+                    "url": d_url,
                     "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
                     "codec": "h264/aac",
                     "duration_sec": 0,

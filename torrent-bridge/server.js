@@ -291,7 +291,7 @@ app.post('/resolve-magnet', async (req, res) => {
     const targetMagnet = magnet || (infoHash ? `magnet:?xt=urn:btih:${String(infoHash).toLowerCase()}${DEFAULT_TRACKERS}` : '');
     if (!targetMagnet) return res.status(400).json({ ok: false, error: 'Missing magnet or infoHash' });
 
-    const rec = await getOrCreateEngine(targetMagnet, 9000);
+    const rec = await getOrCreateEngine(targetMagnet, 14000);
     const picked = pickVideoFile(rec.engine.files, season, episode);
     if (!picked) return res.json({ ok: false, streams: [] });
 

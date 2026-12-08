@@ -66,12 +66,12 @@ function scoreTorrentName(name, seeds, preferMp4 = true) {
   else if (/480p/i.test(n)) score += 40;
   else if (/2160p|4k/i.test(n)) score -= 80; // avoid huge 4K files on 1GB VPS
 
-  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 500;
-  if (/\.mkv\b/i.test(n)) score -= 180;
-  if (/x264|h\.?264|avc/i.test(n)) score += 90;
-  if (/x265|hevc|h\.?265/i.test(n)) score -= 80; // browsers don't play HEVC reliably
-  if (/\baac\b|\bmp3\b|\b2\.0\b|stereo/i.test(n)) score += 350;
-  if (/\b(ac3|eac3|ddp?5\.1|dd5\.1|dd\+?2\.0|dts|truehd|atmos|7\.1|5\.1)\b/i.test(n)) score -= 650; // browsers & many TVs have no AC3/DTS sound
+  if (preferMp4 && /\.mp4\b|\bmp4\b/i.test(n)) score += 1200;
+  if (/\.mkv\b/i.test(n)) score -= 500;
+  if (/x264|h\.?264|avc/i.test(n)) score += 150;
+  if (/x265|hevc|h\.?265/i.test(n)) score -= 120; // browsers don't play HEVC reliably
+  if (/\baac\b|\bmp3\b|\b2\.0\b|stereo/i.test(n)) score += 800;
+  if (/\b(ac3|eac3|ddp?5\.1|dd5\.1|dd\+?2\.0|dts|truehd|atmos|7\.1|5\.1)\b/i.test(n)) score -= 900; // browsers & many TVs have no AC3/DTS sound
   if (/web-?dl|webrip|bluray/i.test(n)) score += 40;
   return score;
 }
