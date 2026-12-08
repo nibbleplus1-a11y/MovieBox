@@ -24,7 +24,7 @@ const TRACKERS = [
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-const BAD_RELEASE_RE = /\b(cam|hdcam|ts|telesync|hdts|tc|telecine|screener|dvdscr|r5|sample)\b/i;
+const BAD_RELEASE_RE = /\b(cam|hdcam|ts|telesync|hdts|tc|telecine|screener|dvdscr|r5|sample|trailer|featurette|bonus|extras|deleted[.\s_-]*scenes?)\b/i;
 
 function buildMagnet(hash, name) {
   return `magnet:?xt=urn:btih:${String(hash).toLowerCase()}&dn=${encodeURIComponent(name || 'MovieVerse')}${TRACKERS}`;
@@ -236,7 +236,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
   const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
   const cleanTitle = String(title || '').replace(/[\[\(].*?[\]\)]/g, '').trim();
   const langClean = String(preferredLang || '').replace(/\b(dub|audio|original)\b/gi, '').replace(/[\[\]()]/g, '').trim();
-  const langRe = langClean ? new RegExp(`\\b${langClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b|dual[\\s._-]*audio`, 'i') : null;
+  const langRe = langClean ? new RegExp(`\\b${langClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i') : null;
 
   if (!isSeries) {
     if (langRe) {
@@ -247,11 +247,11 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
         .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) + 1500 }))
         .filter((c) => c.score > -5000)
         .sort((a, b) => b.score - a.score);
-      if (langHits.length > 0) return langHits.slice(0, 2);
+      if (langHits.length > 0) return langHits.slice(0, 5);
     }
     // 1. YTS first (clean MP4 H.264/AAC)
     const yts = await fetchYtsMovie(cleanTitle, year, imdbId);
-    if (yts.length > 0) return yts.slice(0, 2);
+    if (yts.length > 0) return yts.slice(0, 4);
 
     // 2. Fallback to Apibay + 1337x in parallel
     const q = year ? `${cleanTitle} ${year}` : cleanTitle;
@@ -262,7 +262,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
       .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
       .filter((c) => c.score > -5000)
       .sort((a, b) => b.score - a.score);
-    return merged.slice(0, 2);
+    return merged.slice(0, 5);
   }
 
   // TV Series: EZTV + Apibay + 1337x SxxExx in parallel, then season pack fallback
@@ -278,7 +278,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
       .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) + 1500 }))
       .filter((c) => c.score > -5000)
       .sort((a, b) => b.score - a.score);
-    if (langEpHits.length > 0) return langEpHits.slice(0, 2);
+    if (langEpHits.length > 0) return langEpHits.slice(0, 5);
   }
 
   const [epEztv, epApibay, ep1337] = await Promise.all([
@@ -294,22 +294,23 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
     .sort((a, b) => b.score - a.score);
 
   if (epMerged.length > 0) {
-    return epMerged.slice(0, 2);
+    return epMerged.slice(0, 5);
   }
 
   // Season pack fallback (e.g. "Game of Thrones S01")
   const seasonQuery = `${cleanTitle} S${se}`;
   const [packApibay, pack1337] = await Promise.all([searchApibay(seasonQuery), search1337x(seasonQuery)]);
   const packMerged = [...pack1337, ...packApibay]
+    .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, null))
     .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
     .filter((c) => c.score > -5000)
     .sort((a, b) => b.score - a.score);
 
-  return packMerged.slice(0, 2);
+  return packMerged.slice(0, 5);
 }
 
 const DUB_LANG_RULES = [
-  { language: 'Hindi', re: /\b(hindi|hin|dual[\s._-]*audio)\b/i },
+  { language: 'Hindi', re: /\b(hindi|hin)\b/i },
   { language: 'Urdu', re: /\b(urdu)\b/i },
   { language: 'Spanish', re: /\b(spanish|espanol|español|latino|castellano)\b/i },
   { language: 'French', re: /\b(french|vff|truefrench|vfq)\b/i },
@@ -390,4 +391,4 @@ async function findDubs({ title, year, type, season, episode }) {
   return Array.from(byLang.values()).sort((a, b) => b.seeds - a.seeds);
 }
 
-module.exports = { findCandidates, findDubs };
+module.exports = { findCandidates, findDubs, isTorrentTitleMatch, scoreTorrentName, DUB_LANG_RULES };

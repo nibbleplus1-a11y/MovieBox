@@ -1036,8 +1036,20 @@ def _is_sibling_title_match(title1: str, title2: str) -> bool:
 # receives the "Original Audio" label instead of an "X Dub" label.
 _ORIG_LANG_VALUES: frozenset = frozenset({
     "original", "orig", "original audio", "default",
-    "english", "en", "eng",   # English is always the upstream original
 })
+
+def _parse_bool_flag(val: Any) -> Optional[bool]:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+    return None
 
 def _extract_subject_audio(sub: Optional[Dict[str, Any]], raw_title: str = "") -> Tuple[Optional[str], Optional[str]]:
     """
@@ -1062,20 +1074,22 @@ def _extract_subject_audio(sub: Optional[Dict[str, Any]], raw_title: str = "") -
     from_title = _audio_label_from_title(title)
     if from_title:
         if from_title.lower() in _ORIG_LANG_VALUES:
-            return "Original Audio", "en"
+            return "Original Audio", "orig"
         label = _dub_display_label(from_title)
         return label, from_title.lower()
 
     # 2. Check if this object explicitly declares itself as a non-original dub:
     # (used in upstream dubs arrays where original: False)
-    if sub_dict.get("original") is False:
+    if _parse_bool_flag(sub_dict.get("original")) is False:
         for field in ("lanName", "lanCode", "langCode", "language"):
             val = str(sub_dict.get(field) or "").strip()
             if not val:
                 continue
             val_lower = val.lower()
+            if val_lower in ("subtitle", "subtitles", "sub", "cc") and "dub" not in val_lower:
+                continue
             if val_lower in _ORIG_LANG_VALUES:
-                return "Original Audio", "en"
+                return "Original Audio", "orig"
             label = _dub_display_label(val)
             if label and label.lower() != val_lower:
                 return label, val_lower
@@ -3027,13 +3041,142 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
     results.sort(key=_rank)
     return results[:limit]
 
+def _normalize_search_text(text: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(text or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.lower()
+    s = re.sub(r'\[.*?\]|\(.*?\)', ' ', s)
+    s = re.sub(r"\b(1080p|720p|480p|2160p|4k|webrip|web-dl|bluray|hdrip|dvdrip|hdts|cam|dubbed|subbed)\b", ' ', s)
+    s = re.sub(r"['’`:!?.,\-_/]+", ' ', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refresh: bool = False, client_ip: Optional[str] = None) -> List[Dict[str, Any]]:
+    import difflib
+    q_clean = _normalize_search_text(q)
+    if not q_clean:
+        return []
+    safe_limit = min(max(1, int(limit or 20)), 20)
+    cache_key = f"search_v2:{q_clean}:{page}"
+    if not force_refresh:
+        cached = app_cache.get(cache_key)
+        if isinstance(cached, list) and cached:
+            return cached[:safe_limit]
+
+    _music_kw = ("8d audio", "full video", "music video", "lyric", "official audio", "official mv", "ambient music", "video song", "audio song", "amapiano", "ft.", "feat.")
+
+    def _is_music_junk(r: Dict[str, Any]) -> bool:
+        try:
+            if int(r.get("subject_type") or 0) == 6:
+                return True
+        except Exception:
+            pass
+        t_low = (r.get("title") or "").lower().strip()
+        return any(k in t_low for k in _music_kw)
+
+    def _base_norm(t: Optional[str]) -> str:
+        return _normalize_search_text(t or "")
+
+    try:
+        results = engine.search(q, page=page, per_page=20, force_refresh=force_refresh, client_ip=client_ip)
+    except Exception as e:
+        print(f"[search] engine.search error for '{q}': {e}", flush=True)
+        results = []
+
+    results = [r for r in results if not _is_music_junk(r) and not is_adult_content(r)]
+    for r in results:
+        if r.get("cover"):
+            r["cover"] = normalize_cover(r["cover"])
+
+    def _sim(t: Optional[str]) -> float:
+        bn = _base_norm(t)
+        return difflib.SequenceMatcher(None, q_clean, bn).ratio() if bn else 0.0
+
+    # Typo recovery against cached catalog titles + Cinemeta when no strong hit exists
+    has_strong_hit = any(_base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.80 for r in results)
+    if not has_strong_hit:
+        best_typo_match = None
+        best_typo_score = 0.68
+        try:
+            cached_feed = app_cache.get("feed:home_v2") or app_cache.get("feed:all") or {}
+            pool = []
+            if isinstance(cached_feed, dict):
+                for v in cached_feed.values():
+                    if isinstance(v, list):
+                        pool.extend(v)
+            for c in pool:
+                ct = c.get("title") or ""
+                sc = _sim(ct)
+                if sc > best_typo_score:
+                    best_typo_score = sc
+                    best_typo_match = _base_norm(ct)
+        except Exception:
+            pass
+        if best_typo_match and best_typo_match != q_clean:
+            try:
+                rescued = engine.search(best_typo_match, page=1, per_page=20, client_ip=client_ip)
+                rescued = [r for r in rescued if not _is_music_junk(r) and not is_adult_content(r)]
+                for r in rescued:
+                    if r.get("cover"):
+                        r["cover"] = normalize_cover(r["cover"])
+                results = rescued + results
+            except Exception:
+                pass
+
+    has_strong_hit = any(_base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.80 for r in results)
+    cm_results = _search_cinemeta_fallback(q, 20) if (not results or not has_strong_hit) else []
+
+    seen_titles = set()
+    merged = []
+    for item in (results + cm_results):
+        if _is_music_junk(item) or is_adult_content(item):
+            continue
+        bn = _base_norm(item.get("title"))
+        key = (bn, item.get("type") or "")
+        if key in seen_titles:
+            continue
+        seen_titles.add(key)
+        merged.append(item)
+
+    alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_clean).split() if len(w) >= 2]
+    digit_words = [w for w in re.sub(r'[^0-9 ]', ' ', q_clean).split() if w]
+    q_has_digits = bool(digit_words)
+
+    def _rank_key(item: Dict[str, Any]):
+        t_l = _base_norm(item.get("title"))
+        exact = 1 if (t_l == q_clean or t_l.rstrip('s') == q_clean.rstrip('s')) else 0
+        starts = 1 if t_l.startswith(q_clean) else 0
+        a_hits = sum(1 for w in alpha_words if w in t_l)
+        d_hits = sum(1 for w in digit_words if re.search(rf'\b{re.escape(w)}\b', t_l))
+        # Keep Dhamaal and Dhamaal 4 distinct: penalize trailing numbers if query had no numbers, or missing numbers if query had them
+        t_digits = re.findall(r'\b\d+\b', t_l)
+        sequel_mismatch = 1 if (not q_has_digits and t_digits) or (q_has_digits and d_hits < len(digit_words)) else 0
+        sim = difflib.SequenceMatcher(None, q_clean, t_l).ratio() if t_l else 0.0
+        has_cover = 1 if item.get("cover") else 0
+        playable = 1 if not str(item.get("subject_id", "")).startswith("tt") else 0
+        return (-exact, sequel_mismatch, -starts, -(a_hits * 10 + d_hits * 5), -round(sim, 3), -playable, -has_cover, len(t_l))
+
+    merged.sort(key=_rank_key)
+    good_matches = [
+        it for it in merged
+        if sum(1 for w in alpha_words if w in _base_norm(it.get("title"))) > 0
+        or difflib.SequenceMatcher(None, q_clean, _base_norm(it.get("title"))).ratio() >= 0.58
+    ]
+    if good_matches:
+        merged = good_matches
+
+    print(f"[search_v2] q={q!r} norm={q_clean!r} mb={len(results)} cm={len(cm_results)} final={len(merged)} top={[x.get('title') for x in merged[:3]]}", flush=True)
+    app_cache.set(cache_key, merged[:20], ttl=600)
+    return merged[:safe_limit]
+
+
 @app.get("/search")
 def search(request: Request, response: Response, q: str = Query(..., min_length=1), page: int = 1, per_page: int = 20, _bust: Optional[str] = Query(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     if is_adult_query(q):
         return {"query": q, "page": page, "results": []}
     safe_per_page = min(max(1, int(per_page or 20)), 20)
-    # Extract real user IP to pass upstream (so geo-restricted content e.g. Hindi serves correctly)
     client_ip = (
         request.headers.get("cf-connecting-ip")
         or request.headers.get("x-real-ip")
@@ -3041,142 +3184,20 @@ def search(request: Request, response: Response, q: str = Query(..., min_length=
         or (request.client.host if request.client else None)
     ) or _VPS_IP
     if _bust:
-        app_cache.delete(f"search:{q}:{page}:{safe_per_page}")
+        app_cache.delete(f"search_v2:{_normalize_search_text(q)}:{page}")
         app_cache.delete_prefix(f"search:{q}")
-    try:
-        import difflib
-        q_lower = q.strip().lower()
-        q_clean = re.sub(r'\[.*?\]|\(.*?\)', '', q_lower).strip()
-        _music_kw = ("8d audio", "full video", "music video", "lyric", "official audio", "official mv", "ambient music", "video song", "audio song", "amapiano", "ft.", "feat.")
-
-        def _is_music_junk(r):
-            if r.get("subject_type") == 6:
-                return True
-            t_low = (r.get("title") or "").lower().strip()
-            return any(k in t_low for k in _music_kw)
-
-        def _base_norm(t):
-            return re.sub(r'\s+', ' ', re.sub(r'\[.*?\]|\(.*?\)', '', (t or "").lower())).strip()
-
-        results = engine.search(q, page=page, per_page=safe_per_page, force_refresh=bool(_bust), client_ip=client_ip)
-        results = [r for r in results if not _is_music_junk(r)]
-        for r in results:
-            if r.get("cover"):
-                r["cover"] = normalize_cover(r["cover"])
-
-        # Typo rescue (e.g. "dryihsam" -> "Drishyam") using cached catalog titles if no strong hit yet
-        def _sim(t):
-            bn = _base_norm(t)
-            return difflib.SequenceMatcher(None, q_clean, bn).ratio() if bn else 0.0
-
-        has_strong_hit = any(
-            _base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.78
-            for r in results
-        )
-        if not has_strong_hit:
-            # Check cached home feed / cards for close spelling match
-            best_typo_match = None
-            best_typo_score = 0.68
-            try:
-                cached_feed = app_cache.get("feed:home_v2") or app_cache.get("feed:all") or {}
-                pool = []
-                if isinstance(cached_feed, dict):
-                    for v in cached_feed.values():
-                        if isinstance(v, list):
-                            pool.extend(v)
-                for c in pool:
-                    ct = c.get("title") or ""
-                    sc = _sim(ct)
-                    if sc > best_typo_score:
-                        best_typo_score = sc
-                        best_typo_match = _base_norm(ct)
-            except Exception:
-                pass
-            if best_typo_match and best_typo_match != q_clean:
-                rescued = engine.search(best_typo_match, page=1, per_page=safe_per_page, client_ip=client_ip)
-                rescued = [r for r in rescued if not _is_music_junk(r)]
-                for r in rescued:
-                    if r.get("cover"):
-                        r["cover"] = normalize_cover(r["cover"])
-                results = rescued + results
-
-        # Only fetch Cinemeta fallback when MovieBox lacks an exact/strong hit
-        has_strong_hit = any(_base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.80 for r in results)
-        cm_results = _search_cinemeta_fallback(q, safe_per_page) if (not results or not has_strong_hit) else []
-
-        # Deduplicate keeping MovieBox playable items FIRST before Cinemeta tt* items
-        seen_titles = set()
-        merged = []
-        for item in (results + cm_results):
-            if _is_music_junk(item):
-                continue
-            bn = _base_norm(item.get("title"))
-            key = (bn, item.get("type") or "")
-            if key in seen_titles:
-                continue
-            seen_titles.add(key)
-            merged.append(item)
-
-        alpha_words = [w for w in re.sub(r'[^a-z ]', ' ', q_clean).split() if len(w) >= 2]
-        digit_words = [w for w in re.sub(r'[^0-9 ]', ' ', q_clean).split() if w]
-
-        def _rank_key(item):
-            t_l = _base_norm(item.get("title"))
-            exact = 1 if (t_l == q_clean or t_l.rstrip('s') == q_clean.rstrip('s')) else 0
-            starts = 1 if t_l.startswith(q_clean) else 0
-            a_hits = sum(1 for w in alpha_words if w in t_l)
-            d_hits = sum(1 for w in digit_words if re.search(rf'\b{re.escape(w)}\b', t_l))
-            sim = difflib.SequenceMatcher(None, q_clean, t_l).ratio() if t_l else 0.0
-            has_cover = 1 if item.get("cover") else 0
-            playable = 1 if not str(item.get("subject_id", "")).startswith("tt") else 0
-            return (-exact, -starts, -(a_hits * 10 + d_hits), -round(sim, 2), -has_cover, -playable, len(t_l))
-
-        merged.sort(key=_rank_key)
-        # Drop completely unrelated 0-hit noise if we have genuine matches
-        good_matches = [
-            it for it in merged
-            if sum(1 for w in alpha_words if w in _base_norm(it.get("title"))) > 0
-            or difflib.SequenceMatcher(None, q_clean, _base_norm(it.get("title"))).ratio() >= 0.58
-        ]
-        if good_matches:
-            merged = good_matches
-        return {"query": q, "page": page, "results": merged[:safe_per_page]}
-    except Exception as e:
-        print(f"[search] engine.search error for '{q}': {e}", flush=True)
-        results = _search_cinemeta_fallback(q, safe_per_page)
-        return {"query": q, "page": page, "results": results}
+    results = _unified_search_service(q, page=page, limit=safe_per_page, force_refresh=bool(_bust), client_ip=client_ip)
+    return {"query": q, "page": page, "results": results}
 
 @app.get("/search/suggest")
-def search_suggest(q: str = Query(..., min_length=1)):
+def search_suggest(response: Response, q: str = Query(..., min_length=1)):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     if is_adult_query(q):
         return {"suggestions": []}
-    # Return real subject search matches with genuine posters, types, and valid subject IDs
-    try:
-        real_results = engine.search(q, per_page=8)
-    except Exception:
-        real_results = []
-    if not real_results:
-        real_results = _search_cinemeta_fallback(q, 8)
-    else:
-        q_lower = q.strip().lower()
-        _music_kw = ("8d audio", "full video", "music video", "lyric", "official audio", "official mv", "ambient music", "video song", "audio song")
-        def _is_rel_sug(item):
-            if item.get("subject_type") == 6:
-                return False
-            t_low = (item.get("title") or "").lower().strip()
-            if any(k in t_low for k in _music_kw):
-                return False
-            t_base = re.sub(r'\[.*?\]|\(.*?\)', '', t_low).split(':')[0].strip()
-            return t_base.rstrip('s') == q_lower.rstrip('s') or t_low == q_lower
-        if not any(_is_rel_sug(item) for item in real_results):
-            cm = _search_cinemeta_fallback(q, 8)
-            if cm:
-                real_results = cm + real_results
+    real_results = _unified_search_service(q, page=1, limit=8)
     suggestions = []
     seen_ids = set()
     for item in real_results:
-        if is_adult_content(item):
-            continue
         sid = str(item.get("subject_id") or "")
         if sid and sid != "None" and sid not in seen_ids:
             seen_ids.add(sid)
@@ -3637,7 +3658,7 @@ async def _resolve_torrent_streams(
     if not title:
         return [], []
     lang_key = (preferred_lang or "").strip().lower()
-    cache_key = f"torrent_resolve_v6:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}:{lang_key}"
+    cache_key = f"torrent_resolve_v7:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}:{lang_key}"
     cached = app_cache.get(cache_key)
     if cached is not None:
         return cached.get("streams", []), cached.get("dubs", [])
@@ -3669,20 +3690,44 @@ async def _resolve_torrent_streams(
                 continue
             q_str = str(item.get("quality") or "720p")
             q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
-            needs_remux = bool(item.get("needsRemux"))
-            stream_url = f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}"
-            if needs_remux:
-                stream_url += "?remux=1"
+            playback_mode = item.get("playbackMode") or ("hls_remux" if item.get("needsRemux") else "direct")
+            raw_tracks = item.get("audioTracks") or []
+            audio_tracks = []
+            for tr in raw_tracks:
+                t_idx = int(tr.get("index", 0))
+                audio_tracks.append({
+                    "index": t_idx,
+                    "audio_ordinal": int(tr.get("audioOrdinal", len(audio_tracks))),
+                    "codec_name": tr.get("codec_name") or "",
+                    "language_code": tr.get("language_code") or "und",
+                    "language_name": tr.get("language_name") or tr.get("title") or f"Track {len(audio_tracks) + 1}",
+                    "title": tr.get("title") or "",
+                    "channels": int(tr.get("channels") or 2),
+                    "channel_layout": tr.get("channel_layout") or "",
+                    "is_default": bool(tr.get("is_default")),
+                    "verified": bool(tr.get("verified", True)),
+                    "hls_url": f"{base_url}/api/torrent/hls/{info_hash}/{file_idx}/{t_idx}/index.m3u8",
+                })
+            if playback_mode == "hls_remux":
+                first_idx = audio_tracks[0]["index"] if audio_tracks else 1
+                stream_url = f"{base_url}/api/torrent/hls/{info_hash}/{file_idx}/{first_idx}/index.m3u8"
+                fmt_str = "HLS"
+            else:
+                stream_url = f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}"
+                fmt_str = "MP4"
             items.append({
                 "source": f"Cloud P2P ({item.get('source', 'Torrent')})",
-                "format": "MP4",
+                "format": fmt_str,
+                "playback_mode": playback_mode,
                 "quality": q_str,
                 "quality_value": q_val,
                 "resolution_tag": q_str,
                 "url": stream_url,
                 "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
-                "codec": "h264/aac",
+                "codec": f"{item.get('videoCodec') or 'h264'}/{'aac' if playback_mode == 'hls_remux' else (item.get('audioCodec') or 'aac')}",
                 "duration_sec": int(item.get("durationSec") or 0),
+                "audio_tracks": audio_tracks,
+                "verification_status": "verified",
                 "headers": {},
             })
         return items
@@ -3696,6 +3741,7 @@ async def _resolve_torrent_streams(
             "subject_id": parent_subject_id,
             "language": "Original Audio",
             "lang_name": "Original Audio",
+            "verification_status": "verified",
             "detail_path": "",
         })
         for d in raw_dubs:
@@ -3716,13 +3762,43 @@ async def _resolve_torrent_streams(
                 "subject_id": dub_sid,
                 "language": d_lang,
                 "lang_name": d_lang,
+                "verification_status": "unverified",
                 "detail_path": "",
             })
-        app_cache.set(f"t2dubs:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
+        app_cache.set(f"t2dubs_v2:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
 
     if out:
         app_cache.set(cache_key, {"streams": out, "dubs": t2_dubs}, ttl=1800)
     return out, t2_dubs
+
+
+@app.api_route("/api/torrent/hls/{info_hash}/{file_index}/{audio_index}/{file_name:path}", methods=["GET", "HEAD", "DELETE"])
+async def proxy_torrent_hls(request: Request, info_hash: str, file_index: int, audio_index: int, file_name: str):
+    """Proxy seekable VOD HLS playlists and segments from torrent-bridge."""
+    if not re.fullmatch(r"[a-fA-F0-9]{32,40}|[a-zA-Z2-7]{32}", info_hash):
+        raise HTTPException(status_code=400, detail="Invalid infoHash")
+    if request.method == "DELETE":
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            await client.delete(f"{TORRENT_BRIDGE_URL}/hls/{info_hash.lower()}_{file_index}")
+        return {"ok": True}
+
+    upstream_url = f"{TORRENT_BRIDGE_URL}/hls/{info_hash.lower()}/{file_index}/{audio_index}/{file_name}"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.request(request.method, upstream_url)
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail="HLS segment unavailable")
+            ctype = "application/vnd.apple.mpegurl" if file_name.endswith(".m3u8") else "video/mp2t"
+            return Response(
+                content=resp.content,
+                status_code=200,
+                media_type=ctype,
+                headers={"Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"},
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Torrent HLS proxy error: {exc}")
 
 
 @app.api_route("/api/torrent/stream/{info_hash}/{file_index}", methods=["GET", "HEAD"])
@@ -3794,6 +3870,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         "infoHash": d_hash,
                         "season": d_se,
                         "episode": d_ep,
+                        "isSeries": bool(d_se > 0 or d_ep > 0),
+                        "preferredLang": meta.get("language"),
                         "quality": meta.get("quality") or "720p",
                         "source": f"Dub ({meta.get('language', 'Torrent')})",
                     })
@@ -3807,12 +3885,19 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if not ih or fi is None:
                     continue
                 q_str = str(item.get("quality") or "720p")
-                d_url = f"{req_base_url}/api/torrent/stream/{ih}/{fi}"
-                if bool(item.get("needsRemux")):
-                    d_url += "?remux=1"
+                playback_mode = item.get("playbackMode") or ("hls_remux" if item.get("needsRemux") else "direct")
+                raw_tracks = item.get("audioTracks") or []
+                first_idx = int(raw_tracks[0]["index"]) if raw_tracks else 1
+                if playback_mode == "hls_remux":
+                    d_url = f"{req_base_url}/api/torrent/hls/{ih}/{fi}/{first_idx}/index.m3u8"
+                    fmt_str = "HLS"
+                else:
+                    d_url = f"{req_base_url}/api/torrent/stream/{ih}/{fi}"
+                    fmt_str = "MP4"
                 dub_streams.append({
                     "source": f"Cloud P2P ({meta.get('language', 'Dub')})",
-                    "format": "MP4",
+                    "format": fmt_str,
+                    "playback_mode": playback_mode,
                     "quality": q_str,
                     "quality_value": 1080 if "1080" in q_str else 720,
                     "resolution_tag": q_str,
@@ -3820,9 +3905,10 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
                     "codec": "h264/aac",
                     "duration_sec": int(item.get("durationSec") or 0),
+                    "verification_status": "verified",
                     "headers": {},
                 })
-            cached_dubs = app_cache.get(f"t2dubs:{parent_sid}:{d_se}:{d_ep}") or []
+            cached_dubs = app_cache.get(f"t2dubs_v2:{parent_sid}:{d_se}:{d_ep}") or []
             return {
                 "subject_id": subject_id,
                 "season": d_se,
@@ -3830,6 +3916,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 "count": len(dub_streams),
                 "streams": dub_streams,
                 "dubs": cached_dubs,
+                "verification_status": "verified" if dub_streams else "unavailable",
+                "reason": rdata.get("reason") or ("media_successfully_verified" if dub_streams else "requested_language_unavailable"),
                 "title": meta.get("title"),
                 "cover": None,
                 "coming_soon": False,

@@ -1351,7 +1351,8 @@ function safelyResumePlaybackAt(targetTime) {
 
 async function switchAudioDub(dubSubjectId, langName) {
     if (dubSubjectId === currentPlayingSubjectId) return;
-    showToast(`Switching audio: ${langName}…`);
+    const myToken = (window._audioSwitchToken = (window._audioSwitchToken || 0) + 1);
+    showToast(`Checking audio: ${langName}…`);
 
     const video = getCinemaVideoElement();
     let resumeTime = 0;
@@ -1364,41 +1365,47 @@ async function switchAudioDub(dubSubjectId, langName) {
     // Snapshot FULL dubs list BEFORE fetching - dub's own stream may return fewer dubs
     const preservedDubsList = [...(activeDubsList || [])];
 
-    // Update dub pills active state
-    document.querySelectorAll('.dub-pill').forEach(p => {
-        p.classList.toggle('active', p.onclick && p.onclick.toString().includes(dubSubjectId));
-    });
+    // Mark target dub as checking while keeping current audio active
+    activeDubsList = (activeDubsList || []).map(d =>
+        String(d.subject_id) === String(dubSubjectId) ? { ...d, verification_status: 'checking' } : d
+    );
+    renderSettingsAudioList(activeDubsList);
+    renderInPlayerAudioPopover();
 
     // Fetch new streams for the dub subject_id
     try {
         const res = await fetch(`/api/stream/${dubSubjectId}?se=${currentSeason}&ep=${currentEpisode}`).then(r => r.json());
-        activeStreamList = res.streams || [];
+        if (myToken !== window._audioSwitchToken) return;
+        let resolvedStreams = res.streams || [];
 
-        // If server returned 0 direct streams (e.g. geo-blocked regional dub on Oracle Cloud VPS), resolve directly from client!
-        if (activeStreamList.length === 0) {
+        // Never route Tier-2 t2m: pseudo-IDs through MovieBox client-side direct resolver
+        if (resolvedStreams.length === 0 && !String(dubSubjectId).startsWith('t2m:')) {
             const clientDetailPath = res.detail_path || '';
             const clientToken = res.token || '';
             const clientStreams = await clientResolveDirectStreams(dubSubjectId, currentSeason, currentEpisode, clientDetailPath, clientToken);
+            if (myToken !== window._audioSwitchToken) return;
             if (clientStreams && clientStreams.length > 0) {
-                activeStreamList = clientStreams;
+                resolvedStreams = clientStreams;
             }
         }
 
-        // MERGE dubs: preserve the full list, only ADD new entries from dub's response.
-        // NEVER replace the full list with a shorter one — switching to French should
-        // still show Hindi, Tamil, English, etc.
+        // MERGE dubs preserving full list & adding any newly verified dubs
         const mergedDubs = [...preservedDubsList];
         for (const nd of (res.dubs || [])) {
             if (nd && nd.subject_id && !mergedDubs.some(d => d.subject_id === nd.subject_id)) {
                 mergedDubs.push(nd);
             }
         }
-        // Only upgrade — never downgrade the dubs list length
         if (mergedDubs.length >= (activeDubsList || []).length) {
             activeDubsList = mergedDubs;
             currentTitleDubs = mergedDubs;
         }
-        if (activeStreamList.length > 0) {
+        if (resolvedStreams.length > 0) {
+            activeStreamList = resolvedStreams;
+            activeDubsList = (activeDubsList || []).map(d =>
+                String(d.subject_id) === String(dubSubjectId) ? { ...d, verification_status: 'verified' } : d
+            );
+            currentTitleDubs = activeDubsList;
             currentPlayingSubjectId = dubSubjectId;
             const playableStreams = (activeStreamList || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd'));
             const listToUse = playableStreams.length > 0 ? playableStreams : activeStreamList;
@@ -1407,6 +1414,14 @@ async function switchAudioDub(dubSubjectId, langName) {
                 || listToUse.find(s => s.quality === '720p')
                 || listToUse[0];
             currentPlayingStream = streamToPlay;
+            if (Array.isArray(streamToPlay.audio_tracks) && streamToPlay.audio_tracks.length > 0) {
+                window._detectedStreamAudioTracks = streamToPlay.audio_tracks.map(t => ({
+                    ...t,
+                    name: t.language_name || t.title || `Track ${t.audio_ordinal + 1}`,
+                    lang: t.language_code || '',
+                }));
+                window._selectedStreamAudioTrackIndex = 0;
+            }
 
             // Clean obsolete bracketed language tags from title and update with active language
             const rawTitle = activeMediaMeta?.title || '';
@@ -1422,7 +1437,7 @@ async function switchAudioDub(dubSubjectId, langName) {
 
             tryDirectThenProxy(streamToPlay, updatedTitle, resumeTime);
 
-            // Update all badges & selectors smoothly
+            // Update all badges & selectors smoothly ONLY after verified resolution
             safeText('inPlayerDubBadge', `${langName} ▾`);
             safeText('inPlayerCurrentAudioText', `Audio: ${langName}`);
             safeText('settingsValAudio', langName);
@@ -1436,6 +1451,7 @@ async function switchAudioDub(dubSubjectId, langName) {
             fetch(`/api/stream/${dubSubjectId}/captions?se=${currentSeason}&ep=${currentEpisode}`)
                 .then(r => r.json())
                 .then(cRes => {
+                    if (myToken !== window._audioSwitchToken) return;
                     if (cRes && cRes.captions && cRes.captions.length > 0) {
                         const existingUrls = new Set((activeCaptionList || []).map(c => c.url));
                         const existingLangs = new Set((activeCaptionList || []).map(c => String(c.language || c.code || '').replace(/\s*\(.*?\)/g, '').trim().toLowerCase()));
@@ -1451,12 +1467,23 @@ async function switchAudioDub(dubSubjectId, langName) {
 
             showToast(`Switched to ${langName}`, 'success');
         } else {
-            showToast(`${langName} audio is unavailable here — keeping current audio`, 'warning');
+            // Mark failed dub unavailable, preserve working playback & time
+            activeDubsList = (activeDubsList || []).map(d =>
+                String(d.subject_id) === String(dubSubjectId) ? { ...d, verification_status: 'unavailable' } : d
+            );
+            currentTitleDubs = activeDubsList;
+            showToast(`${langName} audio is unavailable — keeping current audio`, 'warning');
             renderSettingsAudioList(activeDubsList);
             renderInPlayerAudioPopover();
         }
     } catch (err) {
-        showToast(`Failed to switch audio: ${err.message}`, 'error');
+        if (myToken !== window._audioSwitchToken) return;
+        activeDubsList = (activeDubsList || []).map(d =>
+            String(d.subject_id) === String(dubSubjectId) ? { ...d, verification_status: 'unknown' } : d
+        );
+        renderSettingsAudioList(activeDubsList);
+        renderInPlayerAudioPopover();
+        showToast(`Temporary error switching to ${langName} — keeping current audio`, 'error');
     }
 }
 
@@ -3305,6 +3332,17 @@ async function quickPlay(subjectId, title, startTime = 0) {
             window._fallbackDurationSec = (bestStream && bestStream.duration_sec > 0)
                 ? Number(bestStream.duration_sec)
                 : ((detail && detail.duration_seconds > 0) ? Number(detail.duration_seconds) : 0);
+            if (Array.isArray(bestStream.audio_tracks) && bestStream.audio_tracks.length > 0) {
+                window._detectedStreamAudioTracks = bestStream.audio_tracks.map(t => ({
+                    ...t,
+                    name: t.language_name || t.title || `Track ${(t.audio_ordinal || 0) + 1}`,
+                    lang: t.language_code || '',
+                }));
+                window._selectedStreamAudioTrackIndex = 0;
+            } else {
+                window._detectedStreamAudioTracks = [];
+                window._selectedStreamAudioTrackIndex = 0;
+            }
             playInCinemaModal(encodeURIComponent(JSON.stringify(bestStream)), startTime);
 
             // Preload fallback servers immediately — non-blocking
@@ -3540,7 +3578,15 @@ window._selectedStreamAudioTrackIndex = 0;
 
 function selectStreamAudioTrack(trackIndex, trackName) {
     window._selectedStreamAudioTrackIndex = trackIndex;
-    if (typeof hlsInstance !== 'undefined' && hlsInstance && hlsInstance.audioTracks && hlsInstance.audioTracks[trackIndex]) {
+    const tracks = window._detectedStreamAudioTracks || [];
+    const chosen = tracks[trackIndex];
+    if (chosen && chosen.hls_url) {
+        const video = getCinemaVideoElement();
+        const resumeTime = (video && isFinite(video.currentTime) && video.currentTime > 0) ? video.currentTime : 0;
+        const swapped = { ...(currentPlayingStream || {}), format: 'HLS', url: chosen.hls_url };
+        currentPlayingStream = swapped;
+        tryDirectThenProxy(swapped, (activeMediaMeta && activeMediaMeta.title) || '', resumeTime);
+    } else if (typeof hlsInstance !== 'undefined' && hlsInstance && hlsInstance.audioTracks && hlsInstance.audioTracks[trackIndex]) {
         try { hlsInstance.audioTrack = trackIndex; } catch (e) { console.warn(e); }
     } else {
         const video = getCinemaVideoElement();
@@ -3676,11 +3722,13 @@ function renderSettingsAudioList(dubs) {
         });
     }
 
-    // Render all show dubs/versions (e.g. Japanese Original, English Dub, Hindi Dub, Tamil Dub, etc.)
-    if (dubsList.length > 0) {
-        dubsList.forEach(d => {
+    // Render all show dubs/versions (skip unavailable entries)
+    const visibleDubs = (dubsList || []).filter(d => d && d.verification_status !== 'unavailable');
+    if (visibleDubs.length > 0) {
+        visibleDubs.forEach(d => {
             const isSel = (String(d.subject_id) === String(currentPlayingSubjectId)) ||
                 (!currentPlayingSubjectId && (d.original || String(d.subject_id) === String(originalSubId)));
+            const isChecking = d.verification_status === 'checking';
             let rawName = d.lang_name || d.language || 'Audio Track';
             let name = _cleanDubDisplayName(rawName);
             const isAD = /description|descriptive|\[ad\]|\(ad\)|visual/i.test(name);
@@ -3695,8 +3743,8 @@ function renderSettingsAudioList(dubs) {
                 safeText('inPlayerDubBadge', `${name} ▾`);
             }
             html += `
-                <button class="settings-opt-item ${isSel ? 'active' : ''}" onclick="selectAudioFromGear('${d.subject_id}', '${escapeAttr(name)}')">
-                    <span>${isAD ? '🎙' : flag} ${escapeHtml(name)}</span>
+                <button class="settings-opt-item ${isSel ? 'active' : ''}" ${isChecking ? 'disabled' : ''} onclick="selectAudioFromGear('${d.subject_id}', '${escapeAttr(name)}')">
+                    <span>${isAD ? '🎙' : flag} ${escapeHtml(name)}${isChecking ? ' (Checking…)' : ''}</span>
                     ${isSel ? '<span style="color:#ff4d4f; font-weight:800;">✓</span>' : ''}
                 </button>
             `;

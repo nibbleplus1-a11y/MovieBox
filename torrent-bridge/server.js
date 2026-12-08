@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { findCandidates, findDubs } = require('./scrapers');
+const { inspectMedia, validateAndClassify, normalizeLangTag } = require('./media_inspector');
+const { HlsManager } = require('./hls_manager');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
 const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
@@ -24,6 +26,9 @@ const DEFAULT_TRACKERS = [
   .join('');
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
+const hlsManager = new HlsManager(CACHE_DIR);
+
+const EXCLUDE_VIDEO_RE = /\b(sample|trailer|featurette|bonus|extras?|deleted[.\s_-]*scenes?|promo)\b/i;
 
 // Active engines keyed by lowercase infoHash, plus magnet lookup for auto-revive after eviction
 const engines = new Map();
@@ -175,24 +180,43 @@ function getOrCreateEngine(magnet, timeoutMs = 8000) {
   });
 }
 
-function pickVideoFile(files, season, episode) {
-  const videoFiles = files
+function pickVideoFile(files, season, episode, isSeries = false) {
+  const videoFiles = (files || [])
     .map((f, idx) => ({ file: f, idx }))
-    .filter((x) => VIDEO_EXT_RE.test(x.file.name) && !/\bsample\b/i.test(x.file.name));
+    .filter((x) => VIDEO_EXT_RE.test(x.file.name) && !EXCLUDE_VIDEO_RE.test(x.file.name));
 
-  if (videoFiles.length === 0) return null;
+  if (videoFiles.length === 0) return { picked: null, reason: 'video_missing' };
 
-  if (Number(season) > 0 && Number(episode) > 0) {
-    const se = String(Number(season)).padStart(2, '0');
-    const ep = String(Number(episode)).padStart(2, '0');
-    const epRe = new RegExp(`(?:s0?${Number(season)}e0?${Number(episode)}\\b|s${se}e${ep}|\\b${Number(season)}x${ep}\\b)`, 'i');
-    const matched = videoFiles.find((x) => epRe.test(x.file.name));
-    if (matched) return matched;
+  const seNum = Number(season || 0);
+  const epNum = Number(episode || 0);
+  if (isSeries || seNum > 0 || epNum > 0) {
+    const targetSe = Math.max(1, seNum);
+    const targetEp = Math.max(1, epNum);
+    const sePad = String(targetSe).padStart(2, '0');
+    const epPad = String(targetEp).padStart(2, '0');
+    const patterns = [
+      new RegExp(`s0?${targetSe}[\\s._-]*e0?${targetEp}(?!\\d)`, 'i'),
+      new RegExp(`s${sePad}[\\s._-]*e${epPad}(?!\\d)`, 'i'),
+      new RegExp(`\\b0?${targetSe}x0?${targetEp}(?!\\d)`, 'i'),
+      new RegExp(`season\\s*0?${targetSe}\\b[^\\n]*episode\\s*0?${targetEp}(?!\\d)`, 'i'),
+    ];
+    const folderSeasonRe = new RegExp(`(?:season\\s*0?${targetSe}\\b|\\bs${sePad}\\b|\\bs0?${targetSe}\\b)`, 'i');
+    const epOnlyRe = new RegExp(`(?:^|[\\s._\\-/\\\\])(?:e|ep|episode)[\\s._-]*0?${targetEp}(?!\\d)`, 'i');
+
+    for (const pat of patterns) {
+      const hit = videoFiles.find((x) => pat.test(x.file.name));
+      if (hit) return { picked: hit, reason: 'matched' };
+    }
+    const folderHit = videoFiles.find((x) => folderSeasonRe.test(x.file.name) && epOnlyRe.test(x.file.name));
+    if (folderHit) return { picked: folderHit, reason: 'matched' };
+
+    // Never fall back to largest file for a series/season pack
+    return { picked: null, reason: 'requested_episode_not_found' };
   }
 
-  // Largest video file (main feature)
+  // Movie: largest verified video file (excluding samples/extras)
   videoFiles.sort((a, b) => b.file.length - a.file.length);
-  return videoFiles[0];
+  return { picked: videoFiles[0], reason: 'matched' };
 }
 
 const app = express();
@@ -227,155 +251,227 @@ function prewarmFileEdges(file) {
   }
 }
 
-function probeMediaMeta(file) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (val) => {
-      if (done) return;
-      done = true;
-      resolve(val);
+async function resolveCandidateList(candidates, opts = {}) {
+  const {
+    season = 0,
+    episode = 0,
+    isSeries = false,
+    preferredLang = null,
+    maxRetries = 4,
+    getEngineFn = (m) => getOrCreateEngine(m, 7500),
+    inspectFn = (f) => inspectMedia(f, 8000),
+  } = opts;
+
+  const diagnostics = [];
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return { ok: false, reason: 'no_torrents_found', streams: [], diagnostics };
+  }
+
+  const prefNorm = preferredLang ? normalizeLangTag(preferredLang).name : null;
+  let lastFailureReason = 'torrent_metadata_unavailable';
+
+  const limit = Math.min(candidates.length, maxRetries);
+  for (let i = 0; i < limit; i += 1) {
+    const cand = candidates[i];
+    const diag = {
+      retry: i + 1,
+      source: cand.source,
+      title: cand.title,
+      seeds: cand.seeds,
+      requestedEpisode: isSeries ? `S${season}E${episode}` : 'movie',
     };
-    const timer = setTimeout(() => finish({ audioCodec: '', durationSec: 0 }), 2500);
+    let rec;
     try {
-      const ff = spawn('ffprobe', [
-        '-v', 'quiet',
-        '-print_format', 'json',
-        '-show_streams',
-        '-show_format',
-        '-i', 'pipe:0',
-      ]);
-      let out = '';
-      ff.stdout.on('data', (d) => { out += d.toString(); });
-      ff.on('close', () => {
-        clearTimeout(timer);
-        try {
-          const parsed = JSON.parse(out || '{}');
-          const a = (parsed.streams || []).find((s) => s.codec_type === 'audio');
-          const dur = Math.round(Number(parsed.format?.duration || 0));
-          finish({ audioCodec: String(a?.codec_name || '').toLowerCase(), durationSec: isFinite(dur) ? dur : 0 });
-        } catch {
-          finish({ audioCodec: '', durationSec: 0 });
-        }
-      });
-      ff.on('error', () => { clearTimeout(timer); finish({ audioCodec: '', durationSec: 0 }); });
-      const end = Math.min(2 * 1024 * 1024 - 1, Math.max(0, file.length - 1));
-      const rs = file.createReadStream({ start: 0, end });
-      rs.on('error', () => {});
-      rs.pipe(ff.stdin);
-      ff.stdin.on('error', () => {});
-    } catch {
-      clearTimeout(timer);
-      finish({ audioCodec: '', durationSec: 0 });
-    }
-  });
-}
-
-app.post('/resolve', async (req, res) => {
-  try {
-    const { title, year, type, season = 0, episode = 0, imdbId, preferredLang } = req.body || {};
-    if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
-
-    const [candidates, dubs] = await Promise.all([
-      findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
-      findDubs({ title, year, type, season, episode }).catch(() => []),
-    ]);
-    if (candidates.length === 0) {
-      return res.json({ ok: false, streams: [], dubs: [], reason: 'no_torrents_found' });
+      rec = await getEngineFn(cand.magnet);
+    } catch (err) {
+      lastFailureReason = 'torrent_metadata_unavailable';
+      diag.rejectionReason = `${lastFailureReason}: ${err.message}`;
+      diagnostics.push(diag);
+      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+      continue;
     }
 
-    // Only resolve the single best candidate to keep 1-vCPU VPS fast and responsive
-    const primaryCand = candidates[0];
-    const resolvedStreams = [];
-    if (primaryCand) {
-      try {
-        const rec = await getOrCreateEngine(primaryCand.magnet, 7500);
-        const picked = pickVideoFile(rec.engine.files, season, episode);
-        if (picked) {
-          const isMp4 = /\.mp4$/i.test(picked.file.name);
-          rec.engine.files.forEach((f, i) => {
-            if (i !== picked.idx) f.deselect();
-          });
-          picked.file.select();
-          const probed = await probeMediaMeta(picked.file);
-          const badCodecs = ['ac3', 'eac3', 'dts', 'truehd', 'mlp'];
-          const goodCodecs = ['aac', 'mp3', 'opus', 'vorbis'];
-          let needsRemux = false;
-          if (badCodecs.includes(probed.audioCodec)) {
-            needsRemux = true;
-          } else if (goodCodecs.includes(probed.audioCodec)) {
-            needsRemux = false;
-          } else if (!isMp4 && /\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b/i.test(picked.file.name)) {
-            needsRemux = true;
-          }
-          resolvedStreams.push({
-            infoHash: rec.hash,
-            fileIndex: picked.idx,
-            fileName: picked.file.name,
-            size: picked.file.length,
-            quality: primaryCand.quality || '720p',
-            source: primaryCand.source,
-            seeds: primaryCand.seeds,
-            isMp4,
-            needsRemux,
-            audioCodec: probed.audioCodec || (isMp4 ? 'aac' : ''),
-            durationSec: probed.durationSec || 0,
-          });
-        }
-      } catch (err) {
-        console.warn(`[resolve] candidate failed (${primaryCand.title}):`, err.message);
+    const pickRes = pickVideoFile(rec.engine.files, season, episode, isSeries);
+    if (!pickRes.picked) {
+      lastFailureReason = pickRes.reason || 'requested_episode_not_found';
+      diag.rejectionReason = lastFailureReason;
+      diagnostics.push(diag);
+      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+      continue;
+    }
+
+    const picked = pickRes.picked;
+    diag.selectedFile = picked.file.name;
+    rec.engine.files.forEach((f, idx) => {
+      if (idx !== picked.idx) f.deselect();
+    });
+    picked.file.select();
+
+    const inspection = await inspectFn(picked.file);
+    diag.container = inspection.format?.format_name || null;
+    diag.videoCodec = inspection.video?.codec_name || null;
+    diag.audioCount = (inspection.audioStreams || []).length;
+    diag.audioCodecs = (inspection.audioStreams || []).map((a) => a.codec_name);
+    diag.audioLanguages = (inspection.audioStreams || []).map((a) => a.language_name || a.language_code);
+    diag.duration = inspection.duration || 0;
+
+    const check = validateAndClassify(inspection, { requireAudio: true });
+    if (!check.valid) {
+      lastFailureReason = check.reason;
+      diag.rejectionReason = check.reason;
+      diagnostics.push(diag);
+      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+      continue;
+    }
+
+    if (prefNorm) {
+      const hasLang = inspection.audioStreams.some(
+        (a) => a.language_name && a.language_name.toLowerCase() === prefNorm.toLowerCase()
+      );
+      if (!hasLang) {
+        lastFailureReason = 'requested_language_unavailable';
+        diag.rejectionReason = lastFailureReason;
+        diagnostics.push(diag);
+        console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+        continue;
       }
     }
 
-    res.json({ ok: resolvedStreams.length > 0, streams: resolvedStreams, dubs });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
-  }
-});
+    diag.status = 'media_successfully_verified';
+    diag.playbackMode = check.playbackMode;
+    diagnostics.push(diag);
+    console.log('[torrent-bridge] verified', JSON.stringify(diag));
 
-app.post('/resolve-magnet', async (req, res) => {
-  try {
-    const { magnet, infoHash, season = 0, episode = 0, quality = '720p', source = 'Dub' } = req.body || {};
-    const targetMagnet = magnet || (infoHash ? `magnet:?xt=urn:btih:${String(infoHash).toLowerCase()}${DEFAULT_TRACKERS}` : '');
-    if (!targetMagnet) return res.status(400).json({ ok: false, error: 'Missing magnet or infoHash' });
-
-    const rec = await getOrCreateEngine(targetMagnet, 14000);
-    const picked = pickVideoFile(rec.engine.files, season, episode);
-    if (!picked) return res.json({ ok: false, streams: [] });
-
-    const isMp4 = /\.mp4$/i.test(picked.file.name);
-    rec.engine.files.forEach((f, i) => {
-      if (i !== picked.idx) f.deselect();
-    });
-    picked.file.select();
-    const probed = await probeMediaMeta(picked.file);
-    const badCodecs = ['ac3', 'eac3', 'dts', 'truehd', 'mlp'];
-    const goodCodecs = ['aac', 'mp3', 'opus', 'vorbis'];
-    const needsRemux = badCodecs.includes(probed.audioCodec)
-      ? true
-      : goodCodecs.includes(probed.audioCodec)
-      ? false
-      : (!isMp4 && /\b(ac3|eac3|ddp?5\.1|dd5\.1|dts|truehd|atmos)\b/i.test(picked.file.name));
-
-    res.json({
+    const firstAudio = inspection.audioStreams[0];
+    return {
       ok: true,
+      reason: 'media_successfully_verified',
+      diagnostics,
       streams: [
         {
           infoHash: rec.hash,
           fileIndex: picked.idx,
           fileName: picked.file.name,
           size: picked.file.length,
-          quality,
-          source,
-          isMp4,
-          needsRemux,
-          audioCodec: probed.audioCodec || (isMp4 ? 'aac' : ''),
-          durationSec: probed.durationSec || 0,
+          quality: cand.quality || '720p',
+          source: cand.source,
+          seeds: cand.seeds,
+          playbackMode: check.playbackMode,
+          needsRemux: check.playbackMode === 'hls_remux',
+          container: inspection.format.format_name,
+          videoCodec: inspection.video.codec_name,
+          audioCodec: firstAudio.codec_name,
+          durationSec: inspection.duration,
+          audioTracks: inspection.audioStreams,
+          inspection,
         },
       ],
-    });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    };
   }
+
+  return { ok: false, reason: lastFailureReason, streams: [], diagnostics };
+}
+
+app.post('/resolve', async (req, res) => {
+  try {
+    const { title, year, type, season = 0, episode = 0, imdbId, preferredLang } = req.body || {};
+    if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
+    const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
+
+    const [candidates, dubs] = await Promise.all([
+      findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
+      findDubs({ title, year, type, season, episode }).catch(() => []),
+    ]);
+    const resolved = await resolveCandidateList(candidates, { season, episode, isSeries, preferredLang });
+    res.json({ ...resolved, dubs });
+  } catch (err) {
+    res.status(500).json({ ok: false, reason: 'internal_error', error: err.message, streams: [], dubs: [] });
+  }
+});
+
+app.post('/resolve-magnet', async (req, res) => {
+  try {
+    const { magnet, infoHash, season = 0, episode = 0, quality = '720p', source = 'Dub', preferredLang = null, isSeries = false } = req.body || {};
+    const targetMagnet = magnet || (infoHash ? `magnet:?xt=urn:btih:${String(infoHash).toLowerCase()}${DEFAULT_TRACKERS}` : '');
+    if (!targetMagnet) return res.status(400).json({ ok: false, error: 'Missing magnet or infoHash' });
+
+    const seriesFlag = Boolean(isSeries || Number(season) > 0 || Number(episode) > 0);
+    const resolved = await resolveCandidateList(
+      [{ magnet: targetMagnet, quality, source, title: source, seeds: 1 }],
+      {
+        season,
+        episode,
+        isSeries: seriesFlag,
+        preferredLang,
+        maxRetries: 1,
+        getEngineFn: (m) => getOrCreateEngine(m, 14000),
+      }
+    );
+    res.json(resolved);
+  } catch (err) {
+    res.status(500).json({ ok: false, reason: 'internal_error', error: err.message, streams: [] });
+  }
+});
+
+app.get('/hls/:infoHash/:fileIndex/:audioIndex/index.m3u8', async (req, res) => {
+  try {
+    const hash = String(req.params.infoHash || '').toLowerCase();
+    const fileIndex = Number(req.params.fileIndex);
+    const audioIndex = Number(req.params.audioIndex);
+    let rec = engines.get(hash);
+    if (!rec || !rec.ready) {
+      const magnet = magnetByHash.get(hash) || `magnet:?xt=urn:btih:${hash}${DEFAULT_TRACKERS}`;
+      rec = await getOrCreateEngine(magnet, 10000);
+    }
+    const file = rec.engine.files[fileIndex];
+    if (!file) return res.status(404).send('File not found');
+    const inspection = await inspectMedia(file, 8000);
+    const check = validateAndClassify(inspection, { requireAudio: true });
+    if (!check.valid) return res.status(422).send(check.reason);
+
+    const hasIdx = inspection.audioStreams.some((a) => a.index === audioIndex);
+    const chosenIdx = hasIdx ? audioIndex : inspection.audioStreams[0].index;
+    const sessionKey = `${hash}_${fileIndex}_${chosenIdx}`;
+    const session = hlsManager.getOrCreateSession({
+      sessionKey,
+      fileOrPath: file,
+      duration: inspection.duration,
+      videoCodec: inspection.video.codec_name,
+      audioStreamIndex: chosenIdx,
+    });
+    res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(hlsManager.buildVodPlaylist(session));
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.get('/hls/:infoHash/:fileIndex/:audioIndex/seg_:segIdx.ts', async (req, res) => {
+  try {
+    const hash = String(req.params.infoHash || '').toLowerCase();
+    const fileIndex = Number(req.params.fileIndex);
+    const audioIndex = Number(req.params.audioIndex);
+    const segIdx = parseInt(req.params.segIdx, 10);
+    if (Number.isNaN(segIdx) || segIdx < 0) return res.status(400).send('Invalid segment');
+    const sessionKey = `${hash}_${fileIndex}_${audioIndex}`;
+    const session = hlsManager.sessions.get(sessionKey);
+    if (!session) return res.status(404).send('HLS session expired');
+    const buf = await hlsManager.getSegmentBuffer(session, segIdx);
+    res.setHeader('Content-Type', 'video/mp2t');
+    res.setHeader('Content-Length', buf.length);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).send(err.message);
+  }
+});
+
+app.delete('/hls/:sessionPrefix', (req, res) => {
+  const prefix = String(req.params.sessionPrefix || '');
+  for (const key of Array.from(hlsManager.sessions.keys())) {
+    if (key.startsWith(prefix)) hlsManager.destroySession(key);
+  }
+  res.json({ ok: true });
 });
 
 app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
@@ -500,6 +596,10 @@ app.get('/stream/:infoHash/:fileIndex', async (req, res) => {
   }
 });
 
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`MovieVerse torrent-bridge listening on 127.0.0.1:${PORT} (cache: ${CACHE_DIR})`);
-});
+if (require.main === module) {
+  app.listen(PORT, '127.0.0.1', () => {
+    console.log(`MovieVerse torrent-bridge listening on 127.0.0.1:${PORT} (cache: ${CACHE_DIR})`);
+  });
+}
+
+module.exports = { app, pickVideoFile, resolveCandidateList, hlsManager };
