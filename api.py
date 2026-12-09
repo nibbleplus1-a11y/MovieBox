@@ -444,39 +444,100 @@ async def report_crash(request: Request):
             pass
     return {"status": "ok"}
 
+import sqlite3
+
+_SHARED_CACHE_PREFIXES = (
+    "t2magnet:",
+    "t2dubs_v3:",
+    "dub_parent_v2:",
+    "unified_dubs_v2:",
+    "unified_dubs_done_v2:",
+)
+
 class SimpleCache:
-    def __init__(self, maxsize: int = 1000, default_ttl: int = 600):
+    def __init__(self, maxsize: int = 1000, default_ttl: int = 600, db_path: Optional[str] = None):
         self.maxsize = maxsize
         self.default_ttl = default_ttl
         self.cache = OrderedDict()
         self._lock = threading.Lock()
+        self._db = None
+        try:
+            target_db = db_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "shared_cache.db")
+            os.makedirs(os.path.dirname(target_db), exist_ok=True)
+            self._db = sqlite3.connect(target_db, check_same_thread=False, timeout=5.0)
+            self._db.execute("PRAGMA journal_mode=WAL;")
+            self._db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp REAL NOT NULL)")
+            self._db.commit()
+        except Exception:
+            self._db = None
+
+    def _is_shared(self, key: str) -> bool:
+        return any(key.startswith(p) for p in _SHARED_CACHE_PREFIXES)
 
     def get(self, key: str) -> Optional[Any]:
+        now = time.time()
         with self._lock:
             if key in self.cache:
                 val, exp = self.cache[key]
-                if time.time() < exp:
+                if now < exp:
                     return val
                 del self.cache[key]
+            if self._db is not None and self._is_shared(key):
+                try:
+                    row = self._db.execute("SELECT v, exp FROM kv WHERE k = ?", (key,)).fetchone()
+                    if row:
+                        v_json, exp = row
+                        if now < exp:
+                            val = json.loads(v_json)
+                            if len(self.cache) >= self.maxsize:
+                                self.cache.popitem(last=False)
+                            self.cache[key] = (val, exp)
+                            return val
+                        self._db.execute("DELETE FROM kv WHERE k = ?", (key,))
+                        self._db.commit()
+                except Exception:
+                    pass
             return None
 
     def set(self, key: str, val: Any, ttl: Optional[int] = None) -> None:
         if ttl is None:
             ttl = self.default_ttl
+        exp = time.time() + ttl
         with self._lock:
             if len(self.cache) >= self.maxsize:
                 self.cache.popitem(last=False)
-            self.cache[key] = (val, time.time() + ttl)
+            self.cache[key] = (val, exp)
+            if self._db is not None and self._is_shared(key):
+                try:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO kv (k, v, exp) VALUES (?, ?, ?)",
+                        (key, json.dumps(val), exp),
+                    )
+                    self._db.commit()
+                except Exception:
+                    pass
 
     def delete(self, key: str) -> None:
         with self._lock:
             self.cache.pop(key, None)
+            if self._db is not None and self._is_shared(key):
+                try:
+                    self._db.execute("DELETE FROM kv WHERE k = ?", (key,))
+                    self._db.commit()
+                except Exception:
+                    pass
 
     def delete_prefix(self, prefix: str) -> None:
         with self._lock:
             keys = [k for k in list(self.cache.keys()) if k.startswith(prefix)]
             for k in keys:
                 self.cache.pop(k, None)
+            if self._db is not None:
+                try:
+                    self._db.execute("DELETE FROM kv WHERE k LIKE ?", (f"{prefix}%",))
+                    self._db.commit()
+                except Exception:
+                    pass
 
 app_cache = SimpleCache()
 _bg_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bg_imdb")
@@ -1012,9 +1073,35 @@ def _clean_base_title(title: str) -> str:
     base = re.sub(r'[^\w\s]', ' ', base)
     return re.sub(r'\s+', ' ', base).strip().lower()
 
+_ROMAN_SEQUEL_MAP = {
+    "i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5",
+    "vi": "6", "vii": "7", "viii": "8", "ix": "9", "x": "10",
+}
+
+def _extract_sequel_token(title: str) -> str:
+    """Extract explicit sequel/part number (e.g. '4' from 'Dhamaal 4'), ignoring release years."""
+    if not title:
+        return ""
+    cleaned = re.sub(r'\[.*?\]|\(.*?\)', ' ', str(title))
+    cleaned = _AUDIO_LANG_RE.sub(' ', cleaned)
+    cleaned = re.sub(r'\b(19\d{2}|20\d{2})\b', ' ', cleaned)
+    m = re.search(r'(?:\b(?:part|pt|chapter|vol|volume)\s*)(\d{1,2})\b', cleaned, re.IGNORECASE)
+    if m:
+        return str(int(m.group(1)))
+    m_num = re.search(r'\b(\d{1,2})\b\s*$', cleaned.strip())
+    if m_num:
+        return str(int(m_num.group(1)))
+    m_rom = re.search(r'\b(ii|iii|iv|v|vi|vii|viii|ix|x)\b\s*$', cleaned.strip(), re.IGNORECASE)
+    if m_rom:
+        return _ROMAN_SEQUEL_MAP.get(m_rom.group(1).lower(), "")
+    return ""
+
 def _is_sibling_title_match(title1: str, title2: str) -> bool:
-    """Check if title1 and title2 represent the same underlying movie or series."""
+    """Check if title1 and title2 represent the same underlying movie or series (preserving sequel numbers)."""
     if not title1 or not title2:
+        return False
+    # Sequel numbers must match exactly (e.g. 'Dhamaal' != 'Dhamaal 4')
+    if _extract_sequel_token(title1) != _extract_sequel_token(title2):
         return False
     b1 = _clean_base_title(title1)
     b2 = _clean_base_title(title2)
@@ -1455,20 +1542,41 @@ class MovieBoxEngine:
         app_cache.set(cache_key, results, ttl=600)
         return results
 
-    def discover_all_audio_versions(self, subject_id: str, data: Optional[Dict[str, Any]] = None, detail_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _is_subtitle_dub_entry(d: Dict[str, Any], raw_lang: str = "") -> bool:
+        dtype = str(d.get("type") if d.get("type") is not None else "").strip().lower()
+        if dtype in ("1", "sub", "subtitle", "subtitles"):
+            return True
+        rl = str(raw_lang or "").strip().lower()
+        if rl in ("sub", "subtitle", "subtitles", "cc") or ("(subtitles)" in rl) or ("sub dub" in rl):
+            return True
+        if "sub" in rl and "dub" not in rl:
+            return True
+        return False
+
+    @staticmethod
+    def _normalize_dub_lang(d: Dict[str, Any]) -> Tuple[str, str]:
+        raw = str(d.get("lanName") or d.get("language") or d.get("lanCode") or d.get("langCode") or "").strip()
+        if not raw:
+            return "", ""
+        code = str(d.get("lanCode") or d.get("langCode") or d.get("language") or raw).strip().lower()
+        return raw, code
+
+    def discover_all_audio_versions(self, subject_id: str, data: Optional[Dict[str, Any]] = None, detail_path: Optional[str] = None, verify_streams: bool = True) -> List[Dict[str, Any]]:
         """
-        Unified dub discovery pipeline:
-        1. Collects upstream native dubs from data['dubs'].
-        2. Scrapes web details (__NUXT_DATA__) and ALWAYS MERGES all discovered dubs.
-        3. Searches multi-page sibling subjects, matching normalized titles and content types.
-        4. Deduplicates by subject_id, ensures Original Audio entry, and caches parent relationships.
+        Unified dub discovery pipeline (v2):
+        1. Collects upstream native dubs from data['dubs'] using _parse_bool_flag (no 'en' default).
+        2. Scrapes web details (__NUXT_DATA__) and merges explicit-language dubs.
+        3. Searches sibling subjects with strict sequel, year, IMDb, and type matching.
+        4. Verifies each candidate MovieBox subject_id actually resolves playable streams.
+        5. Excludes unverified/unavailable non-original versions and subtitle-only entries.
         """
         if not subject_id or subject_id == "None":
             return []
 
         main_id = str(subject_id)
-        cached_dubs = app_cache.get(f"unified_dubs:{main_id}")
-        if cached_dubs and app_cache.get(f"unified_dubs_done:{main_id}"):
+        cached_dubs = app_cache.get(f"unified_dubs_v2:{main_id}")
+        if cached_dubs is not None and app_cache.get(f"unified_dubs_done_v2:{main_id}"):
             return cached_dubs
 
         if data is None:
@@ -1481,6 +1589,7 @@ class MovieBoxEngine:
 
         collected_dubs: Dict[str, Dict[str, Any]] = {}
         original_subject_id = main_id
+        main_orig_lang = str(data.get("language") or "").strip()
 
         # --- SOURCE 1: Native MovieBox details ---
         native_dubs = data.get("dubs", [])
@@ -1488,28 +1597,36 @@ class MovieBoxEngine:
             for d in native_dubs:
                 if not isinstance(d, dict):
                     continue
-                # Exclude subtitle-only versions (type == 1) from audio tracks
-                if d.get("type") == 1:
+                raw_lang, lang_code = self._normalize_dub_lang(d)
+                if self._is_subtitle_dub_entry(d, raw_lang):
                     continue
-                raw_lang = str(d.get("lanName") or d.get("language") or d.get("lanCode") or "")
-                if "sub" in raw_lang.lower() and "dub" not in raw_lang.lower():
-                    continue
-                sid = str(d.get("subjectId") or d.get("subject_id") or "")
+                sid = str(d.get("subjectId") or d.get("subject_id") or "").strip()
                 if not sid:
                     continue
-                is_orig = bool(d.get("original"))
-                lang_code = d.get("lanCode") or d.get("language") or raw_lang or "en"
+                orig_flag = _parse_bool_flag(d.get("original"))
+                is_orig = (orig_flag is True)
+                if not is_orig and not raw_lang:
+                    # Missing language metadata on a non-original entry: never invent English
+                    continue
                 if is_orig:
+                    orig_code = lang_code or (main_orig_lang.lower() if main_orig_lang else "unknown")
                     disp = "Original Audio"
                     original_subject_id = sid
+                    if orig_code and orig_code != "unknown":
+                        main_orig_lang = main_orig_lang or orig_code
                 else:
-                    disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code) or f"{str(raw_lang).capitalize()} Dub"
+                    orig_code = lang_code
+                    disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code)
+                    if not disp:
+                        continue
                 collected_dubs[sid] = {
                     "subject_id": sid,
                     "lang_name": disp,
-                    "language": str(lang_code).lower(),
+                    "language": orig_code,
                     "original": is_orig,
-                    "type": 0
+                    "type": 0,
+                    "source_kind": "moviebox_subject",
+                    "verification_status": "unverified",
                 }
 
         # --- SOURCE 2 & 3 CONCURRENTLY: Web Details (__NUXT_DATA__) + Sibling Search Discovery ---
@@ -1521,8 +1638,9 @@ class MovieBoxEngine:
 
         raw_title = data.get("title") or ""
         clean_title = _clean_base_title(raw_title)
-        subject_type = data.get("subjectType")
-        rel_year = str(data.get("releaseDate") or "")[:4]
+        subject_type = data.get("subjectType") or data.get("subject_type")
+        rel_year = str(data.get("releaseDate") or data.get("release_date") or "")[:4]
+        main_imdb = str(data.get("imdbId") or data.get("imdb_id") or "").strip()
 
         search_queries: List[str] = []
         if clean_title:
@@ -1560,25 +1678,33 @@ class MovieBoxEngine:
             for k, v in web_sub.items():
                 if k not in data or not data[k]:
                     data[k] = v
+            raw_title = data.get("title") or raw_title
+            clean_title = _clean_base_title(raw_title)
+            main_orig_lang = main_orig_lang or str(data.get("language") or "").strip()
+
         if isinstance(web_dubs, list):
             for wd in web_dubs:
                 if not isinstance(wd, dict):
                     continue
-                if wd.get("type") == 1:
+                raw_lang, lang_code = self._normalize_dub_lang(wd)
+                if self._is_subtitle_dub_entry(wd, raw_lang):
                     continue
-                raw_lang = str(wd.get("lanName") or wd.get("language") or wd.get("lanCode") or "")
-                if "sub" in raw_lang.lower() and "dub" not in raw_lang.lower():
-                    continue
-                wsid = str(wd.get("subjectId") or wd.get("subject_id") or "")
+                wsid = str(wd.get("subjectId") or wd.get("subject_id") or "").strip()
                 if not wsid:
                     continue
-                is_orig = bool(wd.get("original"))
-                lang_code = wd.get("lanCode") or wd.get("language") or raw_lang or "en"
+                orig_flag = _parse_bool_flag(wd.get("original"))
+                is_orig = (orig_flag is True)
+                if not is_orig and not raw_lang:
+                    continue
                 if is_orig:
+                    eff_code = lang_code or (main_orig_lang.lower() if main_orig_lang else "unknown")
                     disp = "Original Audio"
                     original_subject_id = wsid
                 else:
-                    disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code) or f"{str(raw_lang).capitalize()} Dub"
+                    eff_code = lang_code
+                    disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code)
+                    if not disp:
+                        continue
                 w_dpath = wd.get("detailPath") or wd.get("detail_path") or ""
                 if w_dpath:
                     app_cache.set(f"detail_path:{wsid}", w_dpath, ttl=86400)
@@ -1586,48 +1712,63 @@ class MovieBoxEngine:
                     collected_dubs[wsid] = {
                         "subject_id": wsid,
                         "lang_name": disp,
-                        "language": str(lang_code).lower(),
+                        "language": eff_code,
                         "original": is_orig,
                         "type": 0,
+                        "source_kind": "moviebox_subject",
+                        "verification_status": "unverified",
                         "detail_path": w_dpath or None
                     }
                 elif w_dpath and not collected_dubs[wsid].get("detail_path"):
                     collected_dubs[wsid]["detail_path"] = w_dpath
 
         if clean_title and all_search_hits:
-
             seen_sibling_sids: set = set()
             for r in all_search_hits:
                 try:
-                    r_sid = str(r.get("subject_id") or "")
+                    r_sid = str(r.get("subject_id") or "").strip()
                     if not r_sid or r_sid == main_id or r_sid in seen_sibling_sids:
                         continue
                     seen_sibling_sids.add(r_sid)
                     r_type = r.get("subject_type")
-                    if subject_type and r_type and subject_type != r_type:
+                    if subject_type and r_type and str(subject_type) != str(r_type):
+                        continue
+                    r_imdb = str(r.get("imdb_id") or r.get("imdbId") or "").strip()
+                    if main_imdb and r_imdb and main_imdb != r_imdb:
                         continue
                     r_title = r.get("title") or ""
                     if not _is_sibling_title_match(raw_title, r_title):
                         continue
-                    # Extract audio tag for this sibling item
-                    r_audio, r_code = _extract_subject_audio(r, r_title)
-                    # Year guard: only skip if years differ significantly (>8 years) AND sibling doesn't have an explicit dub tag
-                    r_year = str(r.get("release_date") or "")[:4]
-                    if rel_year and r_year and abs(int(rel_year) - int(r_year)) > 8 and (not r_audio or r_audio == "Original Audio"):
-                        continue
-                    # Collect any inner dubs from sibling (exclude subtitles)
-                    for idub in r.get("dubs", []):
-                        if idub.get("type") == 1:
+                    # Strict year compatibility check (never bypass for dub tags)
+                    r_year = str(r.get("release_date") or r.get("releaseDate") or "")[:4]
+                    if rel_year and r_year and rel_year.isdigit() and r_year.isdigit():
+                        if abs(int(rel_year) - int(r_year)) > 5:
                             continue
-                        isid = str(idub.get("subject_id") or "")
-                        if isid:
+                    r_audio, r_code = _extract_subject_audio(r, r_title)
+                    for idub in (r.get("dubs") or []):
+                        if not isinstance(idub, dict):
+                            continue
+                        iraw, icode = self._normalize_dub_lang(idub)
+                        if self._is_subtitle_dub_entry(idub, iraw):
+                            continue
+                        isid = str(idub.get("subject_id") or idub.get("subjectId") or "").strip()
+                        if isid and isid not in collected_dubs and (iraw or _parse_bool_flag(idub.get("original")) is True):
                             idub_path = idub.get("detail_path") or idub.get("detailPath")
                             if idub_path:
                                 app_cache.set(f"detail_path:{isid}", idub_path, ttl=86400)
-                            if isid not in collected_dubs:
-                                collected_dubs[isid] = idub
-                    if r_audio and r_audio != "Original Audio":
-                        if "(subtitles)" in r_audio.lower() or "sub dub" in r_audio.lower() or ("sub" in r_audio.lower() and "dub" not in r_audio.lower()):
+                            is_iorig = _parse_bool_flag(idub.get("original")) is True
+                            collected_dubs[isid] = {
+                                "subject_id": isid,
+                                "lang_name": "Original Audio" if is_iorig else (_dub_display_label(iraw) or iraw),
+                                "language": icode or ("unknown" if is_iorig else ""),
+                                "original": is_iorig,
+                                "type": 0,
+                                "source_kind": "moviebox_subject",
+                                "verification_status": "unverified",
+                                "detail_path": idub_path or None,
+                            }
+                    if r_audio and r_audio != "Original Audio" and r_code and r_code != "orig":
+                        if self._is_subtitle_dub_entry({}, r_audio):
                             continue
                         r_dpath = r.get("detail_path") or r.get("detailPath")
                         if r_dpath:
@@ -1636,104 +1777,155 @@ class MovieBoxEngine:
                             collected_dubs[r_sid] = {
                                 "subject_id": r_sid,
                                 "lang_name": r_audio,
-                                "language": r_code or "dub",
+                                "language": r_code,
                                 "original": False,
                                 "type": 0,
+                                "source_kind": "moviebox_subject",
+                                "verification_status": "unverified",
                                 "detail_path": r_dpath or None
                             }
-                            app_cache.set(f"dub_parent:{r_sid}", original_subject_id, ttl=7200)
-                    elif not r_audio or r_audio == "Original Audio":
-                        if original_subject_id == main_id and not any(d.get("original") for d in collected_dubs.values()):
+                            app_cache.set(f"dub_parent_v2:{r_sid}", original_subject_id, ttl=7200)
+                    elif (not r_audio or r_audio == "Original Audio") and not main_orig_lang:
+                        if original_subject_id == main_id and not any(_parse_bool_flag(d.get("original")) is True for d in collected_dubs.values()):
                             original_subject_id = r_sid
                 except Exception:
                     pass
 
         # --- SOURCE 4: Parent Relationship Link ---
-        parent_id = app_cache.get(f"dub_parent:{main_id}")
+        parent_id = app_cache.get(f"dub_parent_v2:{main_id}") or app_cache.get(f"dub_parent:{main_id}")
         if parent_id and parent_id != main_id and parent_id not in collected_dubs:
             try:
                 p_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={parent_id}")
                 p_data = p_resp.get("data", {}) or {}
                 for pd in p_data.get("dubs", []):
-                    if isinstance(pd, dict):
-                        if pd.get("type") == 1:
+                    if not isinstance(pd, dict):
+                        continue
+                    rlang, rcode = self._normalize_dub_lang(pd)
+                    if self._is_subtitle_dub_entry(pd, rlang):
+                        continue
+                    psid = str(pd.get("subjectId") or pd.get("subject_id") or "").strip()
+                    if psid and psid not in collected_dubs:
+                        is_orig = _parse_bool_flag(pd.get("original")) is True
+                        if not is_orig and not rlang:
                             continue
-                        rlang = pd.get("lanName") or pd.get("language") or ""
-                        if "sub" in str(rlang).lower() and "dub" not in str(rlang).lower():
-                            continue
-                        psid = str(pd.get("subjectId") or pd.get("subject_id") or "")
-                        if psid and psid not in collected_dubs:
-                            is_orig = bool(pd.get("original"))
-                            collected_dubs[psid] = {
-                                "subject_id": psid,
-                                "lang_name": "Original Audio" if is_orig else _dub_display_label(rlang),
-                                "language": pd.get("lanCode") or pd.get("language") or "en",
-                                "original": is_orig,
-                                "type": 0
-                            }
+                        collected_dubs[psid] = {
+                            "subject_id": psid,
+                            "lang_name": "Original Audio" if is_orig else (_dub_display_label(rlang) or rlang),
+                            "language": rcode or "unknown",
+                            "original": is_orig,
+                            "type": 0,
+                            "source_kind": "moviebox_subject",
+                            "verification_status": "unverified",
+                        }
             except Exception:
                 pass
 
         # --- Self Audio Tag Check ---
         self_audio, self_code = _extract_subject_audio(data, raw_title)
-        if self_audio and self_audio != "Original Audio":
-            if "(subtitles)" not in self_audio.lower() and "sub dub" not in self_audio.lower() and not ("sub" in self_audio.lower() and "dub" not in self_audio.lower()):
+        if self_audio and self_audio != "Original Audio" and self_code and self_code != "orig":
+            if not self._is_subtitle_dub_entry({}, self_audio):
                 if main_id not in collected_dubs:
                     collected_dubs[main_id] = {
                         "subject_id": main_id,
                         "lang_name": self_audio,
-                        "language": self_code or "dub",
+                        "language": self_code,
                         "original": False,
-                        "type": 0
+                        "type": 0,
+                        "source_kind": "moviebox_subject",
+                        "verification_status": "unverified",
                     }
         else:
-            if main_id not in collected_dubs and not any(d.get("original") for d in collected_dubs.values()):
+            if main_id not in collected_dubs and not any(_parse_bool_flag(d.get("original")) is True for d in collected_dubs.values()):
+                orig_lang_val = (main_orig_lang or "").strip().lower() or "unknown"
                 collected_dubs[main_id] = {
                     "subject_id": main_id,
                     "lang_name": "Original Audio",
-                    "language": data.get("language") or "en",
+                    "language": orig_lang_val,
                     "original": True,
-                    "type": 0
+                    "type": 0,
+                    "source_kind": "moviebox_subject",
+                    "verification_status": "unverified",
                 }
 
-        # Ensure Original Audio is present
-        has_orig = any(bool(d.get("original")) or d.get("lang_name") == "Original Audio" for d in collected_dubs.values())
+        # Ensure Original Audio is present if we have an original_subject_id
+        has_orig = any(_parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio" for d in collected_dubs.values())
         if not has_orig and original_subject_id:
+            orig_lang_val = (main_orig_lang or "").strip().lower() or "unknown"
             collected_dubs[original_subject_id] = {
                 "subject_id": original_subject_id,
                 "lang_name": "Original Audio",
-                "language": "en",
+                "language": orig_lang_val,
                 "original": True,
-                "type": 0
+                "type": 0,
+                "source_kind": "moviebox_subject",
+                "verification_status": "unverified",
             }
 
-        # Final purge: strictly exclude any item with type == 1, (subtitles), sub dub, or subtitle tags
+        # Final purge: strictly exclude subtitle-only entries or missing non-original language
         sanitized_dubs = {}
         for k, v in collected_dubs.items():
             if not v or not isinstance(v, dict):
                 continue
-            if v.get("type") == 1:
+            lname = str(v.get("lang_name") or "").strip()
+            if self._is_subtitle_dub_entry(v, lname):
                 continue
-            lname = str(v.get("lang_name") or "").lower()
-            if "(subtitles)" in lname or "sub dub" in lname or ("sub" in lname and "dub" not in lname):
+            is_orig = _parse_bool_flag(v.get("original")) is True
+            if not is_orig and (not v.get("language") or str(v.get("language")).lower() == "unknown"):
                 continue
             sanitized_dubs[k] = v
 
-        # Build clean final list: Original Audio first, then other dubs
-        orig_entries = [d for d in sanitized_dubs.values() if d.get("original") or d.get("lang_name") == "Original Audio"]
-        other_entries = [d for d in sanitized_dubs.values() if not (d.get("original") or d.get("lang_name") == "Original Audio")]
+        # --- SOURCE 5: Verify MovieBox subject streams ---
+        probe_se = 1 if str(subject_type) == "2" else 0
+        probe_ep = 1 if str(subject_type) == "2" else 0
+
+        def _verify_one_subject(entry: Dict[str, Any]) -> Tuple[str, str]:
+            sid = str(entry.get("subject_id") or "")
+            if not sid:
+                return sid, "unavailable"
+            try:
+                st = self.get_streams(sid, season=probe_se, episode=probe_ep, detail_path=entry.get("detail_path"))
+                if not st and probe_se == 0 and probe_ep == 0:
+                    st = self.get_streams(sid, season=1, episode=1, detail_path=entry.get("detail_path"))
+                return sid, ("verified" if (isinstance(st, list) and len(st) > 0) else "unavailable")
+            except Exception:
+                return sid, "unavailable"
+
+        if verify_streams and sanitized_dubs:
+            with ThreadPoolExecutor(max_workers=min(6, len(sanitized_dubs))) as vpool:
+                vfuts = [vpool.submit(_verify_one_subject, item) for item in sanitized_dubs.values()]
+                for fut in as_completed(vfuts):
+                    try:
+                        vsid, vstatus = fut.result()
+                        if vsid in sanitized_dubs:
+                            sanitized_dubs[vsid]["verification_status"] = vstatus
+                    except Exception:
+                        pass
+
+        # Exclude unverified/unavailable non-original dubs from published list
+        published_dubs = {}
+        for k, v in sanitized_dubs.items():
+            is_orig = _parse_bool_flag(v.get("original")) is True
+            if v.get("verification_status") == "verified":
+                published_dubs[k] = v
+            elif is_orig and not any(_parse_bool_flag(x.get("original")) is True and x.get("verification_status") == "verified" for x in sanitized_dubs.values()):
+                # Keep original placeholder only if no verified original exists (e.g. Tier-2 fallback will resolve it)
+                published_dubs[k] = v
+
+        # Build clean final list: Original Audio first, then verified other dubs
+        orig_entries = [d for d in published_dubs.values() if _parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio"]
+        other_entries = [d for d in published_dubs.values() if not (_parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio")]
         other_entries.sort(key=lambda x: str(x.get("lang_name", "")))
 
         final_dubs = orig_entries[:1] + other_entries
         for d in final_dubs:
             dsid = str(d.get("subject_id") or "")
             if dsid and dsid != original_subject_id:
-                app_cache.set(f"dub_parent:{dsid}", original_subject_id, ttl=7200)
+                app_cache.set(f"dub_parent_v2:{dsid}", original_subject_id, ttl=7200)
                 if d.get("detail_path"):
                     app_cache.set(f"detail_path:{dsid}", d["detail_path"], ttl=86400)
 
-        app_cache.set(f"unified_dubs:{main_id}", final_dubs, ttl=1800)
-        app_cache.set(f"unified_dubs_done:{main_id}", True, ttl=1800)
+        app_cache.set(f"unified_dubs_v2:{main_id}", final_dubs, ttl=1800)
+        app_cache.set(f"unified_dubs_done_v2:{main_id}", True, ttl=1800)
         return final_dubs
 
     def get_details(self, subject_id: str) -> Dict[str, Any]:
@@ -1882,15 +2074,15 @@ class MovieBoxEngine:
         if res.get("title"):
             app_cache.set(cache_key, res, ttl=1800)
             if dubs:
-                app_cache.set(f"unified_dubs:{main_id}", dubs, ttl=7200)
+                app_cache.set(f"unified_dubs_v2:{main_id}", dubs, ttl=7200)
                 if original_subject_id and original_subject_id != main_id:
-                    app_cache.set(f"unified_dubs:{original_subject_id}", dubs, ttl=7200)
+                    app_cache.set(f"unified_dubs_v2:{original_subject_id}", dubs, ttl=7200)
                 for d in dubs:
                     dsid = str(d.get("subject_id") or "")
                     if dsid:
-                        app_cache.set(f"unified_dubs:{dsid}", dubs, ttl=7200)
+                        app_cache.set(f"unified_dubs_v2:{dsid}", dubs, ttl=7200)
                         if dsid != original_subject_id:
-                            app_cache.set(f"dub_parent:{dsid}", original_subject_id, ttl=7200)
+                            app_cache.set(f"dub_parent_v2:{dsid}", original_subject_id, ttl=7200)
         return res
 
     def get_episodes(self, subject_id: str) -> List[Dict[str, Any]]:
@@ -3658,7 +3850,7 @@ async def _resolve_torrent_streams(
     if not title:
         return [], []
     lang_key = (preferred_lang or "").strip().lower()
-    cache_key = f"torrent_resolve_v7:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}:{lang_key}"
+    cache_key = f"torrent_resolve_v8:{title.lower().strip()}:{year or ''}:{int(is_series)}:{season}:{episode}:{lang_key}"
     cached = app_cache.get(cache_key)
     if cached is not None:
         return cached.get("streams", []), cached.get("dubs", [])
@@ -3671,9 +3863,10 @@ async def _resolve_torrent_streams(
         "episode": episode if is_series else 0,
         "imdbId": imdb_id,
         "preferredLang": preferred_lang,
+        "timeoutMs": 35000,
     }
     try:
-        async with httpx.AsyncClient(timeout=10.5) as client:
+        async with httpx.AsyncClient(timeout=40.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
@@ -3692,25 +3885,11 @@ async def _resolve_torrent_streams(
             q_val = 1080 if "1080" in q_str else (720 if "720" in q_str else 480)
             playback_mode = item.get("playbackMode") or ("hls_remux" if item.get("needsRemux") else "direct")
             raw_tracks = item.get("audioTracks") or []
-            audio_tracks = []
-            for tr in raw_tracks:
-                t_idx = int(tr.get("index", 0))
-                audio_tracks.append({
-                    "index": t_idx,
-                    "audio_ordinal": int(tr.get("audioOrdinal", len(audio_tracks))),
-                    "codec_name": tr.get("codec_name") or "",
-                    "language_code": tr.get("language_code") or "und",
-                    "language_name": tr.get("language_name") or tr.get("title") or f"Track {len(audio_tracks) + 1}",
-                    "title": tr.get("title") or "",
-                    "channels": int(tr.get("channels") or 2),
-                    "channel_layout": tr.get("channel_layout") or "",
-                    "is_default": bool(tr.get("is_default")),
-                    "verified": bool(tr.get("verified", True)),
-                    "hls_url": f"{base_url}/api/torrent/hls/{info_hash}/{file_idx}/{t_idx}/index.m3u8",
-                })
+            primary_idx = item.get("primaryAudioIndex")
+            if primary_idx is None:
+                primary_idx = int(raw_tracks[0]["index"]) if raw_tracks else 1
             if playback_mode == "hls_remux":
-                first_idx = audio_tracks[0]["index"] if audio_tracks else 1
-                stream_url = f"{base_url}/api/torrent/hls/{info_hash}/{file_idx}/{first_idx}/index.m3u8"
+                stream_url = f"{base_url}/api/torrent/hls/{info_hash}/{file_idx}/{int(primary_idx)}/index.m3u8"
                 fmt_str = "HLS"
             else:
                 stream_url = f"{base_url}/api/torrent/stream/{info_hash}/{file_idx}"
@@ -3723,49 +3902,85 @@ async def _resolve_torrent_streams(
                 "quality_value": q_val,
                 "resolution_tag": q_str,
                 "url": stream_url,
+                "info_hash": str(info_hash).lower(),
+                "file_index": int(file_idx),
                 "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
                 "codec": f"{item.get('videoCodec') or 'h264'}/{'aac' if playback_mode == 'hls_remux' else (item.get('audioCodec') or 'aac')}",
                 "duration_sec": int(item.get("durationSec") or 0),
-                "audio_tracks": audio_tracks,
+                "detected_language": item.get("detectedLanguage") or "unknown",
                 "verification_status": "verified",
                 "headers": {},
             })
         return items
 
-    out = _to_stream_list(data.get("streams"))
+    raw_streams = data.get("streams") or []
+    out = _to_stream_list(raw_streams)
     raw_dubs = data.get("dubs") or []
     t2_dubs: List[Dict[str, Any]] = []
-    if out and raw_dubs and parent_subject_id:
-        # Include Original Audio first so user can switch back from a dub
+    if out and parent_subject_id:
+        primary_raw = raw_streams[0] if raw_streams else {}
+        primary_hash = str(primary_raw.get("infoHash") or "").lower()
+        primary_lang = str(primary_raw.get("detectedLanguage") or "Original Audio")
+        if primary_hash:
+            orig_t2m_sid = f"t2m:{parent_subject_id}:{primary_hash}:{season if is_series else 0}:{episode if is_series else 0}"
+            app_cache.set(f"t2magnet:{primary_hash}", {
+                "magnet": primary_raw.get("magnet") or "",
+                "quality": primary_raw.get("quality") or "720p",
+                "language": primary_lang,
+                "title": title,
+                "year": year,
+                "is_series": is_series,
+                "season": season if is_series else 0,
+                "episode": episode if is_series else 0,
+                "imdb_id": imdb_id,
+                "parent_subject_id": parent_subject_id,
+                "is_original": True,
+            }, ttl=21600)
+        else:
+            orig_t2m_sid = parent_subject_id
+
+        # Stable Original Audio entry so user can switch back to exact original Tier-2 stream
         t2_dubs.append({
-            "subject_id": parent_subject_id,
-            "language": "Original Audio",
+            "subject_id": orig_t2m_sid,
+            "language": primary_lang,
             "lang_name": "Original Audio",
+            "original": True,
+            "source_kind": "t2m_torrent",
             "verification_status": "verified",
             "detail_path": "",
         })
         for d in raw_dubs:
-            d_hash = d.get("infoHash")
-            d_lang = d.get("language")
-            if not d_hash or not d_lang:
+            # Only publish dubs verified by Node's decode + language verification pipeline
+            if d.get("verification_status") != "verified":
                 continue
-            dub_sid = f"t2m:{parent_subject_id}:{d_hash}:{season}:{episode}"
+            d_hash = str(d.get("infoHash") or "").lower()
+            d_lang = d.get("language")
+            if not d_hash or not d_lang or d_hash == primary_hash:
+                continue
+            dub_sid = f"t2m:{parent_subject_id}:{d_hash}:{season if is_series else 0}:{episode if is_series else 0}"
             app_cache.set(f"t2magnet:{d_hash}", {
                 "magnet": d.get("magnet"),
                 "quality": d.get("quality") or "720p",
                 "language": d_lang,
                 "title": title,
+                "year": year,
+                "is_series": is_series,
+                "season": season if is_series else 0,
+                "episode": episode if is_series else 0,
                 "imdb_id": imdb_id,
                 "parent_subject_id": parent_subject_id,
+                "is_original": False,
             }, ttl=21600)
             t2_dubs.append({
                 "subject_id": dub_sid,
                 "language": d_lang,
-                "lang_name": d_lang,
-                "verification_status": "unverified",
+                "lang_name": _dub_display_label(d_lang) or f"{d_lang} Dub",
+                "original": False,
+                "source_kind": "t2m_torrent",
+                "verification_status": "verified",
                 "detail_path": "",
             })
-        app_cache.set(f"t2dubs_v2:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
+        app_cache.set(f"t2dubs_v3:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
 
     if out:
         app_cache.set(cache_key, {"streams": out, "dubs": t2_dubs}, ttl=1800)
@@ -3849,84 +4064,97 @@ async def proxy_torrent_stream(request: Request, info_hash: str, file_index: int
 
 
 @app.get("/api/stream/{subject_id}")
-async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None):
+async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None, strict: int = 0):
     if not subject_id or subject_id == "None":
         raise HTTPException(status_code=400, detail="Invalid subject ID")
 
     # Fast path for Tier-2 Torrent Dub selection (t2m:{parent_sid}:{info_hash}:{se}:{ep})
     if subject_id.startswith("t2m:"):
         parts = subject_id.split(":")
-        if len(parts) >= 5:
-            parent_sid, d_hash = parts[1], parts[2].lower()
-            d_se, d_ep = int(parts[3] or 0), int(parts[4] or 0)
-            meta = app_cache.get(f"t2magnet:{d_hash}") or {}
-            proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-            host = request.headers.get("host") or "movieverse.click"
-            req_base_url = f"{proto}://{host}"
-            try:
-                async with httpx.AsyncClient(timeout=22.0) as client:
-                    r = await client.post(f"{TORRENT_BRIDGE_URL}/resolve-magnet", json={
-                        "magnet": meta.get("magnet"),
-                        "infoHash": d_hash,
-                        "season": d_se,
-                        "episode": d_ep,
-                        "isSeries": bool(d_se > 0 or d_ep > 0),
-                        "preferredLang": meta.get("language"),
-                        "quality": meta.get("quality") or "720p",
-                        "source": f"Dub ({meta.get('language', 'Torrent')})",
-                    })
-                    rdata = r.json() if r.status_code == 200 else {}
-            except Exception:
-                rdata = {}
-            dub_streams = []
-            for item in rdata.get("streams") or []:
-                ih = item.get("infoHash")
-                fi = item.get("fileIndex")
-                if not ih or fi is None:
-                    continue
-                q_str = str(item.get("quality") or "720p")
-                playback_mode = item.get("playbackMode") or ("hls_remux" if item.get("needsRemux") else "direct")
-                raw_tracks = item.get("audioTracks") or []
-                first_idx = int(raw_tracks[0]["index"]) if raw_tracks else 1
-                if playback_mode == "hls_remux":
-                    d_url = f"{req_base_url}/api/torrent/hls/{ih}/{fi}/{first_idx}/index.m3u8"
-                    fmt_str = "HLS"
-                else:
-                    d_url = f"{req_base_url}/api/torrent/stream/{ih}/{fi}"
-                    fmt_str = "MP4"
-                dub_streams.append({
-                    "source": f"Cloud P2P ({meta.get('language', 'Dub')})",
-                    "format": fmt_str,
-                    "playback_mode": playback_mode,
-                    "quality": q_str,
-                    "quality_value": 1080 if "1080" in q_str else 720,
-                    "resolution_tag": q_str,
-                    "url": d_url,
-                    "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
-                    "codec": "h264/aac",
-                    "duration_sec": int(item.get("durationSec") or 0),
-                    "verification_status": "verified",
-                    "headers": {},
+        if len(parts) < 5:
+            raise HTTPException(status_code=400, detail="Malformed t2m subject ID")
+        parent_sid, d_hash = parts[1], parts[2].lower()
+        d_se, d_ep = int(parts[3] or 0), int(parts[4] or 0)
+        # Allow caller se/ep override when switching episodes on a series
+        if se > 0 or ep > 0:
+            d_se, d_ep = se, ep
+        meta = app_cache.get(f"t2magnet:{d_hash}") or {}
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+        host = request.headers.get("host") or "movieverse.click"
+        req_base_url = f"{proto}://{host}"
+        pref_lang_val = None if meta.get("is_original") else meta.get("language")
+        try:
+            async with httpx.AsyncClient(timeout=40.0) as client:
+                r = await client.post(f"{TORRENT_BRIDGE_URL}/resolve-magnet", json={
+                    "magnet": meta.get("magnet"),
+                    "infoHash": d_hash,
+                    "season": d_se,
+                    "episode": d_ep,
+                    "isSeries": bool(meta.get("is_series") or d_se > 0 or d_ep > 0),
+                    "preferredLang": pref_lang_val,
+                    "quality": meta.get("quality") or "720p",
+                    "source": f"Dub ({meta.get('language', 'Torrent')})",
+                    "timeoutMs": 35000,
                 })
-            cached_dubs = app_cache.get(f"t2dubs_v2:{parent_sid}:{d_se}:{d_ep}") or []
-            return {
-                "subject_id": subject_id,
-                "season": d_se,
-                "episode": d_ep,
-                "count": len(dub_streams),
-                "streams": dub_streams,
-                "dubs": cached_dubs,
-                "verification_status": "verified" if dub_streams else "unavailable",
-                "reason": rdata.get("reason") or ("media_successfully_verified" if dub_streams else "requested_language_unavailable"),
-                "title": meta.get("title"),
-                "cover": None,
-                "coming_soon": False,
-                "trailer_url": None,
-                "imdb_id": meta.get("imdb_id"),
-                "fallback_servers": [],
-                "token": "",
-                "detail_path": "",
-            }
+                rdata = r.json() if r.status_code == 200 else {}
+        except Exception as exc:
+            rdata = {"ok": False, "reason": f"bridge_error:{exc}", "streams": []}
+        dub_streams = []
+        for item in rdata.get("streams") or []:
+            ih = item.get("infoHash")
+            fi = item.get("fileIndex")
+            if not ih or fi is None:
+                continue
+            q_str = str(item.get("quality") or "720p")
+            playback_mode = item.get("playbackMode") or ("hls_remux" if item.get("needsRemux") else "direct")
+            raw_tracks = item.get("audioTracks") or []
+            first_idx = item.get("primaryAudioIndex")
+            if first_idx is None:
+                first_idx = int(raw_tracks[0]["index"]) if raw_tracks else 1
+            if playback_mode == "hls_remux":
+                d_url = f"{req_base_url}/api/torrent/hls/{ih}/{fi}/{int(first_idx)}/index.m3u8"
+                fmt_str = "HLS"
+            else:
+                d_url = f"{req_base_url}/api/torrent/stream/{ih}/{fi}"
+                fmt_str = "MP4"
+            dub_streams.append({
+                "source": f"Cloud P2P ({meta.get('language', 'Dub')})",
+                "format": fmt_str,
+                "playback_mode": playback_mode,
+                "quality": q_str,
+                "quality_value": 1080 if "1080" in q_str else 720,
+                "resolution_tag": q_str,
+                "url": d_url,
+                "info_hash": str(ih).lower(),
+                "file_index": int(fi),
+                "size_mb": round((item.get("size") or 0) / (1024 * 1024), 1),
+                "codec": "h264/aac",
+                "duration_sec": int(item.get("durationSec") or 0),
+                "verification_status": "verified",
+                "headers": {},
+            })
+        cached_dubs = app_cache.get(f"t2dubs_v3:{parent_sid}:{d_se}:{d_ep}") or []
+        return {
+            "subject_id": subject_id,
+            "requested_subject_id": subject_id,
+            "resolved_subject_id": subject_id if dub_streams else None,
+            "strict_mode": True,
+            "season": d_se,
+            "episode": d_ep,
+            "count": len(dub_streams),
+            "streams": dub_streams,
+            "dubs": cached_dubs,
+            "verification_status": "verified" if dub_streams else "unavailable",
+            "reason": rdata.get("reason") or ("media_successfully_verified" if dub_streams else "requested_language_unavailable"),
+            "title": meta.get("title"),
+            "cover": None,
+            "coming_soon": False,
+            "trailer_url": None,
+            "imdb_id": meta.get("imdb_id"),
+            "fallback_servers": [],
+            "token": "",
+            "detail_path": "",
+        }
 
     response.headers["Cache-Control"] = "public, max-age=60"
 
@@ -4052,9 +4280,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             # (or at most the siblings it discovered for itself).  Look up the
             # parent's unified dubs list which was built when the original title
             # was first opened, and return that instead.
-            parent_id = app_cache.get(f"dub_parent:{subject_id}")
+            parent_id = app_cache.get(f"dub_parent_v2:{subject_id}") or app_cache.get(f"dub_parent:{subject_id}")
             if parent_id and parent_id != subject_id:
-                parent_dubs = app_cache.get(f"unified_dubs:{parent_id}") or app_cache.get(f"unified_dubs:{subject_id}")
+                parent_dubs = app_cache.get(f"unified_dubs_v2:{parent_id}") or app_cache.get(f"unified_dubs_v2:{subject_id}")
                 if parent_dubs and len(parent_dubs) > len(dubs):
                     dubs = parent_dubs
                 elif not parent_dubs:
@@ -4065,12 +4293,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     except Exception:
                         pass
 
-            if not dubs or (len(dubs) <= 1 and not app_cache.get(f"unified_dubs_done:{subject_id}")):
-                cached_unified = app_cache.get(f"unified_dubs:{subject_id}")
+            if not dubs or (len(dubs) <= 1 and not app_cache.get(f"unified_dubs_done_v2:{subject_id}")):
+                cached_unified = app_cache.get(f"unified_dubs_v2:{subject_id}")
                 if cached_unified and len(cached_unified) > len(dubs):
                     dubs = cached_unified
                 elif not details or not details.get("dubs"):
-                    cached_unified = app_cache.get(f"unified_dubs:{subject_id}")
+                    cached_unified = app_cache.get(f"unified_dubs_v2:{subject_id}")
                     if cached_unified and len(cached_unified) > len(dubs):
                         dubs = cached_unified
                     else:
@@ -4122,10 +4350,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     pass
 
         # Auto-Failover across MovieBox Audio Versions (e.g., Coolie / Drishyam -> Drishyam [Hindi])
-        # when the primary subject_id has 0 direct streams, BEFORE hitting Tier-2 Torrent Bridge.
-        resolved_subject_id = subject_id
+        # ONLY when NOT in strict version-selection mode (strict=1 forbids substituting another language).
+        strict_mode = bool(strict)
+        requested_subject_id = subject_id
+        resolved_subject_id = subject_id if streams else None
         resolved_language = None
-        if len(streams) == 0 and not is_coming_soon:
+        if len(streams) == 0 and not is_coming_soon and not strict_mode:
             if not dubs or len(dubs) <= 1:
                 try:
                     d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
@@ -4176,7 +4406,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         break
 
         # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4 + Dubs)
-        if len(streams) == 0 and title and not is_coming_soon:
+        if len(streams) == 0 and title and not is_coming_soon and not strict_mode:
             proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
             host = request.headers.get("host") or "movieverse.click"
             req_base_url = f"{proto}://{host}"
@@ -4269,8 +4499,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         return {
             "subject_id": subject_id,
+            "requested_subject_id": requested_subject_id,
             "resolved_subject_id": resolved_subject_id,
             "resolved_language": resolved_language,
+            "strict_mode": strict_mode,
+            "verification_status": "verified" if streams else "unavailable",
+            "reason": ("media_successfully_verified" if streams else ("requested_version_unavailable" if strict_mode else "no_streams_available")),
             "season": local_se,
             "episode": local_ep,
             "count": len(streams),

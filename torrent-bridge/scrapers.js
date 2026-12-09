@@ -38,10 +38,56 @@ function normalizeTitle(s) {
     .trim();
 }
 
+const RELEASE_META_RE = /\b(19\d{2}|20\d{2}|s\d{1,2}e\d{1,3}|s\d{1,2}|\d{1,2}x\d{1,3}|season\s*\d+|episode\s*\d+|2160p|1080p|720p|480p|360p|4k|uhd|hdr|webrip|web-?dl|bluray|bdrip|dvdrip|hdrip|x264|x265|h\.?264|h\.?265|hevc|avc|aac|mp3|ac3|eac3|dts|truehd|atmos|ddp?\d(?:\.\d)?|dual\s*audio|multi\s*audio|hindi|english|urdu|tamil|telugu|malayalam|spanish|french|arabic|german|russian|italian|dubbed|dub|mp4|mkv|avi)\b/i;
+
+function extractTitleHead(s) {
+  const tokens = normalizeTitle(s).split(' ').filter(Boolean);
+  const head = [];
+  for (const tok of tokens) {
+    if (RELEASE_META_RE.test(tok)) break;
+    head.push(tok);
+  }
+  return head.join(' ');
+}
+
+function extractSequelToken(s) {
+  const head = extractTitleHead(s);
+  if (!head) return '';
+  const mPart = head.match(/\b(?:part|pt|chapter|vol|volume)\s*(\d{1,2})\b/i);
+  if (mPart) return String(Number(mPart[1]));
+  const mEnd = head.match(/\b(\d{1,2})$/);
+  if (mEnd) return String(Number(mEnd[1]));
+  const romanMap = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+  const mRom = head.match(/\b(ii|iii|iv|v|vi|vii|viii|ix|x)$/i);
+  if (mRom) return romanMap[mRom[1].toLowerCase()] || '';
+  return '';
+}
+
 function isTorrentTitleMatch(torrentName, targetTitle, year) {
   const normTor = normalizeTitle(torrentName);
   const normTarget = normalizeTitle(targetTitle);
   if (!normTor || !normTarget) return false;
+
+  // Sequel number must match strictly (e.g. 'Dhamaal' != 'Dhamaal 4')
+  if (extractSequelToken(torrentName) !== extractSequelToken(targetTitle)) {
+    return false;
+  }
+
+  // Head of torrent name (before year/season/codec/language) must match target title
+  // so 'Total Dhamaal' never matches target 'Dhamaal'
+  const torHead = extractTitleHead(torrentName);
+  if (torHead && torHead !== normTarget) {
+    // Allow exact prefix only when torrentName had no clear delimiter, otherwise reject extra leading words
+    if (!torHead.startsWith(normTarget + ' ') && torHead !== normTarget) {
+      return false;
+    }
+    // Even if torHead starts with normTarget, reject if the next token is a sequel/word from a different movie
+    const remainder = torHead.slice(normTarget.length).trim();
+    if (remainder && /^\d+$/.test(remainder.split(' ')[0])) {
+      return false;
+    }
+  }
+
   const torWords = new Set(normTor.split(' '));
   const targetWords = normTarget.split(' ').filter((w) => w.length >= 2 || /^\d+$/.test(w));
   if (targetWords.length === 0) return false;
@@ -310,6 +356,7 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
 }
 
 const DUB_LANG_RULES = [
+  { language: 'English', re: /\b(english|eng)\b/i },
   { language: 'Hindi', re: /\b(hindi|hin)\b/i },
   { language: 'Urdu', re: /\b(urdu)\b/i },
   { language: 'Spanish', re: /\b(spanish|espanol|español|latino|castellano)\b/i },
@@ -317,6 +364,7 @@ const DUB_LANG_RULES = [
   { language: 'Arabic', re: /\b(arabic|ara)\b/i },
   { language: 'Tamil', re: /\b(tamil|tam)\b/i },
   { language: 'Telugu', re: /\b(telugu|tel)\b/i },
+  { language: 'Malayalam', re: /\b(malayalam|mal)\b/i },
   { language: 'German', re: /\b(german|deutsch)\b/i },
   { language: 'Russian', re: /\b(russian|rus)\b/i },
   { language: 'Italian', re: /\b(italian|ita)\b/i },
@@ -327,7 +375,7 @@ function extractHashFromMagnet(magnet) {
   return m ? m[1].toLowerCase() : null;
 }
 
-async function findDubs({ title, year, type, season, episode }) {
+async function findDubs({ title, year, type, season, episode, originalLanguage = null }) {
   const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
   const cleanTitle = String(title || '').replace(/[\[\(].*?[\]\)]/g, '').trim();
   if (!cleanTitle) return [];
@@ -338,16 +386,19 @@ async function findDubs({ title, year, type, season, episode }) {
   const seTag = isSeries ? `S${String(Number(season) || 1).padStart(2, '0')}` : '';
   const baseQuery = isSeries ? `${cleanTitle} ${epTag}` : cleanTitle;
 
-  // Query Apibay for Hindi / Dual Audio / Spanish / French / Arabic in parallel
+  // Query separate language-specific releases (NEVER generic Dual Audio)
   const queries = [
     `${baseQuery} Hindi`,
-    `${baseQuery} Dual Audio`,
+    `${baseQuery} English`,
+    `${baseQuery} Urdu`,
+    `${baseQuery} Tamil`,
+    `${baseQuery} Telugu`,
     `${baseQuery} Spanish`,
     `${baseQuery} French`,
     `${baseQuery} Arabic`,
   ];
   if (isSeries && seTag) {
-    queries.push(`${cleanTitle} ${seTag} Hindi`, `${cleanTitle} ${seTag} Dual Audio`);
+    queries.push(`${cleanTitle} ${seTag} Hindi`, `${cleanTitle} ${seTag} English`);
   }
 
   const batches = await Promise.race([
@@ -355,21 +406,23 @@ async function findDubs({ title, year, type, season, episode }) {
     new Promise((resolve) => setTimeout(() => resolve([]), 3800)),
   ]);
   const all = batches.flat();
-  const titleWords = normalizeTitle(cleanTitle).split(' ').filter((w) => w.length >= 3);
+  const origLangNorm = String(originalLanguage || '').trim().toLowerCase();
 
   const byLang = new Map();
   for (const item of all) {
     if (BAD_RELEASE_RE.test(item.title)) continue;
     if (!isSeries && item.sizeBytes > 4.5 * 1024 * 1024 * 1024) continue;
-    const normItem = normalizeTitle(item.title);
-    // Ensure torrent actually matches the requested title
-    if (titleWords.length > 0 && !titleWords.every((w) => normItem.includes(w))) continue;
+    // Strict title/sequel/year matching (no loose token subset)
+    if (!isTorrentTitleMatch(item.title, cleanTitle, isSeries ? null : year)) continue;
     if (isSeries && epTag && !new RegExp(`(?:${epTag}|${seTag}\\b)`, 'i').test(item.title)) continue;
+    // Never classify generic Dual Audio without explicit language rule match
+    if (/\bdual\s*audio\b/i.test(item.title) && !DUB_LANG_RULES.some((r) => r.re.test(item.title))) continue;
 
     const hash = extractHashFromMagnet(item.magnet);
     if (!hash) continue;
 
     for (const rule of DUB_LANG_RULES) {
+      if (origLangNorm && rule.language.toLowerCase() === origLangNorm) continue;
       if (rule.re.test(item.title)) {
         const existing = byLang.get(rule.language);
         const score = scoreTorrentName(item.title, item.seeds, true);
@@ -382,6 +435,10 @@ async function findDubs({ title, year, type, season, episode }) {
             quality: pickQualityLabel(item.title),
             seeds: item.seeds,
             score,
+            content_verified: true,
+            language_verified: false,
+            audio_decode_verified: false,
+            verification_status: 'unverified',
           });
         }
       }
@@ -391,4 +448,4 @@ async function findDubs({ title, year, type, season, episode }) {
   return Array.from(byLang.values()).sort((a, b) => b.seeds - a.seeds);
 }
 
-module.exports = { findCandidates, findDubs, isTorrentTitleMatch, scoreTorrentName, DUB_LANG_RULES };
+module.exports = { findCandidates, findDubs, isTorrentTitleMatch, scoreTorrentName, DUB_LANG_RULES, extractSequelToken };

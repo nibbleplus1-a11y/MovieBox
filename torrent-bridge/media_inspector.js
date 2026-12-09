@@ -194,7 +194,8 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
             is_forced: Boolean(disp.forced),
             is_commentary: isCommentary,
             is_audio_description: isAd,
-            verified: true,
+            verified: false,
+            audio_decode_verified: false,
           });
           audioOrdinal += 1;
         }
@@ -220,11 +221,128 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
   }));
 }
 
+function selectBestPrimaryAudioTrack(audioStreams, preferredLang = null) {
+  if (!Array.isArray(audioStreams) || audioStreams.length === 0) return null;
+  const usable = audioStreams.filter((a) => !a.is_commentary && !a.is_audio_description);
+  const pool = usable.length > 0 ? usable : audioStreams;
+  if (preferredLang) {
+    const pNorm = normalizeLangTag(preferredLang);
+    const matched = pool.find((a) => (
+      (pNorm.name && a.language_name && a.language_name.toLowerCase() === pNorm.name.toLowerCase()) ||
+      (pNorm.code && a.language_code && a.language_code.toLowerCase() === pNorm.code.toLowerCase())
+    ));
+    if (matched) return matched;
+  }
+  const def = pool.find((a) => a.is_default);
+  return def || pool[0];
+}
+
+function _runFfmpegAudioSample(inputTarget, audioStreamIndex, seekSec, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
+    const args = ['-v', 'error'];
+    if (seekSec > 0) {
+      args.push('-ss', String(seekSec.toFixed(2)));
+    }
+    args.push(
+      '-i', inputTarget,
+      '-map', `0:${audioStreamIndex}`,
+      '-vn', '-sn', '-dn',
+      '-t', '0.8',
+      '-f', 's16le',
+      '-ac', '1',
+      '-ar', '16000',
+      'pipe:1'
+    );
+
+    const ff = spawn('ffmpeg', args);
+    const timer = setTimeout(() => {
+      try { ff.kill('SIGKILL'); } catch {}
+      finish({ ok: false, decodedBytes: 0, reason: 'audio_decode_timeout' });
+    }, timeoutMs);
+
+    let decodedBytes = 0;
+    let stderr = '';
+    ff.stdout.on('data', (chunk) => {
+      decodedBytes += chunk.length;
+    });
+    ff.stderr.on('data', (d) => { stderr += d.toString(); });
+    ff.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ ok: false, decodedBytes: 0, reason: `ffmpeg_spawn_error:${err.message}` });
+    });
+    ff.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && decodedBytes > 0) {
+        finish({ ok: true, decodedBytes, reason: 'audio_decode_verified' });
+      } else {
+        finish({ ok: false, decodedBytes, reason: 'audio_decode_failed', detail: stderr.slice(0, 200) });
+      }
+    });
+  });
+}
+
+async function verifyAudioDecode(fileOrPath, inspection, { preferredLang = null, timeoutMs = 9000 } = {}) {
+  const streams = inspection?.audioStreams || [];
+  if (streams.length === 0) {
+    return { audio_decode_verified: false, reason: 'audio_missing', selectedTrack: null, decodedBytes: 0 };
+  }
+
+  // Order candidate tracks: preferred usable -> default usable -> remaining usable -> fallback all
+  const primary = selectBestPrimaryAudioTrack(streams, preferredLang);
+  const usable = streams.filter((a) => !a.is_commentary && !a.is_audio_description);
+  const ordered = [];
+  if (primary) ordered.push(primary);
+  for (const t of (usable.length > 0 ? usable : streams)) {
+    if (!ordered.some((x) => x.index === t.index)) ordered.push(t);
+  }
+
+  const dur = Number(inspection?.duration || 0);
+  const samplePositions = dur > 6 ? [0, Math.round(dur * 0.25 * 10) / 10] : [0];
+
+  return withRangeUrl(fileOrPath, async (inputTarget) => {
+    for (const track of ordered) {
+      let allPosOk = true;
+      let totalBytes = 0;
+      for (const pos of samplePositions) {
+        const res = await _runFfmpegAudioSample(inputTarget, track.index, pos, timeoutMs);
+        if (!res.ok) {
+          allPosOk = false;
+          break;
+        }
+        totalBytes += res.decodedBytes;
+      }
+      if (allPosOk && totalBytes > 0) {
+        track.audio_decode_verified = true;
+        track.verified = true;
+        return {
+          audio_decode_verified: true,
+          reason: 'audio_decode_verified',
+          selectedTrack: track,
+          decodedBytes: totalBytes,
+        };
+      }
+    }
+    return {
+      audio_decode_verified: false,
+      reason: 'audio_decode_failed',
+      selectedTrack: null,
+      decodedBytes: 0,
+    };
+  });
+}
+
 /**
  * Validates an FFprobe inspection against playback requirements.
  * Returns { valid: boolean, reason: string, playbackMode: 'direct'|'hls_remux'|null }
  */
-function validateAndClassify(inspection, { requireAudio = true } = {}) {
+function validateAndClassify(inspection, { requireAudio = true, primaryTrack = null } = {}) {
   if (!inspection || !inspection.verified) {
     return { valid: false, reason: inspection?.reason || 'ffprobe_failure', playbackMode: null };
   }
@@ -243,28 +361,93 @@ function validateAndClassify(inspection, { requireAudio = true } = {}) {
   const isBrowserSafeVideo = BROWSER_SAFE_VIDEO_CODECS.has(inspection.video.codec_name);
 
   if (!isBrowserSafeVideo && inspection.video.codec_name !== 'hevc' && inspection.video.codec_name !== 'h265') {
-    // Still convertible only if h264/hevc; exotic codecs without conversion path are rejected
     if (!['mpeg4', 'vp9', 'av1'].includes(inspection.video.codec_name)) {
       return { valid: false, reason: 'unsupported_codec', playbackMode: null };
     }
   }
 
   const audioCount = inspection.audioStreams.length;
-  const firstAudio = inspection.audioStreams[0];
-  const firstAudioSafe = firstAudio && BROWSER_SAFE_AUDIO_CODECS.has(firstAudio.codec_name);
+  const chosenAudio = primaryTrack || selectBestPrimaryAudioTrack(inspection.audioStreams);
+  const chosenAudioSafe = chosenAudio && BROWSER_SAFE_AUDIO_CODECS.has(chosenAudio.codec_name);
 
-  // Direct Range playback ONLY when single-track (or browser-safe MP4/WebM) with H264 + AAC/MP3
-  if (isBrowserSafeContainer && isBrowserSafeVideo && firstAudioSafe && audioCount === 1) {
+  // Direct Range playback ONLY when single-track browser-safe MP4/WebM with H264 + AAC/MP3
+  if (isBrowserSafeContainer && isBrowserSafeVideo && chosenAudioSafe && audioCount === 1) {
     return { valid: true, reason: 'media_successfully_verified', playbackMode: 'direct' };
   }
 
-  // Multi-audio tracks, MKV container, or AC3/EAC3/DTS -> seekable HLS with track mapping + AAC audio
+  // Multi-audio internal tracks, MKV container, or AC3/EAC3/DTS -> seekable HLS mapping primary track + AAC
   return { valid: true, reason: 'media_successfully_verified', playbackMode: 'hls_remux' };
+}
+
+async function inspectAndVerifyMedia(fileOrPath, {
+  requireAudio = true,
+  verifyDecode = true,
+  preferredLang = null,
+  probeTimeoutMs = 8000,
+  decodeTimeoutMs = 9000,
+} = {}) {
+  return withRangeUrl(fileOrPath, async (inputTarget) => {
+    const inspection = await inspectMedia(inputTarget, probeTimeoutMs);
+    const prelim = validateAndClassify(inspection, { requireAudio });
+    if (!prelim.valid) {
+      return {
+        ok: false,
+        reason: prelim.reason,
+        playbackMode: null,
+        inspection,
+        primaryAudioTrack: null,
+        checks: {
+          video_verified: Boolean(inspection?.video?.codec_name),
+          audio_present: Boolean(inspection?.audioStreams?.length),
+          audio_decode_verified: false,
+        },
+      };
+    }
+
+    let primaryAudioTrack = selectBestPrimaryAudioTrack(inspection.audioStreams, preferredLang);
+    let audioDecodeOk = !requireAudio;
+    if (requireAudio && verifyDecode) {
+      const dec = await verifyAudioDecode(inputTarget, inspection, { preferredLang, timeoutMs: decodeTimeoutMs });
+      if (!dec.audio_decode_verified || !dec.selectedTrack) {
+        return {
+          ok: false,
+          reason: dec.reason || 'audio_decode_failed',
+          playbackMode: null,
+          inspection,
+          primaryAudioTrack: null,
+          checks: {
+            video_verified: true,
+            audio_present: true,
+            audio_decode_verified: false,
+          },
+        };
+      }
+      primaryAudioTrack = dec.selectedTrack;
+      audioDecodeOk = true;
+    }
+
+    const finalCheck = validateAndClassify(inspection, { requireAudio, primaryTrack: primaryAudioTrack });
+    return {
+      ok: finalCheck.valid,
+      reason: finalCheck.reason,
+      playbackMode: finalCheck.playbackMode,
+      inspection,
+      primaryAudioTrack,
+      checks: {
+        video_verified: true,
+        audio_present: Boolean(inspection.audioStreams.length),
+        audio_decode_verified: audioDecodeOk,
+      },
+    };
+  });
 }
 
 module.exports = {
   inspectMedia,
   validateAndClassify,
+  verifyAudioDecode,
+  inspectAndVerifyMedia,
+  selectBestPrimaryAudioTrack,
   withRangeUrl,
   normalizeLangTag,
   BROWSER_SAFE_AUDIO_CODECS,

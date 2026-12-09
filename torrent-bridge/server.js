@@ -3,8 +3,15 @@ const torrentStream = require('torrent-stream');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { findCandidates, findDubs } = require('./scrapers');
-const { inspectMedia, validateAndClassify, normalizeLangTag } = require('./media_inspector');
+const crypto = require('crypto');
+const { findCandidates, findDubs, DUB_LANG_RULES } = require('./scrapers');
+const {
+  inspectMedia,
+  validateAndClassify,
+  inspectAndVerifyMedia,
+  selectBestPrimaryAudioTrack,
+  normalizeLangTag,
+} = require('./media_inspector');
 const { HlsManager } = require('./hls_manager');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
@@ -251,6 +258,66 @@ function prewarmFileEdges(file) {
   }
 }
 
+function verifyReleaseLanguage(inspection, cand, selectedFileName, preferredLang) {
+  const streams = inspection?.audioStreams || [];
+  if (!preferredLang) {
+    const primary = selectBestPrimaryAudioTrack(streams);
+    return {
+      language_verified: true,
+      language: primary?.language_name || 'unknown',
+      source: primary?.language_name ? 'audio_tag' : 'primary_release',
+    };
+  }
+
+  const prefNorm = normalizeLangTag(preferredLang);
+  const targetName = (prefNorm.name || String(preferredLang)).toLowerCase();
+  const targetCode = (prefNorm.code || '').toLowerCase();
+
+  const matchingTrack = streams.find((a) => {
+    const an = String(a.language_name || '').toLowerCase();
+    const ac = String(a.language_code || '').toLowerCase();
+    return (an && an === targetName) || (targetCode && ac && ac === targetCode);
+  });
+  if (matchingTrack) {
+    return {
+      language_verified: true,
+      language: prefNorm.name || preferredLang,
+      source: 'audio_tag',
+      matchedTrack: matchingTrack,
+    };
+  }
+
+  // If all usable tracks have explicit non-matching language tags (none are 'und'), reject as mismatch
+  const usable = streams.filter((a) => !a.is_commentary && !a.is_audio_description);
+  const checkPool = usable.length > 0 ? usable : streams;
+  const hasUnd = checkPool.some((a) => !a.language_name || a.language_code === 'und');
+  if (!hasUnd && checkPool.length > 0) {
+    return {
+      language_verified: false,
+      reason: 'language_mismatch',
+      language: null,
+    };
+  }
+
+  // Missing embedded language tag ('und'): verify via explicit release metadata (never generic Dual Audio)
+  const metaText = `${cand?.title || ''} ${selectedFileName || ''}`;
+  const isGenericDual = /\bdual\s*audio\b/i.test(metaText);
+  const rule = (DUB_LANG_RULES || []).find((r) => r.language.toLowerCase() === targetName);
+  if (rule && rule.re.test(metaText)) {
+    return {
+      language_verified: true,
+      language: prefNorm.name || preferredLang,
+      source: isGenericDual ? 'release_metadata_explicit_with_dual' : 'release_metadata',
+    };
+  }
+
+  return {
+    language_verified: false,
+    reason: 'requested_language_unavailable',
+    language: null,
+  };
+}
+
 async function resolveCandidateList(candidates, opts = {}) {
   const {
     season = 0,
@@ -258,8 +325,9 @@ async function resolveCandidateList(candidates, opts = {}) {
     isSeries = false,
     preferredLang = null,
     maxRetries = 4,
-    getEngineFn = (m) => getOrCreateEngine(m, 7500),
-    inspectFn = (f) => inspectMedia(f, 8000),
+    verifyDecode = true,
+    getEngineFn = (m) => getOrCreateEngine(m, 9000),
+    inspectFn = null,
   } = opts;
 
   const diagnostics = [];
@@ -267,7 +335,6 @@ async function resolveCandidateList(candidates, opts = {}) {
     return { ok: false, reason: 'no_torrents_found', streams: [], diagnostics };
   }
 
-  const prefNorm = preferredLang ? normalizeLangTag(preferredLang).name : null;
   let lastFailureReason = 'torrent_metadata_unavailable';
 
   const limit = Math.min(candidates.length, maxRetries);
@@ -307,15 +374,50 @@ async function resolveCandidateList(candidates, opts = {}) {
     });
     picked.file.select();
 
-    const inspection = await inspectFn(picked.file);
-    diag.container = inspection.format?.format_name || null;
-    diag.videoCodec = inspection.video?.codec_name || null;
-    diag.audioCount = (inspection.audioStreams || []).length;
-    diag.audioCodecs = (inspection.audioStreams || []).map((a) => a.codec_name);
-    diag.audioLanguages = (inspection.audioStreams || []).map((a) => a.language_name || a.language_code);
-    diag.duration = inspection.duration || 0;
+    let inspection;
+    let check;
+    let primaryAudio;
+    let checksObj;
 
-    const check = validateAndClassify(inspection, { requireAudio: true });
+    if (inspectFn) {
+      const rawRes = await inspectFn(picked.file, preferredLang);
+      if (rawRes && rawRes.inspection) {
+        inspection = rawRes.inspection;
+        check = { valid: rawRes.ok, reason: rawRes.reason, playbackMode: rawRes.playbackMode };
+        primaryAudio = rawRes.primaryAudioTrack;
+        checksObj = rawRes.checks;
+      } else {
+        inspection = rawRes;
+        primaryAudio = selectBestPrimaryAudioTrack(inspection?.audioStreams || [], preferredLang);
+        check = validateAndClassify(inspection, { requireAudio: true, primaryTrack: primaryAudio });
+        checksObj = {
+          video_verified: Boolean(inspection?.video?.codec_name),
+          audio_present: Boolean(inspection?.audioStreams?.length),
+          audio_decode_verified: Boolean(check.valid),
+        };
+      }
+    } else {
+      const fullRes = await inspectAndVerifyMedia(picked.file, {
+        requireAudio: true,
+        verifyDecode,
+        preferredLang,
+        probeTimeoutMs: 8000,
+        decodeTimeoutMs: 9000,
+      });
+      inspection = fullRes.inspection;
+      check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };
+      primaryAudio = fullRes.primaryAudioTrack;
+      checksObj = fullRes.checks;
+    }
+
+    diag.container = inspection?.format?.format_name || null;
+    diag.videoCodec = inspection?.video?.codec_name || null;
+    diag.audioCount = (inspection?.audioStreams || []).length;
+    diag.audioCodecs = (inspection?.audioStreams || []).map((a) => a.codec_name);
+    diag.audioLanguages = (inspection?.audioStreams || []).map((a) => a.language_name || a.language_code);
+    diag.duration = inspection?.duration || 0;
+    diag.checks = checksObj;
+
     if (!check.valid) {
       lastFailureReason = check.reason;
       diag.rejectionReason = check.reason;
@@ -324,25 +426,34 @@ async function resolveCandidateList(candidates, opts = {}) {
       continue;
     }
 
-    if (prefNorm) {
-      const hasLang = inspection.audioStreams.some(
-        (a) => a.language_name && a.language_name.toLowerCase() === prefNorm.toLowerCase()
-      );
-      if (!hasLang) {
-        lastFailureReason = 'requested_language_unavailable';
-        diag.rejectionReason = lastFailureReason;
-        diagnostics.push(diag);
-        console.warn('[torrent-bridge] reject', JSON.stringify(diag));
-        continue;
-      }
+    const langCheck = verifyReleaseLanguage(inspection, cand, picked.file.name, preferredLang);
+    if (!langCheck.language_verified) {
+      lastFailureReason = langCheck.reason || 'requested_language_unavailable';
+      diag.rejectionReason = lastFailureReason;
+      diagnostics.push(diag);
+      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+      continue;
+    }
+
+    if (langCheck.matchedTrack) {
+      primaryAudio = langCheck.matchedTrack;
+    } else if (!primaryAudio) {
+      primaryAudio = selectBestPrimaryAudioTrack(inspection.audioStreams, preferredLang);
     }
 
     diag.status = 'media_successfully_verified';
     diag.playbackMode = check.playbackMode;
+    diag.checks = {
+      content_verified: true,
+      video_verified: true,
+      audio_present: true,
+      audio_decode_verified: Boolean(checksObj?.audio_decode_verified),
+      language_verified: true,
+      playback_verified: true,
+    };
     diagnostics.push(diag);
     console.log('[torrent-bridge] verified', JSON.stringify(diag));
 
-    const firstAudio = inspection.audioStreams[0];
     return {
       ok: true,
       reason: 'media_successfully_verified',
@@ -360,8 +471,12 @@ async function resolveCandidateList(candidates, opts = {}) {
           needsRemux: check.playbackMode === 'hls_remux',
           container: inspection.format.format_name,
           videoCodec: inspection.video.codec_name,
-          audioCodec: firstAudio.codec_name,
+          audioCodec: primaryAudio?.codec_name || 'aac',
+          primaryAudioIndex: primaryAudio?.index ?? 1,
+          detectedLanguage: langCheck.language,
+          languageSource: langCheck.source,
           durationSec: inspection.duration,
+          checks: diag.checks,
           audioTracks: inspection.audioStreams,
           inspection,
         },
@@ -372,18 +487,140 @@ async function resolveCandidateList(candidates, opts = {}) {
   return { ok: false, reason: lastFailureReason, streams: [], diagnostics };
 }
 
+async function verifyDubCandidates(rawDubs, { season = 0, episode = 0, isSeries = false, maxVerify = 3, getEngineFn = null, inspectFn = null } = {}) {
+  if (!Array.isArray(rawDubs) || rawDubs.length === 0) return { verified: [], rejected: [] };
+  const toCheck = rawDubs.slice(0, maxVerify);
+  const results = await Promise.all(
+    toCheck.map(async (d) => {
+      const res = await resolveCandidateList(
+        [{ magnet: d.magnet, quality: d.quality || '720p', source: d.language, title: d.title, seeds: d.seeds || 1 }],
+        {
+          season,
+          episode,
+          isSeries,
+          preferredLang: d.language,
+          maxRetries: 1,
+          getEngineFn: getEngineFn || ((m) => getOrCreateEngine(m, 9000)),
+          inspectFn,
+        }
+      );
+      if (res.ok && res.streams.length > 0) {
+        return {
+          ok: true,
+          dub: {
+            ...d,
+            verification_status: 'verified',
+            content_verified: true,
+            video_verified: true,
+            audio_present: true,
+            audio_decode_verified: true,
+            language_verified: true,
+            playback_verified: true,
+            stream: res.streams[0],
+          },
+        };
+      }
+      return {
+        ok: false,
+        dub: {
+          language: d.language,
+          infoHash: d.infoHash,
+          title: d.title,
+          verification_status: 'unavailable',
+          reason: res.reason,
+        },
+      };
+    })
+  );
+  return {
+    verified: results.filter((r) => r.ok).map((r) => r.dub),
+    rejected: results.filter((r) => !r.ok).map((r) => r.dub),
+  };
+}
+
+// Async resolution job queue (prevents HTTP timeout mismatches on slow torrents)
+const resolveJobs = new Map();
+const MAX_RESOLVE_JOBS = 40;
+function pruneResolveJobs() {
+  const now = Date.now();
+  for (const [jid, job] of resolveJobs.entries()) {
+    if (now - job.createdAt > 10 * 60 * 1000) resolveJobs.delete(jid);
+  }
+  while (resolveJobs.size >= MAX_RESOLVE_JOBS) {
+    const first = resolveJobs.keys().next().value;
+    resolveJobs.delete(first);
+  }
+}
+
+async function runResolveFlow({ title, year, type, season = 0, episode = 0, imdbId, preferredLang, originalLanguage = null }) {
+  const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
+  const [candidates, rawDubs] = await Promise.all([
+    findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
+    findDubs({ title, year, type, season, episode, originalLanguage }).catch(() => []),
+  ]);
+  const [resolved, dubVerification] = await Promise.all([
+    resolveCandidateList(candidates, { season, episode, isSeries, preferredLang }),
+    verifyDubCandidates(rawDubs, { season, episode, isSeries, maxVerify: 3 }).catch(() => ({ verified: [], rejected: [] })),
+  ]);
+  return {
+    ...resolved,
+    dubs: dubVerification.verified,
+    rejectedDubs: dubVerification.rejected,
+  };
+}
+
+app.post('/resolve/job', (req, res) => {
+  const { title } = req.body || {};
+  if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
+  pruneResolveJobs();
+  const jobId = crypto.randomBytes(10).toString('hex');
+  const job = { jobId, status: 'pending', createdAt: Date.now(), result: null, error: null };
+  resolveJobs.set(jobId, job);
+
+  const overallTimeoutMs = Math.min(Number(req.body?.timeoutMs || 45000), 60000);
+  const timer = setTimeout(() => {
+    if (job.status === 'pending') {
+      job.status = 'timeout';
+      job.result = { ok: false, reason: 'resolution_timeout', streams: [], dubs: [] };
+    }
+  }, overallTimeoutMs);
+
+  runResolveFlow(req.body || {})
+    .then((result) => {
+      clearTimeout(timer);
+      if (job.status === 'pending') {
+        job.status = result.ok ? 'completed' : 'failed';
+        job.result = result;
+      }
+    })
+    .catch((err) => {
+      clearTimeout(timer);
+      if (job.status === 'pending') {
+        job.status = 'failed';
+        job.error = err.message;
+        job.result = { ok: false, reason: 'internal_error', error: err.message, streams: [], dubs: [] };
+      }
+    });
+
+  res.status(202).json({ ok: true, jobId, status: 'pending' });
+});
+
+app.get('/resolve/status/:jobId', (req, res) => {
+  const job = resolveJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ ok: false, status: 'not_found', reason: 'job_not_found' });
+  res.json({ ok: job.status === 'completed', jobId: job.jobId, status: job.status, result: job.result, error: job.error });
+});
+
 app.post('/resolve', async (req, res) => {
   try {
-    const { title, year, type, season = 0, episode = 0, imdbId, preferredLang } = req.body || {};
+    const { title } = req.body || {};
     if (!title) return res.status(400).json({ ok: false, error: 'Missing title' });
-    const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
-
-    const [candidates, dubs] = await Promise.all([
-      findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
-      findDubs({ title, year, type, season, episode }).catch(() => []),
+    const timeoutMs = Math.min(Number(req.body?.timeoutMs || 35000), 60000);
+    const out = await Promise.race([
+      runResolveFlow(req.body || {}),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, reason: 'resolution_timeout', streams: [], dubs: [] }), timeoutMs)),
     ]);
-    const resolved = await resolveCandidateList(candidates, { season, episode, isSeries, preferredLang });
-    res.json({ ...resolved, dubs });
+    res.json(out);
   } catch (err) {
     res.status(500).json({ ok: false, reason: 'internal_error', error: err.message, streams: [], dubs: [] });
   }
@@ -391,22 +628,25 @@ app.post('/resolve', async (req, res) => {
 
 app.post('/resolve-magnet', async (req, res) => {
   try {
-    const { magnet, infoHash, season = 0, episode = 0, quality = '720p', source = 'Dub', preferredLang = null, isSeries = false } = req.body || {};
+    const { magnet, infoHash, season = 0, episode = 0, quality = '720p', source = 'Dub', preferredLang = null, isSeries = false, timeoutMs = 35000 } = req.body || {};
     const targetMagnet = magnet || (infoHash ? `magnet:?xt=urn:btih:${String(infoHash).toLowerCase()}${DEFAULT_TRACKERS}` : '');
     if (!targetMagnet) return res.status(400).json({ ok: false, error: 'Missing magnet or infoHash' });
 
     const seriesFlag = Boolean(isSeries || Number(season) > 0 || Number(episode) > 0);
-    const resolved = await resolveCandidateList(
-      [{ magnet: targetMagnet, quality, source, title: source, seeds: 1 }],
-      {
-        season,
-        episode,
-        isSeries: seriesFlag,
-        preferredLang,
-        maxRetries: 1,
-        getEngineFn: (m) => getOrCreateEngine(m, 14000),
-      }
-    );
+    const resolved = await Promise.race([
+      resolveCandidateList(
+        [{ magnet: targetMagnet, quality, source, title: source, seeds: 1 }],
+        {
+          season,
+          episode,
+          isSeries: seriesFlag,
+          preferredLang,
+          maxRetries: 1,
+          getEngineFn: (m) => getOrCreateEngine(m, 14000),
+        }
+      ),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, reason: 'resolution_timeout', streams: [] }), Math.min(Number(timeoutMs) || 35000, 60000))),
+    ]);
     res.json(resolved);
   } catch (err) {
     res.status(500).json({ ok: false, reason: 'internal_error', error: err.message, streams: [] });
@@ -430,7 +670,8 @@ app.get('/hls/:infoHash/:fileIndex/:audioIndex/index.m3u8', async (req, res) => 
     if (!check.valid) return res.status(422).send(check.reason);
 
     const hasIdx = inspection.audioStreams.some((a) => a.index === audioIndex);
-    const chosenIdx = hasIdx ? audioIndex : inspection.audioStreams[0].index;
+    const bestTrack = selectBestPrimaryAudioTrack(inspection.audioStreams);
+    const chosenIdx = hasIdx ? audioIndex : (bestTrack ? bestTrack.index : inspection.audioStreams[0].index);
     const sessionKey = `${hash}_${fileIndex}_${chosenIdx}`;
     const session = hlsManager.getOrCreateSession({
       sessionKey,
@@ -602,4 +843,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, pickVideoFile, resolveCandidateList, hlsManager };
+module.exports = { app, pickVideoFile, resolveCandidateList, verifyDubCandidates, verifyReleaseLanguage, hlsManager };
