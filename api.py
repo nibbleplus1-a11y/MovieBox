@@ -3250,7 +3250,7 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
     if not q_clean:
         return []
     safe_limit = min(max(1, int(limit or 20)), 20)
-    cache_key = f"search_v2:{q_clean}:{page}"
+    cache_key = f"search_v3:{q_clean}:{page}"
     if not force_refresh:
         cached = app_cache.get(cache_key)
         if isinstance(cached, list) and cached:
@@ -3285,9 +3285,29 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
         bn = _base_norm(t)
         return difflib.SequenceMatcher(None, q_clean, bn).ratio() if bn else 0.0
 
-    # Typo recovery against cached catalog titles + Cinemeta when no strong hit exists
-    has_strong_hit = any(_base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.80 for r in results)
+    q_seq = _extract_sequel_token(q_clean)
+
+    def _is_strong_hit(r: Dict[str, Any]) -> bool:
+        t = r.get("title") or ""
+        if q_seq and _extract_sequel_token(t) != q_seq:
+            return False
+        bn = _base_norm(t)
+        return bn == q_clean or _sim(t) >= 0.85
+
+    # Typo recovery & missing sequel recovery when no strong sequel-matched hit exists
+    has_strong_hit = any(_is_strong_hit(r) for r in results)
     if not has_strong_hit:
+        # Try page 2 or explicit Hindi-tagged search if sequel query didn't surface on page 1
+        if q_seq and "hindi" not in q_clean:
+            try:
+                extra_hits = engine.search(f"{q_clean} hindi", page=1, per_page=20, client_ip=client_ip)
+                for r in extra_hits:
+                    if not _is_music_junk(r) and not is_adult_content(r):
+                        if r.get("cover"):
+                            r["cover"] = normalize_cover(r["cover"])
+                        results.append(r)
+            except Exception:
+                pass
         best_typo_match = None
         best_typo_score = 0.68
         try:
@@ -3299,6 +3319,8 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
                         pool.extend(v)
             for c in pool:
                 ct = c.get("title") or ""
+                if q_seq and _extract_sequel_token(ct) != q_seq:
+                    continue
                 sc = _sim(ct)
                 if sc > best_typo_score:
                     best_typo_score = sc
@@ -3316,7 +3338,7 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
             except Exception:
                 pass
 
-    has_strong_hit = any(_base_norm(r.get("title")) == q_clean or _sim(r.get("title")) >= 0.80 for r in results)
+    has_strong_hit = any(_is_strong_hit(r) for r in results)
     cm_results = _search_cinemeta_fallback(q, 20) if (not results or not has_strong_hit) else []
 
     seen_titles = set()
@@ -4393,6 +4415,32 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         resolved_language = str(d.get("lang_name") or d.get("language") or "Alternate Audio").strip()
                         app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=3600)
                         break
+
+        # If subject_id is a Cinemeta IMDb ID (tt...) and has 0 direct streams, try matching a real MovieBox subject by title first
+        if len(streams) == 0 and subject_id.startswith("tt") and title and not is_coming_soon and not strict_mode:
+            try:
+                mb_hits = await loop.run_in_executor(
+                    _bg_executor,
+                    lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
+                )
+                for h in (mb_hits or []):
+                    h_sid = str(h.get("subject_id") or "")
+                    if not h_sid or h_sid.startswith("tt"):
+                        continue
+                    if not _is_sibling_title_match(title, h.get("title") or ""):
+                        continue
+                    h_streams = await loop.run_in_executor(
+                        _bg_executor,
+                        lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
+                            sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
+                        )
+                    )
+                    if h_streams:
+                        streams = h_streams
+                        resolved_subject_id = h_sid
+                        break
+            except Exception:
+                pass
 
         # Tier-2 Unified Fallback: if MovieBox returned 0 streams, try local torrent-bridge (YTS / 1337x -> HTTP MP4 + Dubs)
         if len(streams) == 0 and title and not is_coming_soon and not strict_mode:

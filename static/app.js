@@ -3401,6 +3401,11 @@ async function quickPlay(subjectId, title, startTime = 0) {
                 if (loadingState) loadingState.style.display = 'none';
                 ensurePlaybackStarted(startTime);
             });
+        } else if (streamData && streamData.coming_soon) {
+            if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip failed"><span class="chip-dot"></span>Coming Soon</span>';
+            if (loadingState) loadingState.style.display = 'none';
+            if (errorState) errorState.style.display = 'flex';
+            showToast(`"${title}" is Coming Soon (not released yet).`, 'warning');
         } else {
             // No verified S1 (MovieBox or Tier-2) stream available — do NOT fall back to VidSrc/MultiEmbed iframes
             if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip failed"><span class="chip-dot"></span>S1 Unavailable</span>';
