@@ -146,7 +146,7 @@ function getOrCreateEngine(magnet, timeoutMs = 8000) {
     fs.mkdirSync(tmpPath, { recursive: true });
 
     const engine = torrentStream(magnet, {
-      connections: 22,
+      connections: 40,
       uploads: 0,
       tmp: CACHE_DIR,
       path: tmpPath,
@@ -326,7 +326,7 @@ async function resolveCandidateList(candidates, opts = {}) {
     preferredLang = null,
     maxRetries = 4,
     verifyDecode = true,
-    getEngineFn = (m) => getOrCreateEngine(m, 9000),
+    getEngineFn = (m) => getOrCreateEngine(m, 11000),
     inspectFn = null,
   } = opts;
 
@@ -375,38 +375,39 @@ async function resolveCandidateList(candidates, opts = {}) {
     rec.engine.files.forEach((f, idx) => {
       if (idx !== picked.idx) f.deselect();
     });
-    picked.file.select();
+      picked.file.select();
+      prewarmFileEdges(picked.file);
 
-    let inspection;
-    let check;
-    let primaryAudio;
-    let checksObj;
+      let inspection;
+      let check;
+      let primaryAudio;
+      let checksObj;
 
-    if (inspectFn) {
-      const rawRes = await inspectFn(picked.file, preferredLang);
-      if (rawRes && rawRes.inspection) {
-        inspection = rawRes.inspection;
-        check = { valid: rawRes.ok, reason: rawRes.reason, playbackMode: rawRes.playbackMode };
-        primaryAudio = rawRes.primaryAudioTrack;
-        checksObj = rawRes.checks;
+      if (inspectFn) {
+        const rawRes = await inspectFn(picked.file, preferredLang);
+        if (rawRes && rawRes.inspection) {
+          inspection = rawRes.inspection;
+          check = { valid: rawRes.ok, reason: rawRes.reason, playbackMode: rawRes.playbackMode };
+          primaryAudio = rawRes.primaryAudioTrack;
+          checksObj = rawRes.checks;
+        } else {
+          inspection = rawRes;
+          primaryAudio = selectBestPrimaryAudioTrack(inspection?.audioStreams || [], preferredLang);
+          check = validateAndClassify(inspection, { requireAudio: true, primaryTrack: primaryAudio });
+          checksObj = {
+            video_verified: Boolean(inspection?.video?.codec_name),
+            audio_present: Boolean(inspection?.audioStreams?.length),
+            audio_decode_verified: Boolean(check.valid),
+          };
+        }
       } else {
-        inspection = rawRes;
-        primaryAudio = selectBestPrimaryAudioTrack(inspection?.audioStreams || [], preferredLang);
-        check = validateAndClassify(inspection, { requireAudio: true, primaryTrack: primaryAudio });
-        checksObj = {
-          video_verified: Boolean(inspection?.video?.codec_name),
-          audio_present: Boolean(inspection?.audioStreams?.length),
-          audio_decode_verified: Boolean(check.valid),
-        };
-      }
-    } else {
-      const fullRes = await inspectAndVerifyMedia(picked.file, {
-        requireAudio: true,
-        verifyDecode,
-        preferredLang,
-        probeTimeoutMs: 8000,
-        decodeTimeoutMs: 9000,
-      });
+        const fullRes = await inspectAndVerifyMedia(picked.file, {
+          requireAudio: true,
+          verifyDecode,
+          preferredLang,
+          probeTimeoutMs: 28000,
+          decodeTimeoutMs: 12000,
+        });
       inspection = fullRes.inspection;
       check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };
       primaryAudio = fullRes.primaryAudioTrack;
@@ -589,6 +590,28 @@ async function runResolveFlow({ title, year, type, season = 0, episode = 0, imdb
     rejectedDubs: [],
   };
 }
+
+app.get('/dubs', async (req, res) => {
+  const { title = '', year = '', type = 'movie', season = 0, episode = 0, originalLanguage = '' } = req.query || {};
+  if (!title) return res.json({ ok: false, dubs: [] });
+  const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
+  const dubKey = `${String(title).toLowerCase().trim()}:${year || ''}:${isSeries ? season : 0}:${isSeries ? episode : 0}`;
+  const cachedEntry = verifiedDubsCache.get(dubKey);
+  if (cachedEntry && (Date.now() - cachedEntry.ts < 30 * 60 * 1000)) {
+    return res.json({ ok: true, dubs: cachedEntry.verified || [] });
+  }
+  try {
+    const rawDubs = await findDubs({ title, year, type, season: Number(season) || 0, episode: Number(episode) || 0, originalLanguage: originalLanguage || null });
+    const dubVerification = await Promise.race([
+      verifyDubCandidates(rawDubs, { season: Number(season) || 0, episode: Number(episode) || 0, isSeries, maxVerify: 2 }),
+      new Promise((resolve) => setTimeout(() => resolve({ verified: [], rejected: [] }), 15000)),
+    ]);
+    verifiedDubsCache.set(dubKey, { ts: Date.now(), ...dubVerification });
+    res.json({ ok: true, dubs: dubVerification.verified || [] });
+  } catch {
+    res.json({ ok: false, dubs: [] });
+  }
+});
 
 app.post('/resolve/job', (req, res) => {
   const { title } = req.body || {};

@@ -53,7 +53,7 @@ function withRangeUrl(fileOrPath, fn) {
       if (range) {
         const m = range.replace(/bytes=/, '').split('-');
         const start = parseInt(m[0], 10) || 0;
-        const end = m[1] ? Math.min(parseInt(m[1], 10), total - 1) : Math.min(start + 1024 * 1024 - 1, total - 1);
+        const end = m[1] ? Math.min(parseInt(m[1], 10), total - 1) : (total - 1);
         if (start >= total || end < start) {
           res.writeHead(416, { 'Content-Range': `bytes */${total}` });
           return res.end();
@@ -114,8 +114,8 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
-      '-analyzeduration', '2000000',
-      '-probesize', '2000000',
+      '-analyzeduration', '500000',
+      '-probesize', '262144',
       inputTarget,
     ]);
 

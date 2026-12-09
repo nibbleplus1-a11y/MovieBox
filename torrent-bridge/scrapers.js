@@ -17,7 +17,10 @@ const TRACKERS = [
   'udp://tracker.torrent.eu.org:451/announce',
   'udp://p4p.net:6969/announce',
   'udp://exodus.desync.com:6969/announce',
+  'udp://tracker.tiny-vps.com:6969/announce',
+  'udp://tracker.moeking.me:6969/announce',
   'http://tracker.openbittorrent.com:80/announce',
+  'http://tracker.opentrackr.org:1337/announce',
 ]
   .map((t) => `&tr=${encodeURIComponent(t)}`)
   .join('');
@@ -295,20 +298,30 @@ async function findCandidates({ title, year, type, season, episode, imdbId, pref
         .sort((a, b) => b.score - a.score);
       if (langHits.length > 0) return langHits.slice(0, 5);
     }
-    // 1. YTS first (clean MP4 H.264/AAC)
-    const yts = await fetchYtsMovie(cleanTitle, year, imdbId);
-    if (yts.length > 0) return yts.slice(0, 4);
-
-    // 2. Fallback to Apibay + 1337x in parallel
+    // 1. Fetch YTS + Apibay + 1337x in parallel so if YTS peers stall, healthy Apibay/1337x mirrors are ready
     const q = year ? `${cleanTitle} ${year}` : cleanTitle;
-    const [apibay, x1337] = await Promise.all([searchApibay(q), search1337x(q)]);
-    const merged = [...x1337, ...apibay]
+    const [yts, apibay, x1337] = await Promise.all([
+      fetchYtsMovie(cleanTitle, year, imdbId).catch(() => []),
+      searchApibay(q).catch(() => []),
+      search1337x(q).catch(() => []),
+    ]);
+    const fallbackMerged = [...x1337, ...apibay]
       .filter((c) => isTorrentTitleMatch(c.title, cleanTitle, year))
-      .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 4.5 * 1024 * 1024 * 1024) // avoid huge >4.5GB files on 1GB VPS
+      .filter((c) => c.sizeBytes === 0 || c.sizeBytes <= 4.5 * 1024 * 1024 * 1024)
       .map((c) => ({ ...c, quality: pickQualityLabel(c.title), score: scoreTorrentName(c.title, c.seeds, true) }))
       .filter((c) => c.score > -5000)
       .sort((a, b) => b.score - a.score);
-    return merged.slice(0, 5);
+
+    const combined = [...yts.slice(0, 2), ...fallbackMerged.slice(0, 4)];
+    const seenMags = new Set();
+    const deduped = [];
+    for (const c of combined) {
+      const h = extractHashFromMagnet(c.magnet);
+      if (h && seenMags.has(h)) continue;
+      if (h) seenMags.add(h);
+      deduped.push(c);
+    }
+    return deduped.slice(0, 6);
   }
 
   // TV Series: EZTV + Apibay + 1337x SxxExx in parallel, then season pack fallback

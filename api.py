@@ -3898,10 +3898,10 @@ async def _resolve_torrent_streams(
         "episode": episode if is_series else 0,
         "imdbId": imdb_id,
         "preferredLang": preferred_lang,
-        "timeoutMs": 35000,
+        "timeoutMs": 55000,
     }
     try:
-        async with httpx.AsyncClient(timeout=40.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
@@ -4018,7 +4018,9 @@ async def _resolve_torrent_streams(
         app_cache.set(f"t2dubs_v3:{parent_subject_id}:{season}:{episode}", t2_dubs, ttl=21600)
 
     if out:
-        app_cache.set(cache_key, {"streams": out, "dubs": t2_dubs}, ttl=1800)
+        # Use shorter TTL when background dubs haven't populated yet so subsequent requests pick up verified Tier-2 dubs
+        cache_ttl = 1800 if len(t2_dubs) > 1 else 120
+        app_cache.set(cache_key, {"streams": out, "dubs": t2_dubs}, ttl=cache_ttl)
     return out, t2_dubs
 
 
