@@ -304,7 +304,10 @@ async function verifyAudioDecode(fileOrPath, inspection, { preferredLang = null,
   }
 
   const dur = Number(inspection?.duration || 0);
-  const samplePositions = dur > 6 ? [0, Math.round(dur * 0.25 * 10) / 10] : [0];
+  // On short files (<=120s) or local paths, probe both start and 25% mark; on full-length remote P2P torrents (>120s),
+  // decode at t=0s where ffprobe already fetched pieces so we don't stall waiting for mid-file P2P pieces.
+  const isShortOrLocal = (typeof fileOrPath === 'string') || (dur > 0 && dur <= 120);
+  const samplePositions = (isShortOrLocal && dur > 6) ? [0, Math.round(dur * 0.25 * 10) / 10] : [0];
 
   return withRangeUrl(fileOrPath, async (inputTarget) => {
     for (const track of ordered) {

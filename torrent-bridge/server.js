@@ -16,7 +16,7 @@ const { HlsManager } = require('./hls_manager');
 
 const PORT = Number(process.env.TORRENT_BRIDGE_PORT || 4001);
 const CACHE_DIR = process.env.TORRENT_CACHE_DIR || '/var/cache/mv_torrents';
-const MAX_ACTIVE_ENGINES = 2;
+const MAX_ACTIVE_ENGINES = 4;
 const MAX_CACHE_BYTES = 12 * 1024 * 1024 * 1024; // 12 GB hard cap
 const IDLE_EVICT_MS = 10 * 60 * 1000; // 10 minutes idle eviction
 const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|avi)$/i;
@@ -358,7 +358,10 @@ async function resolveCandidateList(candidates, opts = {}) {
       continue;
     }
 
-    const pickRes = pickVideoFile(rec.engine.files, season, episode, isSeries);
+    rec.activeStreams = (rec.activeStreams || 0) + 1;
+    rec.lastAccess = Date.now();
+    try {
+      const pickRes = pickVideoFile(rec.engine.files, season, episode, isSeries);
     if (!pickRes.picked) {
       lastFailureReason = pickRes.reason || 'requested_episode_not_found';
       diag.rejectionReason = lastFailureReason;
@@ -482,6 +485,10 @@ async function resolveCandidateList(candidates, opts = {}) {
         },
       ],
     };
+    } finally {
+      rec.activeStreams = Math.max(0, (rec.activeStreams || 1) - 1);
+      rec.lastAccess = Date.now();
+    }
   }
 
   return { ok: false, reason: lastFailureReason, streams: [], diagnostics };
@@ -558,10 +565,14 @@ async function runResolveFlow({ title, year, type, season = 0, episode = 0, imdb
     findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
     findDubs({ title, year, type, season, episode, originalLanguage }).catch(() => []),
   ]);
-  const [resolved, dubVerification] = await Promise.all([
-    resolveCandidateList(candidates, { season, episode, isSeries, preferredLang }),
-    verifyDubCandidates(rawDubs, { season, episode, isSeries, maxVerify: 3 }).catch(() => ({ verified: [], rejected: [] })),
-  ]);
+  // Resolve primary stream FIRST so dub verification never competes for engine slots or delays primary playback
+  const resolved = await resolveCandidateList(candidates, { season, episode, isSeries, preferredLang });
+  const dubVerification = resolved.ok
+    ? await Promise.race([
+        verifyDubCandidates(rawDubs, { season, episode, isSeries, maxVerify: 2 }).catch(() => ({ verified: [], rejected: [] })),
+        new Promise((resolve) => setTimeout(() => resolve({ verified: [], rejected: [] }), 12000)),
+      ])
+    : { verified: [], rejected: [] };
   return {
     ...resolved,
     dubs: dubVerification.verified,

@@ -4464,8 +4464,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             req_base_url = f"{proto}://{host}"
             t2_imdb = imdb_id or (subject_id if subject_id.startswith("tt") else None) or (details.get("imdb_id") if details else None)
             m_tag = re.search(r"\[([^\]]+)\]", str(title or ""))
-            pref_lang = m_tag.group(1).strip() if m_tag else (details.get("language") if details else None)
-            if pref_lang and str(pref_lang).lower() in ("original", "original audio", "english"):
+            pref_lang = m_tag.group(1).strip() if m_tag else None
+            if pref_lang and str(pref_lang).lower() in ("original", "original audio", "english", "dual", "dual audio"):
                 pref_lang = None
             torrent_streams, t2_dubs = await _resolve_torrent_streams(
                 title=title,
