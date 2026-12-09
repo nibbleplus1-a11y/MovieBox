@@ -3762,19 +3762,8 @@ def resolve_imdb_id(title: str, year: Optional[str] = None, is_series: bool = Fa
     return None
 
 def get_backup_servers(imdb_id: str, is_series: bool = False, season: int = 0, episode: int = 0) -> List[Dict[str, str]]:
-    if not imdb_id or not str(imdb_id).startswith("tt"):
-        return []
-    se = season if season > 0 else 1
-    ep = episode if episode > 0 else 1
-    if is_series:
-        return [
-            {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/tv?imdb={imdb_id}&season={se}&episode={ep}", "type": "iframe"},
-            {"id": "multiembed", "name": "Cloud Server 3 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}&s={se}&e={ep}", "type": "iframe"},
-        ]
-    return [
-        {"id": "vidsrc", "name": "Cloud Server 2 (VidSrc HD)", "url": f"https://vidsrc.sh/embed/movie?imdb={imdb_id}", "type": "iframe"},
-        {"id": "multiembed", "name": "Cloud Server 3 (MultiEmbed)", "url": f"https://multiembed.mov/?video_id={imdb_id}", "type": "iframe"},
-    ]
+    """Iframe backup servers (Cloud S2/S3 VidSrc/MultiEmbed) removed; Tier-2 plays directly via S1."""
+    return []
 
 @app.get("/api/fallback-sources")
 def get_fallback_sources(
@@ -4434,29 +4423,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     if td["language"].lower() not in existing_langs:
                         dubs.append(td)
 
-        # Always attempt IMDB fallback when no direct streams available
-        if title and not is_coming_soon:
-            cache_key_imdb = f"imdb_id:{re.sub(r'[\[\(].*?[\]\)]', '', str(title)).strip()}:{det_release or ''}:{is_ser}"
-            imdb_id = app_cache.get(cache_key_imdb)
-            # Fast path A: subject_id IS already an IMDb tt ID (Cinemeta results on geo-blocked VPS)
-            if not imdb_id and subject_id.startswith("tt"):
-                imdb_id = subject_id
-                app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
-            # Fast path B: details already carries the imdb_id (from Cinemeta detail fetch)
-            if not imdb_id and details and str(details.get("imdb_id", "")).startswith("tt"):
-                imdb_id = details["imdb_id"]
-            if imdb_id:
-                fallback_servers = get_backup_servers(imdb_id, is_series=is_ser, season=local_se, episode=local_ep)
-            elif len(streams) == 0:
-                try:
-                    imdb_id = await loop.run_in_executor(_bg_executor, lambda: resolve_imdb_id(title, year=det_release, is_series=is_ser))
-                    if imdb_id:
-                        app_cache.set(cache_key_imdb, imdb_id, ttl=86400)
-                        fallback_servers = get_backup_servers(imdb_id, is_series=is_ser, season=local_se, episode=local_ep)
-                except Exception:
-                    fallback_servers = []
-        else:
-            fallback_servers = []
+        # Cloud S2/S3 iframe fallback servers disabled; all playback routes through S1 Direct + Tier-2
+        imdb_id = (
+            (subject_id if subject_id.startswith("tt") else None)
+            or (details.get("imdb_id") if details and str(details.get("imdb_id", "")).startswith("tt") else None)
+        )
+        fallback_servers = []
 
         resolved_detail_path = detail_path or app_cache.get(f"detail_path:{subject_id}")
         if not resolved_detail_path:

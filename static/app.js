@@ -2416,30 +2416,9 @@ function renderInPlayerServerDropdown() {
     const dd = document.getElementById('inPlayerServerDropdown');
     if (!dd) return;
 
-    const servers = _testedServersList && _testedServersList.length > 0
-        ? _testedServersList
-        : [
-            { id: 'direct', name: 'Server 1 (Direct 1080p)', status: 'unknown', type: 'direct' },
-            ...((activeFallbackServers || []).map(s => ({ ...s, status: 'healthy' })))
-        ];
-
-    if (servers.length === 0) {
-        dd.innerHTML = '<span style="color:#94a3b8;font-size:0.8rem;padding:8px 12px;">No servers available</span>';
-        return;
-    }
-
+    const servers = [{ id: 'direct', name: 'Server 1 (Direct)', status: 'healthy', type: 'direct' }];
     dd.innerHTML = servers.map(s => {
-        const isActive = s.id === currentSelectedServer;
-        const isDirect = s.id === 'direct';
-        const label = isDirect
-            ? '⚡ S1 Direct (1080p Ultra HD)'
-            : '☁ ' + s.name.replace('Server ', 'S').replace(' (', ' – ').replace(')', '');
-        const statusDot = s.status === 'healthy'
-            ? '<span style="color:#22c55e;font-size:10px;">●</span>'
-            : s.status === 'failed'
-                ? '<span style="color:#ef4444;font-size:10px;">●</span>'
-                : '<span style="color:#f59e0b;font-size:10px;">●</span>';
-        return `<button class="server-opt-btn${isActive ? ' active' : ''}" onclick="toggleInPlayerServerDropdown(null); changePlayerServer('${s.id}')">${statusDot} ${label}${isActive ? ' ✓' : ''}</button>`;
+        return `<button class="server-opt-btn active" onclick="toggleInPlayerServerDropdown(null); changePlayerServer('direct')"><span style="color:#22c55e;font-size:10px;">●</span> ⚡ S1 Direct ✓</button>`;
     }).join('');
 }
 
@@ -3084,30 +3063,14 @@ function retryStreamServers() {
 
 // ─── LOAD FALLBACK SERVERS IN BACKGROUND (lazy, non-blocking) ────────────────
 async function _loadFallbackServersInBackground(subjectId, title, year, isSeries, season, episode) {
-    if (!title) return;
-    try {
-        const params = new URLSearchParams({
-            title,
-            year: year || '',
-            is_series: isSeries ? 'true' : 'false',
-            season: season || 0,
-            episode: episode || 0,
-            subject_id: subjectId || ''
-        });
-        const res = await fetch(`/api/fallback-sources?${params.toString()}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.servers && data.servers.length > 0) {
-            activeFallbackServers = data.servers;
-            _testedServersList = [
-                { id: 'direct', name: 'Server 1 (Direct 1080p)', status: activeStreamList.length > 0 ? 'healthy' : 'unknown', type: 'direct' },
-                ...data.servers.map(s => ({ ...s, status: 'healthy' }))
-            ];
-            renderSettingsServerList(_testedServersList, currentSelectedServer || 'direct');
-            renderInPlayerServerDropdown();
-            renderPlayerServerPills();
-        }
-    } catch { }
+    // Cloud S2/S3 iframe servers removed; Tier-2 plays directly on Server 1 (Direct)
+    activeFallbackServers = [];
+    _testedServersList = [
+        { id: 'direct', name: 'Server 1 (Direct)', status: activeStreamList.length > 0 ? 'healthy' : 'unknown', type: 'direct' }
+    ];
+    renderSettingsServerList(_testedServersList, 'direct');
+    renderInPlayerServerDropdown();
+    renderPlayerServerPills();
 }
 
 // ─── CLIENT-SIDE DIRECT STREAM RESOLUTION (bypasses datacenter VPS IP blocking) ─
@@ -3356,10 +3319,8 @@ async function quickPlay(subjectId, title, startTime = 0) {
             ? String(detail.original_subject_id)
             : (streamData && streamData.subject_id ? String(streamData.subject_id) : String(subjectId));
         activeMediaMeta = detail || { title, cover: streamData.cover };
-        // Also collect pre-resolved fallback servers from stream endpoint (avoids a second API call)
-        if (streamData.fallback_servers && streamData.fallback_servers.length > 0) {
-            activeFallbackServers = streamData.fallback_servers;
-        }
+        // Cloud S2/S3 iframe fallback servers disabled; S1 Direct handles MovieBox + Tier-2
+        activeFallbackServers = [];
 
         // Post-fetch strict type check
         const isDetectedSeries = Boolean(
@@ -3441,47 +3402,11 @@ async function quickPlay(subjectId, title, startTime = 0) {
                 ensurePlaybackStarted(startTime);
             });
         } else {
-            // No direct streams — use the pre-resolved fallback_servers returned by the stream endpoint
-            // This avoids a second round-trip and immediately loads the best available server
-            showToast(`⚡ Connecting for "${title}"…`, 'info');
-            if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip healthy"><span class="chip-dot"></span>Connecting…</span>';
-
-            // activeFallbackServers is already populated from streamData.fallback_servers above
-            // If not (cache miss), do one fallback-sources fetch now
-            if (!activeFallbackServers || activeFallbackServers.length === 0) {
-                try {
-                    const params = new URLSearchParams({
-                        title, year: year || '',
-                        is_series: isFinalSeries ? 'true' : 'false',
-                        season: targetSe || 0, episode: targetEp || 0,
-                        subject_id: subjectId || ''
-                    });
-                    const fbRes = await fetch(`/api/fallback-sources?${params.toString()}`).then(r => r.json()).catch(() => ({ servers: [] }));
-                    activeFallbackServers = fbRes.servers || [];
-                } catch { activeFallbackServers = []; }
-            }
-
-            if (activeFallbackServers.length > 0) {
-                _testedServersList = [
-                    { id: 'direct', name: '⚡ S1 Direct', status: 'failed', type: 'direct' },
-                    ...activeFallbackServers.map(s => ({ ...s, status: 'healthy' }))
-                ];
-                // Auto-pick first working fallback and label it in UI
-                const firstFb = activeFallbackServers[0];
-                renderSettingsServerList(_testedServersList, firstFb.id);
-                currentSelectedServer = firstFb.id;
-                const fbLabel = firstFb.name.replace('Server ', 'S').split('(')[0].trim();
-                if (chipsWrap) chipsWrap.innerHTML = `<span class="probe-chip healthy"><span class="chip-dot"></span>${fbLabel} ✓</span>`;
-                playInCinemaModal(null, startTime, firstFb);
-                _loadFallbackServersInBackground(subjectId, title, year, isFinalSeries, targetSe, targetEp);
-                adDonePromise.then(() => {
-                    if (loadingState) loadingState.style.display = 'none';
-                });
-            } else {
-                if (loadingState) loadingState.style.display = 'none';
-                if (errorState) errorState.style.display = 'flex';
-                showToast(`No streams found for "${title}". Try a different title.`, 'error');
-            }
+            // No verified S1 (MovieBox or Tier-2) stream available — do NOT fall back to VidSrc/MultiEmbed iframes
+            if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip failed"><span class="chip-dot"></span>S1 Unavailable</span>';
+            if (loadingState) loadingState.style.display = 'none';
+            if (errorState) errorState.style.display = 'flex';
+            showToast(`No verified S1 stream found for "${title}". Try a different title.`, 'error');
         }
     } catch (err) {
         if (loadingState) loadingState.style.display = 'none';
