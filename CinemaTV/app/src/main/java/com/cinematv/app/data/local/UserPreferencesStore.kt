@@ -54,6 +54,14 @@ class UserPreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun removeFromContinueWatching(subjectId: String) {
+        context.cinemaDataStore.edit { prefs ->
+            val current = parseList(prefs[historyKey]).toMutableList()
+            current.removeAll { it.id == subjectId }
+            prefs[historyKey] = gson.toJson(current)
+        }
+    }
+
     private fun parseList(raw: String?): List<CinemaItem> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {

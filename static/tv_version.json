@@ -1,8 +1,8 @@
 {
-  "version": "1.3.6",
-  "version_code": 10,
+  "version": "1.3.7",
+  "version_code": 11,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.6: Working Continue Watching Resume (movies & series), Up Next Episode auto-play prompt, and Dialog-isolated popups so D-Pad never goes behind menus.",
+  "changelog": "✨ MovieVerse TV v1.3.7: Enhanced Continue Watching Resume (saves every 3s, SxEx badges, auto-advances on episode completion, and direct resume from Home).",
   "force_update": false
 }

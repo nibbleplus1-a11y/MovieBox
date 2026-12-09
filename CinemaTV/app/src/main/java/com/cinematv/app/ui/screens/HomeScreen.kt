@@ -136,7 +136,7 @@ fun HomeScreen(
             CinemaShelfRow(
                 shelf = shelf,
                 onItemClick = { item ->
-                    if (shelf.id == "continue_watching" && item.resumePositionMs > 0L) {
+                    if (shelf.id == "continue_watching" && (item.resumePositionMs > 0L || item.resumeSeason > 0 || item.progressRatio > 0f)) {
                         onWatchNow(item)
                     } else {
                         onItemClick(item)

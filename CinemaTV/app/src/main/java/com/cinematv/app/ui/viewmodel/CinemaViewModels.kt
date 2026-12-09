@@ -228,7 +228,8 @@ data class PlayerUiState(
     val activeSubtitle: SubtitleOption? = null,
     val useProxy: Boolean = false,
     val resolvedLanguage: String? = null,
-    val nextEpisode: EpisodeInfo? = null
+    val nextEpisode: EpisodeInfo? = null,
+    val detailPath: String? = null
 )
 
 class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
@@ -251,7 +252,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                 posterUrl = posterUrl,
                 type = type,
                 season = season,
-                episode = episode
+                episode = episode,
+                detailPath = detailPath
             )
             try {
                 var bundle: PlaybackBundle = repository.getPlayback(subjectId, season, episode, detailPath)
@@ -327,11 +329,21 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     fun saveProgress(
         subjectId: String,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        overrideSeason: Int? = null,
+        overrideEpisode: Int? = null,
+        overrideRatio: Float? = null
     ) {
-        if (positionMs < 3_000L) return
+        if (overrideSeason == null && positionMs < 1_000L) return
         val cur = _uiState.value
-        val ratio = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.05f, 1f) else 0.05f
+        val effSe = overrideSeason ?: cur.season
+        val effEp = overrideEpisode ?: cur.episode
+        val effType = if (effSe > 0 || effEp > 0) "TV Series" else cur.type.ifBlank { "Movie" }
+        val ratio = overrideRatio ?: if (durationMs > 0L) {
+            (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0.05f, 1f)
+        } else {
+            0.05f
+        }
         repository.saveProgressBackground(
             CinemaItem(
                 id = subjectId,
@@ -341,11 +353,12 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                 year = "",
                 rating = "",
                 genre = "",
-                type = cur.type,
+                type = effType,
+                detailPath = cur.detailPath,
                 progressRatio = ratio,
-                resumePositionMs = positionMs,
-                resumeSeason = cur.season,
-                resumeEpisode = cur.episode
+                resumePositionMs = positionMs.coerceAtLeast(0L),
+                resumeSeason = effSe,
+                resumeEpisode = effEp
             )
         )
     }

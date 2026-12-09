@@ -278,8 +278,17 @@ fun PlayerScreen(
                 } else if (playbackState == Player.STATE_ENDED) {
                     val nx = state.nextEpisode
                     if (nx != null) {
+                        viewModel.saveProgress(
+                            subjectId = subjectId,
+                            positionMs = 0L,
+                            durationMs = 0L,
+                            overrideSeason = nx.season,
+                            overrideEpisode = nx.episode,
+                            overrideRatio = 0.02f
+                        )
                         showNextEpisodeOverlay = true
                     } else {
+                        viewModel.saveProgress(subjectId, exoPlayer.duration.coerceAtLeast(1L), exoPlayer.duration.coerceAtLeast(1L))
                         handleExitRequest()
                     }
                 }
@@ -340,7 +349,7 @@ fun PlayerScreen(
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tick++
-            if (tick % 10 == 0 && exoPlayer.isPlaying && currentPositionMs >= 3_000L) {
+            if (tick % 6 == 0 && exoPlayer.isPlaying && currentPositionMs >= 1_000L) {
                 viewModel.saveProgress(subjectId, currentPositionMs, durationMs)
             }
             delay(500L)

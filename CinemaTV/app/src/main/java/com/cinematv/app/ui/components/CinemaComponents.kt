@@ -746,6 +746,29 @@ fun CinemaPosterCard(
                     }
                 }
 
+                // Continue Watching SxEx / Resume badge at top-left
+                if (item.progressRatio > 0.01f || item.resumePositionMs > 0L) {
+                    val badgeLabel = if (item.resumeSeason > 0 && item.resumeEpisode > 0) {
+                        "S${item.resumeSeason} E${item.resumeEpisode}"
+                    } else {
+                        "RESUME"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CinemaColors.PrimeBlue)
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                }
+
                 // Bottom progress bar for Continue Watching
                 if (item.progressRatio > 0.01f) {
                     Box(

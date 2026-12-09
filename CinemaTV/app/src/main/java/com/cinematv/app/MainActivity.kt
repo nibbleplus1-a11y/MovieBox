@@ -136,16 +136,17 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         viewModel = vm,
                         onItemClick = navigateToDetail,
                         onWatchNow = { item ->
-                            if (item.isSeries && (item.resumeSeason <= 0 || item.resumeEpisode <= 0 || item.resumePositionMs <= 0L)) {
+                            val isSer = item.isSeries || item.resumeSeason > 0 || item.resumeEpisode > 0
+                            if (isSer && (item.resumeSeason <= 0 || item.resumeEpisode <= 0)) {
                                 navigateToDetail(item)
                             } else {
                                 navigateToPlayer(
                                     item.id,
                                     item.title,
                                     item.posterUrl,
-                                    item.type,
-                                    if (item.isSeries) item.resumeSeason else 0,
-                                    if (item.isSeries) item.resumeEpisode else 0,
+                                    if (isSer) "TV Series" else item.type,
+                                    if (isSer) item.resumeSeason else 0,
+                                    if (isSer) item.resumeEpisode else 0,
                                     item.detailPath,
                                     item.resumePositionMs,
                                 )
