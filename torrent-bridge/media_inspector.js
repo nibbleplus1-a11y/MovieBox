@@ -114,8 +114,8 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
-      '-analyzeduration', '4000000',
-      '-probesize', '4000000',
+      '-analyzeduration', '2000000',
+      '-probesize', '2000000',
       inputTarget,
     ]);
 
@@ -254,7 +254,7 @@ function _runFfmpegAudioSample(inputTarget, audioStreamIndex, seekSec, timeoutMs
       '-i', inputTarget,
       '-map', `0:${audioStreamIndex}`,
       '-vn', '-sn', '-dn',
-      '-t', '0.8',
+      '-t', '0.3',
       '-f', 's16le',
       '-ac', '1',
       '-ar', '16000',

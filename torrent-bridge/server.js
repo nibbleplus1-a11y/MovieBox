@@ -559,24 +559,34 @@ function pruneResolveJobs() {
   }
 }
 
+// Cache of background-verified dubbed releases so /resolve returns primary stream immediately
+const verifiedDubsCache = new Map();
+
 async function runResolveFlow({ title, year, type, season = 0, episode = 0, imdbId, preferredLang, originalLanguage = null }) {
   const isSeries = type === 'series' || Number(season) > 0 || Number(episode) > 0;
-  const [candidates, rawDubs] = await Promise.all([
-    findCandidates({ title, year, type, season, episode, imdbId, preferredLang }),
-    findDubs({ title, year, type, season, episode, originalLanguage }).catch(() => []),
-  ]);
-  // Resolve primary stream FIRST so dub verification never competes for engine slots or delays primary playback
+  const dubKey = `${String(title || '').toLowerCase().trim()}:${year || ''}:${isSeries ? season : 0}:${isSeries ? episode : 0}`;
+  const candidates = await findCandidates({ title, year, type, season, episode, imdbId, preferredLang });
   const resolved = await resolveCandidateList(candidates, { season, episode, isSeries, preferredLang });
-  const dubVerification = resolved.ok
-    ? await Promise.race([
-        verifyDubCandidates(rawDubs, { season, episode, isSeries, maxVerify: 2 }).catch(() => ({ verified: [], rejected: [] })),
-        new Promise((resolve) => setTimeout(() => resolve({ verified: [], rejected: [] }), 12000)),
-      ])
-    : { verified: [], rejected: [] };
+
+  const cachedEntry = verifiedDubsCache.get(dubKey);
+  if (cachedEntry && (Date.now() - cachedEntry.ts < 30 * 60 * 1000)) {
+    return { ...resolved, dubs: cachedEntry.verified, rejectedDubs: cachedEntry.rejected };
+  }
+
+  // Kick off dub discovery + verification in background without blocking primary stream startup
+  if (resolved.ok) {
+    findDubs({ title, year, type, season, episode, originalLanguage })
+      .then((rawDubs) => verifyDubCandidates(rawDubs, { season, episode, isSeries, maxVerify: 2 }))
+      .then((dubVerification) => {
+        verifiedDubsCache.set(dubKey, { ts: Date.now(), ...dubVerification });
+      })
+      .catch(() => {});
+  }
+
   return {
     ...resolved,
-    dubs: dubVerification.verified,
-    rejectedDubs: dubVerification.rejected,
+    dubs: [],
+    rejectedDubs: [],
   };
 }
 

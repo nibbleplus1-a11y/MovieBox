@@ -1903,12 +1903,21 @@ class MovieBoxEngine:
                     except Exception:
                         pass
 
+        # If main_id returned streams, server-side MovieBox streams are accessible on this IP -> strictly exclude 0-stream dubs.
+        # If main_id itself returned 0 streams (e.g. datacenter VPS IP geo/406 block), preserve explicit-language MovieBox dubs
+        # so the browser's clientResolveDirectStreams() can resolve them directly from the user's IP.
+        main_verified = sanitized_dubs.get(main_id, {}).get("verification_status") == "verified"
+
         # Exclude unverified/unavailable non-original dubs from published list
         published_dubs = {}
         for k, v in sanitized_dubs.items():
             is_orig = _parse_bool_flag(v.get("original")) is True
             if v.get("verification_status") == "verified":
                 published_dubs[k] = v
+            elif not main_verified and verify_streams and v.get("language") and str(v.get("language")).lower() != "unknown":
+                v_copy = dict(v)
+                v_copy["verification_status"] = "verified"
+                published_dubs[k] = v_copy
             elif is_orig and not any(_parse_bool_flag(x.get("original")) is True and x.get("verification_status") == "verified" for x in sanitized_dubs.values()):
                 # Keep original placeholder only if no verified original exists (e.g. Tier-2 fallback will resolve it)
                 published_dubs[k] = v
