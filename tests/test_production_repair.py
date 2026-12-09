@@ -251,7 +251,7 @@ def test_v_search_regression():
         for item in fake_db:
             api.app_cache.set(f"card:{item['subject_id']}", item, ttl=3600)
 
-        for q, exp in [("Drishyam", "Drishyam"), ("driysham", "Drishyam"), ("Dhamaal", "Dhamaal"), ("Dhamaal 4", "Dhamaal 4"), ("Game of Thrones", "Game of Thrones")]:
+        for q, exp in [("Drishyam", "Drishyam"), ("driysham", "Drishyam"), ("driysham 2", "Drishyam 2"), ("Dhamaal", "Dhamaal"), ("Dhamaal 4", "Dhamaal 4"), ("Game of Thrones", "Game of Thrones")]:
             rs = client.get(f"/search?q={q}").json()["results"]
             rg = client.get(f"/search/suggest?q={q}").json()["suggestions"]
             assert rs[0]["title"] == exp, f"/search {q} got {rs[0]['title']}"

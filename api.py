@@ -452,6 +452,8 @@ _SHARED_CACHE_PREFIXES = (
     "dub_parent_v2:",
     "unified_dubs_v2:",
     "unified_dubs_done_v2:",
+    "card:",
+    "detail_path:",
 )
 
 class SimpleCache:
@@ -3310,6 +3312,7 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
                 pass
         best_typo_match = None
         best_typo_score = 0.68
+        q_base_no_seq = re.sub(r'\b\d{1,2}\b', ' ', q_clean).strip() if q_seq else q_clean
         try:
             cached_feed = app_cache.get("feed:home_v2") or app_cache.get("feed:all") or {}
             pool = []
@@ -3319,12 +3322,24 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
                         pool.extend(v)
             for c in pool:
                 ct = c.get("title") or ""
-                if q_seq and _extract_sequel_token(ct) != q_seq:
+                bn_ct = _base_norm(ct)
+                if not bn_ct:
                     continue
-                sc = _sim(ct)
+                # Match either full title (when sequel matches) or base title (and re-attach q_seq, e.g. driysham 2 -> drishyam 2)
+                if q_seq and _extract_sequel_token(ct) == q_seq:
+                    sc = _sim(ct)
+                    cand_q = bn_ct
+                elif q_seq and not _extract_sequel_token(ct) and q_base_no_seq:
+                    sc = difflib.SequenceMatcher(None, q_base_no_seq, bn_ct).ratio()
+                    cand_q = f"{bn_ct} {q_seq}".strip()
+                elif not q_seq and not _extract_sequel_token(ct):
+                    sc = _sim(ct)
+                    cand_q = bn_ct
+                else:
+                    continue
                 if sc > best_typo_score:
                     best_typo_score = sc
-                    best_typo_match = _base_norm(ct)
+                    best_typo_match = cand_q
         except Exception:
             pass
         if best_typo_match and best_typo_match != q_clean:
