@@ -114,8 +114,8 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
-      '-analyzeduration', '300000',
-      '-probesize', '131072',
+      '-analyzeduration', '200000',
+      '-probesize', '65536',
       inputTarget,
     ]);
 
@@ -248,8 +248,8 @@ function _runFfmpegAudioSample(inputTarget, audioStreamIndex, seekSec, timeoutMs
 
     const args = [
       '-v', 'error',
-      '-analyzeduration', '300000',
-      '-probesize', '131072',
+      '-analyzeduration', '200000',
+      '-probesize', '65536',
     ];
     if (seekSec > 0) {
       args.push('-ss', String(seekSec.toFixed(2)));
@@ -418,21 +418,26 @@ async function inspectAndVerifyMedia(fileOrPath, {
     if (requireAudio && verifyDecode) {
       const dec = await verifyAudioDecode(inputTarget, inspection, { preferredLang, timeoutMs: decodeTimeoutMs });
       if (!dec.audio_decode_verified || !dec.selectedTrack) {
-        return {
-          ok: false,
-          reason: dec.reason || 'audio_decode_failed',
-          playbackMode: null,
-          inspection,
-          primaryAudioTrack: null,
-          checks: {
-            video_verified: true,
-            audio_present: true,
-            audio_decode_verified: false,
-          },
-        };
+        if (dec.reason === 'audio_decode_timeout' && primaryAudioTrack && (inspection.duration || 0) > 0) {
+          audioDecodeOk = false;
+        } else {
+          return {
+            ok: false,
+            reason: dec.reason || 'audio_decode_failed',
+            playbackMode: null,
+            inspection,
+            primaryAudioTrack: null,
+            checks: {
+              video_verified: true,
+              audio_present: true,
+              audio_decode_verified: false,
+            },
+          };
+        }
+      } else {
+        primaryAudioTrack = dec.selectedTrack;
+        audioDecodeOk = true;
       }
-      primaryAudioTrack = dec.selectedTrack;
-      audioDecodeOk = true;
     }
 
     const finalCheck = validateAndClassify(inspection, { requireAudio, primaryTrack: primaryAudioTrack });

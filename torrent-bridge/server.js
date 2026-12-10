@@ -337,11 +337,9 @@ async function resolveCandidateList(candidates, opts = {}) {
 
   let lastFailureReason = 'torrent_metadata_unavailable';
 
-  const limit = Math.min(candidates.length, maxRetries);
-  for (let i = 0; i < limit; i += 1) {
-    const cand = candidates[i];
+  const tryOneCandidate = async (cand, retryNum) => {
     const diag = {
-      retry: i + 1,
+      retry: retryNum,
       source: cand.source,
       title: cand.title,
       seeds: cand.seeds,
@@ -351,30 +349,30 @@ async function resolveCandidateList(candidates, opts = {}) {
     try {
       rec = await getEngineFn(cand.magnet);
     } catch (err) {
-      lastFailureReason = 'torrent_metadata_unavailable';
-      diag.rejectionReason = `${lastFailureReason}: ${err.message}`;
+      const reason = 'torrent_metadata_unavailable';
+      diag.rejectionReason = `${reason}: ${err.message}`;
       diagnostics.push(diag);
       console.warn('[torrent-bridge] reject', JSON.stringify(diag));
-      continue;
+      return { ok: false, reason };
     }
 
     rec.activeStreams = (rec.activeStreams || 0) + 1;
     rec.lastAccess = Date.now();
     try {
       const pickRes = pickVideoFile(rec.engine.files, season, episode, isSeries);
-    if (!pickRes.picked) {
-      lastFailureReason = pickRes.reason || 'requested_episode_not_found';
-      diag.rejectionReason = lastFailureReason;
-      diagnostics.push(diag);
-      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
-      continue;
-    }
+      if (!pickRes.picked) {
+        const reason = pickRes.reason || 'requested_episode_not_found';
+        diag.rejectionReason = reason;
+        diagnostics.push(diag);
+        console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+        return { ok: false, reason };
+      }
 
-    const picked = pickRes.picked;
-    diag.selectedFile = picked.file.name;
-    rec.engine.files.forEach((f, idx) => {
-      if (idx !== picked.idx) f.deselect();
-    });
+      const picked = pickRes.picked;
+      diag.selectedFile = picked.file.name;
+      rec.engine.files.forEach((f, idx) => {
+        if (idx !== picked.idx) f.deselect();
+      });
       picked.file.select();
       prewarmFileEdges(picked.file);
 
@@ -405,90 +403,115 @@ async function resolveCandidateList(candidates, opts = {}) {
           requireAudio: true,
           verifyDecode,
           preferredLang,
-          probeTimeoutMs: 24000,
-          decodeTimeoutMs: 12000,
+          probeTimeoutMs: 22000,
+          decodeTimeoutMs: 10000,
         });
-      inspection = fullRes.inspection;
-      check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };
-      primaryAudio = fullRes.primaryAudioTrack;
-      checksObj = fullRes.checks;
-    }
+        inspection = fullRes.inspection;
+        check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };
+        primaryAudio = fullRes.primaryAudioTrack;
+        checksObj = fullRes.checks;
+      }
 
-    diag.container = inspection?.format?.format_name || null;
-    diag.videoCodec = inspection?.video?.codec_name || null;
-    diag.audioCount = (inspection?.audioStreams || []).length;
-    diag.audioCodecs = (inspection?.audioStreams || []).map((a) => a.codec_name);
-    diag.audioLanguages = (inspection?.audioStreams || []).map((a) => a.language_name || a.language_code);
-    diag.duration = inspection?.duration || 0;
-    diag.checks = checksObj;
+      diag.container = inspection?.format?.format_name || null;
+      diag.videoCodec = inspection?.video?.codec_name || null;
+      diag.audioCount = (inspection?.audioStreams || []).length;
+      diag.audioCodecs = (inspection?.audioStreams || []).map((a) => a.codec_name);
+      diag.audioLanguages = (inspection?.audioStreams || []).map((a) => a.language_name || a.language_code);
+      diag.duration = inspection?.duration || 0;
+      diag.checks = checksObj;
 
-    if (!check.valid) {
-      lastFailureReason = check.reason;
-      diag.rejectionReason = check.reason;
+      if (!check.valid) {
+        diag.rejectionReason = check.reason;
+        diagnostics.push(diag);
+        console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+        return { ok: false, reason: check.reason };
+      }
+
+      const langCheck = verifyReleaseLanguage(inspection, cand, picked.file.name, preferredLang);
+      if (!langCheck.language_verified) {
+        const reason = langCheck.reason || 'requested_language_unavailable';
+        diag.rejectionReason = reason;
+        diagnostics.push(diag);
+        console.warn('[torrent-bridge] reject', JSON.stringify(diag));
+        return { ok: false, reason };
+      }
+
+      if (langCheck.matchedTrack) {
+        primaryAudio = langCheck.matchedTrack;
+      } else if (!primaryAudio) {
+        primaryAudio = selectBestPrimaryAudioTrack(inspection.audioStreams, preferredLang);
+      }
+
+      diag.status = 'media_successfully_verified';
+      diag.playbackMode = check.playbackMode;
+      diag.checks = {
+        content_verified: true,
+        video_verified: true,
+        audio_present: true,
+        audio_decode_verified: Boolean(checksObj?.audio_decode_verified),
+        language_verified: true,
+        playback_verified: true,
+      };
       diagnostics.push(diag);
-      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
-      continue;
-    }
+      console.log('[torrent-bridge] verified', JSON.stringify(diag));
 
-    const langCheck = verifyReleaseLanguage(inspection, cand, picked.file.name, preferredLang);
-    if (!langCheck.language_verified) {
-      lastFailureReason = langCheck.reason || 'requested_language_unavailable';
-      diag.rejectionReason = lastFailureReason;
-      diagnostics.push(diag);
-      console.warn('[torrent-bridge] reject', JSON.stringify(diag));
-      continue;
-    }
-
-    if (langCheck.matchedTrack) {
-      primaryAudio = langCheck.matchedTrack;
-    } else if (!primaryAudio) {
-      primaryAudio = selectBestPrimaryAudioTrack(inspection.audioStreams, preferredLang);
-    }
-
-    diag.status = 'media_successfully_verified';
-    diag.playbackMode = check.playbackMode;
-    diag.checks = {
-      content_verified: true,
-      video_verified: true,
-      audio_present: true,
-      audio_decode_verified: Boolean(checksObj?.audio_decode_verified),
-      language_verified: true,
-      playback_verified: true,
-    };
-    diagnostics.push(diag);
-    console.log('[torrent-bridge] verified', JSON.stringify(diag));
-
-    return {
-      ok: true,
-      reason: 'media_successfully_verified',
-      diagnostics,
-      streams: [
-        {
-          infoHash: rec.hash,
-          fileIndex: picked.idx,
-          fileName: picked.file.name,
-          size: picked.file.length,
-          quality: cand.quality || '720p',
-          source: cand.source,
-          seeds: cand.seeds,
-          playbackMode: check.playbackMode,
-          needsRemux: check.playbackMode === 'hls_remux',
-          container: inspection.format.format_name,
-          videoCodec: inspection.video.codec_name,
-          audioCodec: primaryAudio?.codec_name || 'aac',
-          primaryAudioIndex: primaryAudio?.index ?? 1,
-          detectedLanguage: langCheck.language,
-          languageSource: langCheck.source,
-          durationSec: inspection.duration,
-          checks: diag.checks,
-          audioTracks: inspection.audioStreams,
-          inspection,
-        },
-      ],
-    };
+      return {
+        ok: true,
+        reason: 'media_successfully_verified',
+        diagnostics,
+        streams: [
+          {
+            infoHash: rec.hash,
+            fileIndex: picked.idx,
+            fileName: picked.file.name,
+            size: picked.file.length,
+            quality: cand.quality || '720p',
+            source: cand.source,
+            seeds: cand.seeds,
+            playbackMode: check.playbackMode,
+            needsRemux: check.playbackMode === 'hls_remux',
+            container: inspection.format.format_name,
+            videoCodec: inspection.video.codec_name,
+            audioCodec: primaryAudio?.codec_name || 'aac',
+            primaryAudioIndex: primaryAudio?.index ?? 1,
+            detectedLanguage: langCheck.language,
+            languageSource: langCheck.source,
+            durationSec: inspection.duration,
+            checks: diag.checks,
+            audioTracks: inspection.audioStreams,
+            inspection,
+          },
+        ],
+      };
     } finally {
       rec.activeStreams = Math.max(0, (rec.activeStreams || 1) - 1);
       rec.lastAccess = Date.now();
+    }
+  };
+
+  const limit = Math.min(candidates.length, inspectFn ? maxRetries : Math.max(maxRetries, 4));
+  if (!inspectFn && limit > 1) {
+    for (let i = 0; i < limit; i += 2) {
+      const batch = candidates.slice(i, Math.min(i + 2, limit));
+      try {
+        return await Promise.any(
+          batch.map((cand, offset) =>
+            tryOneCandidate(cand, i + offset + 1).then((res) => {
+              if (res.ok) return res;
+              lastFailureReason = res.reason || lastFailureReason;
+              throw res;
+            })
+          )
+        );
+      } catch {
+        // batch failed; try next batch
+      }
+    }
+  } else {
+    for (let i = 0; i < limit; i += 1) {
+      const res = await tryOneCandidate(candidates[i], i + 1);
+      if (res.ok) return res;
+      lastFailureReason = res.reason || lastFailureReason;
     }
   }
 
