@@ -114,12 +114,17 @@ fun CinemaTopBar(
         if (ev.type == KeyEventType.KeyDown &&
             ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
         ) {
-            // Never swallow DPAD_DOWN if focusRequester fails; fall back to native Compose 2D down navigation
             val movedNative = focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
-            if (!movedNative && downFocusRequester != null) {
-                runCatching { downFocusRequester.requestFocus() }
+            if (movedNative) {
+                true
+            } else if (downFocusRequester != null) {
+                runCatching {
+                    downFocusRequester.requestFocus()
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
             }
-            true
         } else {
             false
         }
@@ -435,7 +440,7 @@ fun HeroBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (compactHeight) 300.dp else 360.dp)
+            .height(if (compactHeight) 260.dp else 360.dp)
     ) {
         AsyncImage(
             model = item.backdropUrl,

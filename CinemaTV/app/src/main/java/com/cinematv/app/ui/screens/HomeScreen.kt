@@ -1,6 +1,7 @@
 package com.cinematv.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.Text
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.ui.components.CinemaErrorView
@@ -59,12 +66,40 @@ fun HomeScreen(
         return
     }
 
-    val heroWatchFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
-    LaunchedEffect(state.heroItems.isNotEmpty()) {
-        if (state.heroItems.isNotEmpty()) {
-            delay(100L)
-            runCatching { heroWatchFocus.requestFocus() }
+    val listFocusRequester = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
+    val heroWatchFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val restoreContentFocus: () -> Unit = {
+        val focusedHero = if (listState.firstVisibleItemIndex == 0 && state.heroItems.isNotEmpty()) {
+            runCatching {
+                heroWatchFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+        } else {
+            false
         }
+        if (!focusedHero) {
+            runCatching { listFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(state.heroItems.isNotEmpty(), state.shelves.isNotEmpty()) {
+        if (state.heroItems.isNotEmpty() || state.shelves.isNotEmpty()) {
+            delay(100L)
+            restoreContentFocus()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                restoreContentFocus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var heroIndex by remember(state.heroItems.size) { mutableIntStateOf(0) }
@@ -77,10 +112,16 @@ fun HomeScreen(
         }
     }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinemaColors.ObsidianBg),
+            .background(CinemaColors.ObsidianBg)
+            .focusRequester(listFocusRequester)
+            .focusGroup(),
+    ) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -134,7 +175,7 @@ fun HomeScreen(
             }
         }
 
-        items(state.shelves, key = { it.title }) { shelf ->
+        items(state.shelves, key = { it.id }) { shelf ->
             CinemaShelfRow(
                 shelf = shelf,
                 onItemClick = { item ->
@@ -146,5 +187,6 @@ fun HomeScreen(
                 },
             )
         }
+    }
     }
 }

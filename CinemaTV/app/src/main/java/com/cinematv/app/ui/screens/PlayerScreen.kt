@@ -4,6 +4,7 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.util.TypedValue
 import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -260,6 +261,21 @@ fun PlayerScreen(
         }
     }
 
+    BackHandler {
+        when {
+            showPostroll -> if (postrollSecondsLeft <= 0) onBack()
+            showPauseAd -> {
+                showPauseAd = false
+                exoPlayer.play()
+            }
+            showSubStyleMenu -> showSubStyleMenu = false
+            showQualityMenu -> showQualityMenu = false
+            showSubtitleMenu -> showSubtitleMenu = false
+            showControls -> showControls = false
+            else -> handleExitRequest()
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -273,7 +289,9 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     if (pendingRestoreMs > 0L) {
-                        exoPlayer.seekTo(pendingRestoreMs)
+                        if (kotlin.math.abs(exoPlayer.currentPosition - pendingRestoreMs) > 3_000L) {
+                            exoPlayer.seekTo(pendingRestoreMs)
+                        }
                         pendingRestoreMs = 0L
                     }
                 } else if (playbackState == Player.STATE_ENDED) {

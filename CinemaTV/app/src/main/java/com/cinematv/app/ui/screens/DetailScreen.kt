@@ -101,17 +101,28 @@ fun DetailScreen(
                 ?: 1
         )
     }
+    LaunchedEffect(state.resumeItem?.resumeSeason) {
+        val rs = state.resumeItem?.resumeSeason ?: 0
+        if (rs > 0 && detail.seasons.any { it.season == rs }) {
+            selectedSeason = rs
+        }
+    }
 
+    val listFocusRequester = remember { FocusRequester() }
     val watchNowFocus = remember { FocusRequester() }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(detail.id) {
         kotlinx.coroutines.delay(80L)
-        runCatching { watchNowFocus.requestFocus() }
+        if (!runCatching { watchNowFocus.requestFocus(); true }.getOrDefault(false)) {
+            runCatching { listFocusRequester.requestFocus() }
+        }
     }
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, detail.id) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                runCatching { watchNowFocus.requestFocus() }
+                if (!runCatching { watchNowFocus.requestFocus(); true }.getOrDefault(false)) {
+                    runCatching { listFocusRequester.requestFocus() }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -124,7 +135,8 @@ fun DetailScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(CinemaColors.ObsidianBg),
+            .background(CinemaColors.ObsidianBg)
+            .focusRequester(listFocusRequester),
         contentPadding = PaddingValues(bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
@@ -248,9 +260,11 @@ fun DetailScreen(
                             ?: activeSeasonObj?.season
                             ?: 1
                         val playEpisode = resume?.resumeEpisode?.takeIf { it > 0 } ?: 1
+                        val resumeMin = ((resume?.resumePositionMs ?: 0L) / 60_000L).toInt()
+                        val resumeSuffix = if (resumeMin > 0) " · ${resumeMin}m" else ""
                         val playLabel = when {
-                            resume != null && detail.isSeries -> "Resume S$playSeason E$playEpisode"
-                            resume != null -> "Resume"
+                            resume != null && detail.isSeries -> "Resume S$playSeason E$playEpisode$resumeSuffix"
+                            resume != null -> "Resume$resumeSuffix"
                             detail.isSeries -> "Watch S$playSeason E$playEpisode"
                             else -> "Watch Now"
                         }

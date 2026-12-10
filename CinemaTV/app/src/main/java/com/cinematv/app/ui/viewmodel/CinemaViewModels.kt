@@ -53,17 +53,35 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
         repository.watchlistFlow
     ) { base, history, watchlist ->
         val wlIds = watchlist.map { it.id }.toSet()
+        val historyById = history.associateBy { it.id }
+        val mergeProgress: (CinemaItem) -> CinemaItem = { item ->
+            val saved = historyById[item.id]
+            if (saved != null) {
+                item.copy(
+                    progressRatio = saved.progressRatio,
+                    resumePositionMs = saved.resumePositionMs,
+                    resumeSeason = saved.resumeSeason,
+                    resumeEpisode = saved.resumeEpisode,
+                )
+            } else {
+                item
+            }
+        }
+        val mergedHero = base.heroItems.map(mergeProgress)
+        val mergedBaseShelves = base.shelves.map { shelf ->
+            shelf.copy(items = shelf.items.map(mergeProgress))
+        }
         val updatedShelves = if (history.isEmpty()) {
-            base.shelves
+            mergedBaseShelves
         } else {
             val cwShelf = CinemaShelf(
                 id = "continue_watching",
                 title = "Continue Watching",
                 items = history
             )
-            listOf(cwShelf) + base.shelves
+            listOf(cwShelf) + mergedBaseShelves
         }
-        base.copy(shelves = updatedShelves, watchlistIds = wlIds)
+        base.copy(heroItems = mergedHero, shelves = updatedShelves, watchlistIds = wlIds)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     fun toggleWatchlist(item: CinemaItem) {

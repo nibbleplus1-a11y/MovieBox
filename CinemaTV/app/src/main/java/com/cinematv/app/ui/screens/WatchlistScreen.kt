@@ -72,15 +72,7 @@ fun WatchlistScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                val firstItemFocus = remember { FocusRequester() }
-    LaunchedEffect(items.isNotEmpty()) {
-        if (items.isNotEmpty()) {
-            kotlinx.coroutines.delay(100L)
-            runCatching { firstItemFocus.requestFocus() }
-        }
-    }
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Rounded.BookmarkBorder,
                         contentDescription = null,
