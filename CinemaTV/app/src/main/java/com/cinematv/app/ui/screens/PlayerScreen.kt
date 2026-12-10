@@ -248,6 +248,7 @@ fun PlayerScreen(
     }
 
     val handleExitRequest: () -> Unit = {
+        viewModel.saveProgress(subjectId, exoPlayer.currentPosition, exoPlayer.duration)
         val adCfg = TvAdManager.getCachedOrDefault()
         if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
             TvAdManager.markPostrollShown()
@@ -328,11 +329,12 @@ fun PlayerScreen(
                 .build()
             mediaBuilder.setSubtitleConfigurations(listOf(subConfig))
         }
-        exoPlayer.setMediaItem(mediaBuilder.build())
-        exoPlayer.prepare()
         if (restorePos > 0L) {
-            exoPlayer.seekTo(restorePos)
+            exoPlayer.setMediaItem(mediaBuilder.build(), restorePos)
+        } else {
+            exoPlayer.setMediaItem(mediaBuilder.build())
         }
+        exoPlayer.prepare()
         exoPlayer.playWhenReady = !showPreroll
     }
 

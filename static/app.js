@@ -3263,9 +3263,29 @@ async function quickPlay(subjectId, title, startTime = 0) {
         const streamPromise = fetch(streamEndpoint).then(r => r.json()).catch(() => ({ streams: [] }));
         const captionPromise = fetch(`/api/stream/${subjectId}/captions?se=${targetSe}&ep=${targetEp}`).then(r => r.json()).catch(() => ({ captions: [] }));
         const detailPromise = _fetchDetail(subjectId).catch(() => null);
+        const clientDirectPromise = (!String(subjectId).startsWith('t2m:') && !String(subjectId).startsWith('tt') && detailPath)
+            ? clientResolveDirectStreams(subjectId, targetSe, targetEp, detailPath, '').catch(() => [])
+            : Promise.resolve([]);
 
-        // Do NOT block video startup on captions or detail — start as soon as streamEndpoint responds
-        const streamRes = await streamPromise;
+        // Race browser-direct Tier-1 against backend /api/stream so VPS-blocked IPs don't stall 55s on Tier-2
+        const raced = await Promise.race([
+            streamPromise.then(res => ({ kind: 'server', res })),
+            clientDirectPromise.then(cs => (cs && cs.length > 0)
+                ? { kind: 'client', cs }
+                : streamPromise.then(res => ({ kind: 'server', res }))),
+        ]);
+        const streamRes = raced.kind === 'server'
+            ? raced.res
+            : { streams: raced.cs, dubs: [], season: targetSe, episode: targetEp, detail_path: detailPath };
+        if (raced.kind === 'client') {
+            streamPromise.then(srv => {
+                if (srv && srv.dubs && srv.dubs.length > (activeDubsList || []).length) {
+                    activeDubsList = srv.dubs;
+                    currentTitleDubs = srv.dubs;
+                    try { renderSettingsAudioList(activeDubsList); renderInPlayerAudioPopover(); } catch { }
+                }
+            }).catch(() => { });
+        }
         const captionData = { captions: [] };
         const detail = _getCachedDetail(subjectId) || null;
 

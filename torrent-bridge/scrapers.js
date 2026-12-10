@@ -127,53 +127,53 @@ function scoreTorrentName(name, seeds, preferMp4 = true) {
 
 async function fetchYtsMovie(title, year, imdbId) {
   const query = imdbId && /^tt\d+$/i.test(imdbId) ? imdbId : title;
-  for (const mirror of YTS_MIRRORS) {
-    try {
-      const res = await axios.get(`${mirror}/api/v2/list_movies.json`, {
-        params: { query_term: query, limit: 10, sort_by: 'seeds' },
-        timeout: 4500,
-        headers: { 'User-Agent': UA },
+  const normTarget = normalizeTitle(title);
+
+  const tryMirror = async (mirror) => {
+    const res = await axios.get(`${mirror}/api/v2/list_movies.json`, {
+      params: { query_term: query, limit: 10, sort_by: 'seeds' },
+      timeout: 4500,
+      headers: { 'User-Agent': UA },
+    });
+    const movies = res.data?.data?.movies;
+    if (!Array.isArray(movies) || movies.length === 0) throw new Error('empty');
+
+    let best = movies.find((m) => imdbId && m.imdb_code === imdbId);
+    if (!best) {
+      best = movies.find((m) => {
+        const mt = normalizeTitle(m.title);
+        const yearMatch = !year || Math.abs(Number(m.year) - Number(year)) <= 1;
+        return mt === normTarget && yearMatch;
       });
-      const movies = res.data?.data?.movies;
-      if (!Array.isArray(movies) || movies.length === 0) continue;
-
-      const normTarget = normalizeTitle(title);
-      let best = movies.find((m) => imdbId && m.imdb_code === imdbId);
-      if (!best) {
-        best = movies.find((m) => {
-          const mt = normalizeTitle(m.title);
-          const yearMatch = !year || Math.abs(Number(m.year) - Number(year)) <= 1;
-          return mt === normTarget && yearMatch;
-        });
-      }
-
-      if (!best || !Array.isArray(best.torrents)) continue;
-      // YTS torrents are almost always MP4 H.264/AAC! Prefer 720p first for fast P2P startup on 1-vCPU VPS
-      const candidates = best.torrents
-        .filter((t) => t.hash && (t.quality === '1080p' || t.quality === '720p') && Number(t.seeds || 0) >= 1)
-        .sort((a, b) => {
-          const qa = a.quality === '720p' ? 2 : 1;
-          const qb = b.quality === '720p' ? 2 : 1;
-          if (qb !== qa) return qb - qa;
-          return Number(b.seeds || 0) - Number(a.seeds || 0);
-        });
-
-      if (candidates.length > 0) {
-        return candidates.map((t) => ({
-          source: 'YTS',
-          title: `${best.title} (${best.year}) [${t.quality}]`,
-          quality: t.quality,
-          seeds: Number(t.seeds || 0),
-          sizeBytes: Number(t.size_bytes || 0),
-          magnet: buildMagnet(t.hash, `${best.title} [${t.quality}] [YTS]`),
-          preferMp4: true,
-        }));
-      }
-    } catch {
-      // try next mirror
     }
+    if (!best || !Array.isArray(best.torrents)) throw new Error('no_torrents');
+
+    const candidates = best.torrents
+      .filter((t) => t.hash && (t.quality === '1080p' || t.quality === '720p') && Number(t.seeds || 0) >= 1)
+      .sort((a, b) => {
+        const qa = a.quality === '720p' ? 2 : 1;
+        const qb = b.quality === '720p' ? 2 : 1;
+        if (qb !== qa) return qb - qa;
+        return Number(b.seeds || 0) - Number(a.seeds || 0);
+      });
+    if (candidates.length === 0) throw new Error('no_matching_quality');
+
+    return candidates.map((t) => ({
+      source: 'YTS',
+      title: `${best.title} (${best.year}) [${t.quality}]`,
+      quality: t.quality,
+      seeds: Number(t.seeds || 0),
+      sizeBytes: Number(t.size_bytes || 0),
+      magnet: buildMagnet(t.hash, `${best.title} [${t.quality}] [YTS]`),
+      preferMp4: true,
+    }));
+  };
+
+  try {
+    return await Promise.any(YTS_MIRRORS.map((m) => tryMirror(m)));
+  } catch {
+    return [];
   }
-  return [];
 }
 
 async function searchApibay(query) {
