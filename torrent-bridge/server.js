@@ -243,12 +243,12 @@ function prewarmFileEdges(file) {
   try {
     const len = file.length;
     if (!len) return;
-    const headEnd = Math.min(512 * 1024 - 1, len - 1);
+    const headEnd = Math.min(256 * 1024 - 1, len - 1);
     const s1 = file.createReadStream({ start: 0, end: headEnd });
     s1.on('data', () => {});
     s1.on('error', () => {});
-    if (len > 1024 * 1024) {
-      const tailStart = Math.max(0, len - 512 * 1024);
+    if (len > 512 * 1024) {
+      const tailStart = Math.max(0, len - 256 * 1024);
       const s2 = file.createReadStream({ start: tailStart, end: len - 1 });
       s2.on('data', () => {});
       s2.on('error', () => {});
@@ -324,9 +324,9 @@ async function resolveCandidateList(candidates, opts = {}) {
     episode = 0,
     isSeries = false,
     preferredLang = null,
-    maxRetries = 4,
+    maxRetries = 3,
     verifyDecode = true,
-    getEngineFn = (m) => getOrCreateEngine(m, 11000),
+    getEngineFn = (m) => getOrCreateEngine(m, 9000),
     inspectFn = null,
   } = opts;
 
@@ -405,8 +405,8 @@ async function resolveCandidateList(candidates, opts = {}) {
           requireAudio: true,
           verifyDecode,
           preferredLang,
-          probeTimeoutMs: 28000,
-          decodeTimeoutMs: 12000,
+          probeTimeoutMs: 18000,
+          decodeTimeoutMs: 8000,
         });
       inspection = fullRes.inspection;
       check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };

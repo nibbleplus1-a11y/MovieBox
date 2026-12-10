@@ -3898,10 +3898,10 @@ async def _resolve_torrent_streams(
         "episode": episode if is_series else 0,
         "imdbId": imdb_id,
         "preferredLang": preferred_lang,
-        "timeoutMs": 55000,
+        "timeoutMs": 40000,
     }
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=43.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
@@ -4396,9 +4396,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             if not dubs or len(dubs) <= 1:
                 try:
                     d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
-                    discovered = await loop.run_in_executor(
-                        _bg_executor,
-                        lambda: engine.discover_all_audio_versions(subject_id, details, d_path)
+                    discovered = await asyncio.wait_for(
+                        loop.run_in_executor(
+                            _bg_executor,
+                            lambda: engine.discover_all_audio_versions(subject_id, details, d_path)
+                        ),
+                        timeout=6.0,
                     )
                     if discovered:
                         dubs = discovered
@@ -4433,7 +4436,13 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     )
                     for d in probe_list
                 ]
-                probe_results = await asyncio.gather(*probe_futs, return_exceptions=True)
+                try:
+                    probe_results = await asyncio.wait_for(
+                        asyncio.gather(*probe_futs, return_exceptions=True),
+                        timeout=6.0,
+                    )
+                except Exception:
+                    probe_results = []
                 for d, res in zip(probe_list, probe_results):
                     if isinstance(res, list) and len(res) > 0:
                         streams = res
@@ -4445,21 +4454,27 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         # If subject_id is a Cinemeta IMDb ID (tt...) and has 0 direct streams, try matching a real MovieBox subject by title first
         if len(streams) == 0 and subject_id.startswith("tt") and title and not is_coming_soon and not strict_mode:
             try:
-                mb_hits = await loop.run_in_executor(
-                    _bg_executor,
-                    lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
+                mb_hits = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        _bg_executor,
+                        lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
+                    ),
+                    timeout=5.0,
                 )
-                for h in (mb_hits or []):
+                for h in (mb_hits or [])[:3]:
                     h_sid = str(h.get("subject_id") or "")
                     if not h_sid or h_sid.startswith("tt"):
                         continue
                     if not _is_sibling_title_match(title, h.get("title") or ""):
                         continue
-                    h_streams = await loop.run_in_executor(
-                        _bg_executor,
-                        lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
-                            sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
-                        )
+                    h_streams = await asyncio.wait_for(
+                        loop.run_in_executor(
+                            _bg_executor,
+                            lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
+                                sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
+                            )
+                        ),
+                        timeout=5.0,
                     )
                     if h_streams:
                         streams = h_streams

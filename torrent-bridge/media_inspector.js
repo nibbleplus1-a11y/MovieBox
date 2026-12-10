@@ -114,8 +114,8 @@ async function inspectMedia(fileOrPath, timeoutMs = 8000) {
       '-print_format', 'json',
       '-show_format',
       '-show_streams',
-      '-analyzeduration', '500000',
-      '-probesize', '262144',
+      '-analyzeduration', '300000',
+      '-probesize', '131072',
       inputTarget,
     ]);
 
