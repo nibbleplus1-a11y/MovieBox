@@ -246,7 +246,11 @@ function _runFfmpegAudioSample(inputTarget, audioStreamIndex, seekSec, timeoutMs
       resolve(res);
     };
 
-    const args = ['-v', 'error'];
+    const args = [
+      '-v', 'error',
+      '-analyzeduration', '300000',
+      '-probesize', '131072',
+    ];
     if (seekSec > 0) {
       args.push('-ss', String(seekSec.toFixed(2)));
     }
@@ -254,7 +258,7 @@ function _runFfmpegAudioSample(inputTarget, audioStreamIndex, seekSec, timeoutMs
       '-i', inputTarget,
       '-map', `0:${audioStreamIndex}`,
       '-vn', '-sn', '-dn',
-      '-t', '0.3',
+      '-t', '1.0',
       '-f', 's16le',
       '-ac', '1',
       '-ar', '16000',
@@ -310,12 +314,14 @@ async function verifyAudioDecode(fileOrPath, inspection, { preferredLang = null,
   const samplePositions = (isShortOrLocal && dur > 6) ? [0, Math.round(dur * 0.25 * 10) / 10] : [0];
 
   return withRangeUrl(fileOrPath, async (inputTarget) => {
+    let lastReason = 'audio_decode_failed';
     for (const track of ordered) {
       let allPosOk = true;
       let totalBytes = 0;
       for (const pos of samplePositions) {
         const res = await _runFfmpegAudioSample(inputTarget, track.index, pos, timeoutMs);
         if (!res.ok) {
+          lastReason = res.reason || 'audio_decode_failed';
           allPosOk = false;
           break;
         }
@@ -334,7 +340,7 @@ async function verifyAudioDecode(fileOrPath, inspection, { preferredLang = null,
     }
     return {
       audio_decode_verified: false,
-      reason: 'audio_decode_failed',
+      reason: lastReason,
       selectedTrack: null,
       decodedBytes: 0,
     };

@@ -324,7 +324,7 @@ async function resolveCandidateList(candidates, opts = {}) {
     episode = 0,
     isSeries = false,
     preferredLang = null,
-    maxRetries = 3,
+    maxRetries = 2,
     verifyDecode = true,
     getEngineFn = (m) => getOrCreateEngine(m, 9000),
     inspectFn = null,
@@ -405,8 +405,8 @@ async function resolveCandidateList(candidates, opts = {}) {
           requireAudio: true,
           verifyDecode,
           preferredLang,
-          probeTimeoutMs: 18000,
-          decodeTimeoutMs: 8000,
+          probeTimeoutMs: 24000,
+          decodeTimeoutMs: 12000,
         });
       inspection = fullRes.inspection;
       check = { valid: fullRes.ok, reason: fullRes.reason, playbackMode: fullRes.playbackMode };
