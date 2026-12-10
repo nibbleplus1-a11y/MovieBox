@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -132,6 +133,9 @@ fun PlayerScreen(
     var seekPreviewDeltaSec by remember { mutableIntStateOf(0) }
     var seekPreviewRateLabel by remember { mutableStateOf("1x") }
     var seekPreviewTick by remember { mutableLongStateOf(0L) }
+    var lastSeekStepAtMs by remember { mutableLongStateOf(0L) }
+    var isRewindFocused by remember { mutableStateOf(false) }
+    var isForwardFocused by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -423,21 +427,29 @@ fun PlayerScreen(
     }
 
     val triggerSeekStep: (Int, Int) -> Unit = { dir, repeatCount ->
-        val (stepSec, rateLabel) = when {
-            repeatCount > 12 -> 60 to "8x"
-            repeatCount > 4 -> 35 to "4x"
-            repeatCount > 0 -> 20 to "2x"
-            else -> 10 to "1x"
+        val now = android.os.SystemClock.uptimeMillis()
+        // Throttle key-repeat floods so holding fast-forward/rewind stays smooth and controllable
+        if (repeatCount > 0 && (now - lastSeekStepAtMs) < 120L) {
+            // Skip intermediate repeat frames while keeping preview alive
+            seekPreviewTick++
+        } else {
+            lastSeekStepAtMs = now
+            val (stepSec, rateLabel) = when {
+                repeatCount > 30 -> 35 to "6x"
+                repeatCount > 16 -> 25 to "4x"
+                repeatCount > 6 -> 15 to "2x"
+                else -> 10 to "1x"
+            }
+            val basePos = if (seekPreviewActive) seekPreviewTargetMs else exoPlayer.currentPosition.coerceAtLeast(0L)
+            val rawTarget = basePos + (dir * stepSec * 1000L)
+            val maxPos = if (durationMs > 0L) durationMs else Long.MAX_VALUE
+            val clamped = rawTarget.coerceIn(0L, maxPos)
+            seekPreviewTargetMs = clamped
+            seekPreviewDeltaSec += dir * stepSec
+            seekPreviewRateLabel = rateLabel
+            seekPreviewTick++
+            exoPlayer.seekTo(clamped)
         }
-        val basePos = if (seekPreviewActive) seekPreviewTargetMs else exoPlayer.currentPosition.coerceAtLeast(0L)
-        val rawTarget = basePos + (dir * stepSec * 1000L)
-        val maxPos = if (durationMs > 0L) durationMs else Long.MAX_VALUE
-        val clamped = rawTarget.coerceIn(0L, maxPos)
-        seekPreviewTargetMs = clamped
-        seekPreviewDeltaSec += dir * stepSec
-        seekPreviewRateLabel = rateLabel
-        seekPreviewTick++
-        exoPlayer.seekTo(clamped)
     }
 
     Box(
@@ -475,6 +487,12 @@ fun PlayerScreen(
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                         if (!showControls && !showPauseAd) {
                             showControls = true
+                            true
+                        } else if (showControls && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd && isRewindFocused) {
+                            triggerSeekStep(-1, event.nativeKeyEvent.repeatCount)
+                            true
+                        } else if (showControls && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd && isForwardFocused) {
+                            triggerSeekStep(1, event.nativeKeyEvent.repeatCount)
                             true
                         } else {
                             false
@@ -889,8 +907,9 @@ fun PlayerScreen(
                     ) {
                         IconButton(
                             onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                                triggerSeekStep(-1, 0)
                             },
+                            modifier = Modifier.onFocusChanged { isRewindFocused = it.isFocused },
                             colors = IconButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -928,8 +947,9 @@ fun PlayerScreen(
 
                         IconButton(
                             onClick = {
-                                exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                                triggerSeekStep(1, 0)
                             },
+                            modifier = Modifier.onFocusChanged { isForwardFocused = it.isFocused },
                             colors = IconButtonDefaults.colors(
                                 containerColor = CinemaColors.GlassSurface,
                                 contentColor = CinemaColors.TextPrimary,
@@ -995,6 +1015,25 @@ fun PlayerScreen(
                     color = CinemaColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
+                val previewFraction = if (durationMs > 0L) {
+                    (seekPreviewTargetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.2f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(previewFraction)
+                            .background(CinemaColors.ElectricCyan),
+                    )
+                }
             }
         }
 
