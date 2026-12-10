@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.cinematv.app.data.model.CinemaItem
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -65,8 +64,7 @@ class UserPreferencesStore(private val context: Context) {
     private fun parseList(raw: String?): List<CinemaItem> {
         if (raw.isNullOrBlank()) return emptyList()
         return try {
-            val type = object : TypeToken<List<CinemaItem>>() {}.type
-            gson.fromJson<List<CinemaItem>>(raw, type) ?: emptyList()
+            gson.fromJson(raw, Array<CinemaItem>::class.java)?.toList() ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }

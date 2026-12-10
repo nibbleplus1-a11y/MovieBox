@@ -1,8 +1,8 @@
 {
-  "version": "1.3.10",
-  "version_code": 14,
+  "version": "1.3.9",
+  "version_code": 13,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.10: Fixed D-Pad top bar focus trap when closing a movie from scrolled shelves, and upgraded Continue Watching & Resume across Hero, shelves, and Detail.",
+  "changelog": "✨ MovieVerse TV v1.3.9: Fixed D-Pad focus getting stuck in top nav bar after closing a movie, and made Continue Watching shelf immediately visible on Home.",
   "force_update": false
 }
