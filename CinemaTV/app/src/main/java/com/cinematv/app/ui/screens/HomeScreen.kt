@@ -86,6 +86,7 @@ fun HomeScreen(
     ) {
         if (state.heroItems.isNotEmpty()) {
             val activeHero = state.heroItems[heroIndex.coerceIn(0, state.heroItems.lastIndex)]
+            val hasContinueWatching = state.shelves.any { it.id == "continue_watching" && it.items.isNotEmpty() }
             item(key = "hero_banner") {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     HeroBanner(
@@ -95,6 +96,7 @@ fun HomeScreen(
                         watchNowFocusRequester = heroWatchFocus,
                         isInWatchlist = activeHero.id in state.watchlistIds,
                         onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        compactHeight = hasContinueWatching,
                     )
                     if (state.heroItems.size > 1) {
                         Row(

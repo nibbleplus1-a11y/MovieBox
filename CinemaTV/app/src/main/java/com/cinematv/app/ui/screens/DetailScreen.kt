@@ -103,9 +103,19 @@ fun DetailScreen(
     }
 
     val watchNowFocus = remember { FocusRequester() }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(detail.id) {
         kotlinx.coroutines.delay(80L)
         runCatching { watchNowFocus.requestFocus() }
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, detail.id) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                runCatching { watchNowFocus.requestFocus() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val activeSeasonObj = detail.seasons.find { it.season == selectedSeason }

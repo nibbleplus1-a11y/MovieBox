@@ -1,8 +1,8 @@
 {
-  "version": "1.3.8",
-  "version_code": 12,
+  "version": "1.3.9",
+  "version_code": 13,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "✨ MovieVerse TV v1.3.8: 75s Tier-2 timeout, instant ExoPlayer resume seek via setMediaItem(startPos), and guaranteed progress save on Back press.",
+  "changelog": "✨ MovieVerse TV v1.3.9: Fixed D-Pad focus getting stuck in top nav bar after closing a movie, and made Continue Watching shelf immediately visible on Home.",
   "force_update": false
 }

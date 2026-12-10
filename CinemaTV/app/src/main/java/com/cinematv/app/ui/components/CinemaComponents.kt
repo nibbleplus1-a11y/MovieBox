@@ -109,12 +109,17 @@ fun CinemaTopBar(
         TopDestination.Watchlist
     )
 
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val handleDownKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { ev ->
         if (ev.type == KeyEventType.KeyDown &&
-            ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN &&
-            downFocusRequester != null
+            ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
         ) {
-            runCatching { downFocusRequester.requestFocus() }.isSuccess
+            // Never swallow DPAD_DOWN if focusRequester fails; fall back to native Compose 2D down navigation
+            val movedNative = focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+            if (!movedNative && downFocusRequester != null) {
+                runCatching { downFocusRequester.requestFocus() }
+            }
+            true
         } else {
             false
         }
@@ -424,12 +429,13 @@ fun HeroBanner(
     modifier: Modifier = Modifier,
     watchNowFocusRequester: FocusRequester? = null,
     isInWatchlist: Boolean = false,
-    onToggleWatchlist: ((CinemaItem) -> Unit)? = null
+    onToggleWatchlist: ((CinemaItem) -> Unit)? = null,
+    compactHeight: Boolean = false
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(385.dp)
+            .height(if (compactHeight) 300.dp else 360.dp)
     ) {
         AsyncImage(
             model = item.backdropUrl,
