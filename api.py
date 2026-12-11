@@ -4252,16 +4252,25 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                                 try:
                                     mbox_hits = engine.search(c_meta.get("name"), per_page=10)
                                     tt_dubs = []
+                                    matched_sid = None
+                                    matched_dpath = None
                                     for hit in mbox_hits:
                                         h_sid = str(hit.get("subject_id") or "")
                                         if not h_sid or h_sid.startswith("tt"):
                                             continue
+                                        if not matched_sid and _is_sibling_title_match(c_meta.get("name") or "", hit.get("title") or ""):
+                                            matched_sid = h_sid
+                                            matched_dpath = hit.get("detail_path")
                                         for hd in hit.get("dubs", []):
                                             if not any(x.get("subject_id") == hd.get("subject_id") for x in tt_dubs):
                                                 tt_dubs.append(hd)
                                         h_tag = _audio_label_from_title(hit.get("title") or "")
                                         if h_tag and not any(x.get("subject_id") == h_sid for x in tt_dubs):
                                             _append_dub(tt_dubs, h_sid, h_tag)
+                                    if matched_sid:
+                                        det["matched_subject_id"] = matched_sid
+                                        if matched_dpath:
+                                            det["detail_path"] = matched_dpath
                                     if tt_dubs:
                                         det["dubs"] = tt_dubs
                                 except Exception:
@@ -4454,32 +4463,48 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         # If subject_id is a Cinemeta IMDb ID (tt...) and has 0 direct streams, try matching a real MovieBox subject by title first
         if len(streams) == 0 and subject_id.startswith("tt") and title and not is_coming_soon and not strict_mode:
             try:
-                mb_hits = await asyncio.wait_for(
-                    loop.run_in_executor(
-                        _bg_executor,
-                        lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
-                    ),
-                    timeout=5.0,
-                )
-                for h in (mb_hits or [])[:3]:
-                    h_sid = str(h.get("subject_id") or "")
-                    if not h_sid or h_sid.startswith("tt"):
-                        continue
-                    if not _is_sibling_title_match(title, h.get("title") or ""):
-                        continue
+                pre_sid = details.get("matched_subject_id") if details else None
+                pre_dpath = details.get("detail_path") if details else None
+                if pre_sid and not str(pre_sid).startswith("tt"):
                     h_streams = await asyncio.wait_for(
                         loop.run_in_executor(
                             _bg_executor,
-                            lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
+                            lambda sid_val=str(pre_sid), dpath_val=pre_dpath: engine.get_streams(
                                 sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
                             )
                         ),
-                        timeout=5.0,
+                        timeout=8.0,
                     )
                     if h_streams:
                         streams = h_streams
-                        resolved_subject_id = h_sid
-                        break
+                        resolved_subject_id = str(pre_sid)
+                if not streams:
+                    mb_hits = await asyncio.wait_for(
+                        loop.run_in_executor(
+                            _bg_executor,
+                            lambda: engine.search(title, page=1, per_page=10, client_ip=client_ip)
+                        ),
+                        timeout=8.0,
+                    )
+                    for h in (mb_hits or [])[:3]:
+                        h_sid = str(h.get("subject_id") or "")
+                        if not h_sid or h_sid.startswith("tt"):
+                            continue
+                        if not _is_sibling_title_match(title, h.get("title") or ""):
+                            continue
+                        h_streams = await asyncio.wait_for(
+                            loop.run_in_executor(
+                                _bg_executor,
+                                lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
+                                    sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
+                                )
+                            ),
+                            timeout=8.0,
+                        )
+                        if h_streams:
+                            streams = h_streams
+                            resolved_subject_id = h_sid
+                            break
             except Exception:
                 pass
 
