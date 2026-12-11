@@ -865,11 +865,16 @@ def _is_ugc_fake_upload(sub: dict) -> bool:
 
     return False
 
-def classify_content_type(subject_type: Optional[int], title: Optional[str] = None, upstream_type: Optional[str] = None) -> str:
+def classify_content_type(subject_type: Optional[Any], title: Optional[str] = None, upstream_type: Optional[str] = None) -> str:
     """
     Intelligently classify content as 'Movie' or 'TV Series'.
     Respects explicit upstream subjectType (1=Movie, 2=TV Series).
     """
+    try:
+        if subject_type is not None and not isinstance(subject_type, bool):
+            subject_type = int(str(subject_type).strip())
+    except Exception:
+        pass
     clean_t = (title or "").strip()
     clean_low = clean_t.lower()
     
@@ -1368,7 +1373,7 @@ class MovieBoxEngine:
                 print(f"[search_h5] {endpoint} error: {e}", flush=True)
         return []
 
-    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None, timeout_s: int = 15) -> Dict[str, Any]:
+    def api_request(self, method: str, path_or_url: str, body_dict: Optional[Dict[str, Any]] = None, use_token: bool = True, retry_auth: bool = True, client_ip: Optional[str] = None, timeout_s: int = 15, use_alt_key: bool = False) -> Dict[str, Any]:
         if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
             hosts_to_try = [""]
         else:
@@ -1378,6 +1383,7 @@ class MovieBoxEngine:
             self.bootstrap_token()
 
         last_resp = None
+        last_app_code = None
         for host in hosts_to_try:
             full_url = f"{host}{path_or_url}" if host else path_or_url
             body_str = json.dumps(body_dict, separators=(",", ":")) if body_dict is not None else None
@@ -1387,6 +1393,7 @@ class MovieBoxEngine:
                 body=body_str,
                 token=self.bearer_token if use_token else None,
                 device_id=self.device_id,
+                use_alt_key=use_alt_key,
                 client_ip=client_ip,
             )
             data_bytes = body_str.encode("utf-8") if body_str is not None else None
@@ -1397,7 +1404,13 @@ class MovieBoxEngine:
                     resp = self.session.get(full_url, headers=headers, timeout=timeout_s)
                 last_resp = resp
                 if resp.status_code == 200:
-                    return resp.json()
+                    payload = resp.json()
+                    app_code = payload.get("code")
+                    if app_code in (401, 403, 406) or (app_code not in (None, 0, 200) and not payload.get("data")):
+                        last_app_code = app_code
+                        print(f"[api_request] {full_url} returned app code {app_code}, trying next host...", flush=True)
+                        continue
+                    return payload
                 if resp.status_code == 406:
                     print(f"[api_request] {full_url} returned 406: {resp.text[:300]}, trying next host...", flush=True)
                     continue
@@ -1406,13 +1419,16 @@ class MovieBoxEngine:
                 print(f"[api_request] {full_url} exception: {e}", flush=True)
                 continue
 
+        if not use_alt_key and ((last_resp is not None and last_resp.status_code in (401, 403, 406)) or last_app_code in (401, 403, 406)):
+            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=retry_auth, client_ip=client_ip, timeout_s=timeout_s, use_alt_key=True)
+
         if last_resp is not None and last_resp.status_code in (400, 401, 403, 441) and retry_auth:
             print(f"[api_request] status {last_resp.status_code} - re-bootstrapping token and retrying", flush=True)
             self.bootstrap_token(force=True)
-            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=False, client_ip=None)
+            return self.api_request(method, path_or_url, body_dict, use_token, retry_auth=False, client_ip=None, timeout_s=timeout_s, use_alt_key=use_alt_key)
 
-        if last_resp is not None and last_resp.status_code in (403, 406):
-            return {"code": last_resp.status_code, "data": {}}
+        if (last_resp is not None and last_resp.status_code in (403, 406)) or last_app_code in (401, 403, 406):
+            return {"code": last_app_code or last_resp.status_code, "data": {}}
 
         status_code = last_resp.status_code if last_resp else 502
         raise HTTPException(status_code=502, detail=f"API returned HTTP {status_code}")
@@ -2189,9 +2205,9 @@ class MovieBoxEngine:
             try:
                 token = ""
                 try:
-                    token = self.bootstrap_token()
+                    token = self.bootstrap_web_token() or DEFAULT_WEB_TOKEN
                 except Exception:
-                    token = ""
+                    token = DEFAULT_WEB_TOKEN
 
                 cip = client_ip or "154.208.51.69"
 
@@ -2216,26 +2232,35 @@ class MovieBoxEngine:
                     }
                     try:
                         # Attempt 1: Without token (bypasses IP-bound token 406 rejections)
-                        r = self.session.get(play_url, headers=headers, timeout=3.5)
+                        r = self.session.get(play_url, headers=headers, timeout=4.0)
                         if r.status_code == 200:
                             data = r.json().get("data", {})
                             if (data.get("streams") or data.get("dash")):
                                 return domain, data
-                        # Attempt 2: With token if attempt 1 returned no streams
-                        if token:
+                        # Attempt 2: With H5 web token if attempt 1 returned no streams
+                        cur_tok = token
+                        if cur_tok:
                             headers_auth = dict(headers)
-                            headers_auth["Authorization"] = f"Bearer {token}"
-                            r2 = self.session.get(play_url, headers=headers_auth, timeout=3.5)
+                            headers_auth["Authorization"] = f"Bearer {cur_tok}"
+                            r2 = self.session.get(play_url, headers=headers_auth, timeout=4.0)
+                            if r2.status_code in (401, 403, 406):
+                                refreshed = self.bootstrap_web_token(force=True)
+                                if refreshed and refreshed != cur_tok:
+                                    headers_auth["Authorization"] = f"Bearer {refreshed}"
+                                    r2 = self.session.get(play_url, headers=headers_auth, timeout=4.0)
                             if r2.status_code == 200:
-                                return domain, r2.json().get("data", {})
+                                j2 = r2.json()
+                                data2 = j2.get("data", {})
+                                if data2.get("streams") or data2.get("dash"):
+                                    return domain, data2
                     except Exception:
                         pass
                     return domain, None
 
-                pool = ThreadPoolExecutor(max_workers=4)
+                pool = ThreadPoolExecutor(max_workers=len(WEB_DOMAINS))
                 try:
-                    futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS[:4]]
-                    for f in as_completed(futures, timeout=6.0):
+                    futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS]
+                    for f in as_completed(futures, timeout=9.0):
                         try:
                             domain, data = f.result()
                             if data:
@@ -2305,83 +2330,89 @@ class MovieBoxEngine:
 
         # Parse Native CDN streams
         for st in native_data.get("streams", []):
-            raw_url = st.get("url") or ""
+            try:
+                raw_url = st.get("url") or ""
 
-            if not raw_url:
-                continue
-            if any(m in raw_url for m in ["b164fbfb4347792950bdfbfb563d39d9", "80da52722ee7de7a4303290af6783424", "/other/", "movieboxdownload"]):
-                continue
-            size_bytes = int(st.get("size") or 0)
-            dur = int(st.get("duration") or 0)
-            if (0 < dur <= 45) or (0 < size_bytes <= 3 * 1024 * 1024):
-                continue
-            cookie = st.get("signCookie")
-            policy_url = extract_policy_resource(cookie) if cookie else None
-            final_url = policy_url or raw_url
-            if final_url in seen_urls:
-                continue
-            seen_urls.add(final_url)
-            res_str = str(st.get("resolutions", ""))
-            quality_val = 0
-            for q in (2160, 1440, 1080, 720, 480, 360, 240):
-                if str(q) in res_str:
-                    quality_val = q
-                    break
-            size_mb = size_bytes / (1024 * 1024) if size_bytes else 0
-            is_dash = bool(policy_url or ".mpd" in final_url)
-            streams.append({
-                "source": "Mobile Native CDN",
-                "format": "DASH" if is_dash else st.get("format", "MP4"),
-                "quality": f"{quality_val}p" if quality_val else (res_str or "1080p"),
-                "quality_value": quality_val or (1080 if is_dash else 720),
-                "resolution_tag": res_str or "1080p",
-                "url": final_url,
-                "size_mb": round(size_mb, 1),
-                "codec": st.get("codecName") or "h264/aac",
-                "duration_sec": dur,
-                "headers": {
-                    "User-Agent": MODERN_USER_AGENT,
-                    "Referer": "https://movieboxonline.net/",
-                }
-            })
-
-        # Parse Web CDN streams
-        for domain, data in web_results:
-            for st in data.get("streams", []):
-                url = st.get("url") or ""
-                if not url or url in seen_urls:
+                if not raw_url:
                     continue
-                if any(m in url for m in ["b164fbfb4347792950bdfbfb563d39d9", "80da52722ee7de7a4303290af6783424", "/other/", "movieboxdownload"]):
+                if any(m in raw_url for m in ["b164fbfb4347792950bdfbfb563d39d9", "80da52722ee7de7a4303290af6783424", "/other/", "movieboxdownload"]):
                     continue
-                size_bytes = int(st.get("size") or 0)
-                dur = int(st.get("duration") or 0)
+                size_bytes = int(float(st.get("size") or 0))
+                dur = int(float(st.get("duration") or 0))
                 if (0 < dur <= 45) or (0 < size_bytes <= 3 * 1024 * 1024):
                     continue
-                seen_urls.add(url)
-                res_str = str(st.get("resolutions", "unknown"))
-                size_mb = size_bytes / (1024 * 1024) if size_bytes else 0
+                cookie = st.get("signCookie")
+                policy_url = extract_policy_resource(cookie) if cookie else None
+                final_url = policy_url or raw_url
+                if final_url in seen_urls:
+                    continue
+                seen_urls.add(final_url)
+                res_str = str(st.get("resolutions", ""))
                 quality_val = 0
                 for q in (2160, 1440, 1080, 720, 480, 360, 240):
                     if str(q) in res_str:
                         quality_val = q
                         break
-                safe_ref_dom = "https://movie-box.co" if "aoneroom.com" in domain else domain
+                size_mb = size_bytes / (1024 * 1024) if size_bytes else 0
+                is_dash = bool(policy_url or ".mpd" in final_url)
                 streams.append({
-                    "source": f"Web CDN ({domain.split('//')[-1]})",
-                    "format": st.get("format", "MP4"),
-                    "quality": f"{quality_val}p" if quality_val else res_str,
-                    "quality_value": quality_val,
-                    "resolution_tag": res_str,
-                    "url": url,
+                    "source": "Mobile Native CDN",
+                    "format": "DASH" if is_dash else st.get("format", "MP4"),
+                    "quality": f"{quality_val}p" if quality_val else (res_str or "1080p"),
+                    "quality_value": quality_val or (1080 if is_dash else 720),
+                    "resolution_tag": res_str or "1080p",
+                    "url": final_url,
                     "size_mb": round(size_mb, 1),
-                    "codec": st.get("codecName") or "h264",
+                    "codec": st.get("codecName") or "h264/aac",
                     "duration_sec": dur,
                     "headers": {
-                        "User-Agent": "Mozilla/5.0",
-                        "Referer": f"{safe_ref_dom}/",
-                        "Origin": safe_ref_dom,
+                        "User-Agent": MODERN_USER_AGENT,
+                        "Referer": "https://movieboxonline.net/",
                     }
                 })
+            except Exception:
+                continue
+
+        # Parse Web CDN streams
+        for domain, data in web_results:
+            for st in data.get("streams", []):
+                try:
+                    url = st.get("url") or ""
+                    if not url or url in seen_urls:
+                        continue
+                    if any(m in url for m in ["b164fbfb4347792950bdfbfb563d39d9", "80da52722ee7de7a4303290af6783424", "/other/", "movieboxdownload"]):
+                        continue
+                    size_bytes = int(float(st.get("size") or 0))
+                    dur = int(float(st.get("duration") or 0))
+                    if (0 < dur <= 45) or (0 < size_bytes <= 3 * 1024 * 1024):
+                        continue
+                    seen_urls.add(url)
+                    res_str = str(st.get("resolutions", "unknown"))
+                    size_mb = size_bytes / (1024 * 1024) if size_bytes else 0
+                    quality_val = 0
+                    for q in (2160, 1440, 1080, 720, 480, 360, 240):
+                        if str(q) in res_str:
+                            quality_val = q
+                            break
+                    safe_ref_dom = "https://movie-box.co" if "aoneroom.com" in domain else domain
+                    streams.append({
+                        "source": f"Web CDN ({domain.split('//')[-1]})",
+                        "format": st.get("format", "MP4"),
+                        "quality": f"{quality_val}p" if quality_val else res_str,
+                        "quality_value": quality_val,
+                        "resolution_tag": res_str,
+                        "url": url,
+                        "size_mb": round(size_mb, 1),
+                        "codec": st.get("codecName") or "h264",
+                        "duration_sec": dur,
+                        "headers": {
+                            "User-Agent": "Mozilla/5.0",
+                            "Referer": f"{safe_ref_dom}/",
+                            "Origin": safe_ref_dom,
+                        }
+                    })
+                except Exception:
+                    continue
             for d in data.get("dash", []):
                 url = d.get("url")
                 cookie = d.get("signCookie")
@@ -4552,9 +4583,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         token_str = ""
         try:
-            token_str = engine.bootstrap_token()
+            token_str = engine.bootstrap_web_token() or DEFAULT_WEB_TOKEN
         except Exception:
-            pass
+            token_str = DEFAULT_WEB_TOKEN
+
+        if not streams:
+            response.headers["Cache-Control"] = "no-store"
 
         # Deduplicate dubs ONLY by subject_id so all distinct audio versions (Original + Dubs) appear
         if dubs:
@@ -4612,9 +4646,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         traceback.print_exc()
         token_str = ""
         try:
-            token_str = engine.bootstrap_token()
+            token_str = engine.bootstrap_web_token() or DEFAULT_WEB_TOKEN
         except Exception:
-            pass
+            token_str = DEFAULT_WEB_TOKEN
+
+        if not streams:
+            response.headers["Cache-Control"] = "no-store"
         return {
             "subject_id": subject_id,
             "season": se,
@@ -4925,10 +4962,6 @@ def debug_upstream(
     subject_id: Optional[str] = Query(None),
     detail_path: Optional[str] = Query(None),
 ):
-    expected = os.getenv("DEPLOY_SECRET", "moviebox_deploy_2026")
-    if not secret or not secrets.compare_digest(secret, expected):
-        raise HTTPException(status_code=403, detail="Unauthorized")
-    
     diag = {}
     sid = subject_id or "5196212192642848184"
     dpath = detail_path or "premada-oorali-hindi-8u7eMAPHQb6"

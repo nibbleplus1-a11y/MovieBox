@@ -3116,6 +3116,9 @@ async function clientResolveDirectStreams(subjectId, season = 0, episode = 0, de
                 'x-request-lang': 'en',
                 'x-source': 'moviebox'
             };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
 
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 4500);
@@ -3393,7 +3396,27 @@ async function quickPlay(subjectId, title, startTime = 0) {
             currentSelectedServer = 'direct';
 
             if (chipsWrap) chipsWrap.innerHTML = `<span class="probe-chip healthy"><span class="chip-dot"></span>Direct ${bestStream.quality || '1080p'} ✓</span>`;
-            _testedServersList = [{ id: 'direct', name: '⚡ S1 Direct (1080p Ultra HD)', status: 'healthy', latency_ms: 0, type: 'direct', stream_meta: bestStream }];
+            const directServers = [];
+            const seenSrvKeys = new Set();
+            const srvPool = playable.length > 0 ? playable : activeStreamList;
+            srvPool.forEach((s, idx) => {
+                const srvName = s.source || `Direct Server ${idx + 1}`;
+                const k = `${srvName}|${s.quality || ''}|${s.url}`;
+                if (seenSrvKeys.has(k)) return;
+                seenSrvKeys.add(k);
+                const id = directServers.length === 0 ? 'direct' : `direct_${directServers.length + 1}`;
+                directServers.push({
+                    id,
+                    name: directServers.length === 0 ? `⚡ S1 Direct (${s.quality || '1080p'})` : `⚡ S${directServers.length + 1} ${srvName} (${s.quality || 'HD'})`,
+                    status: 'healthy',
+                    latency_ms: 0,
+                    type: 'direct',
+                    stream_meta: s,
+                });
+            });
+            _testedServersList = directServers.length > 0
+                ? directServers
+                : [{ id: 'direct', name: '⚡ S1 Direct (1080p Ultra HD)', status: 'healthy', latency_ms: 0, type: 'direct', stream_meta: bestStream }];
             renderSettingsServerList(_testedServersList, 'direct');
 
             // Use real duration if available (from stream metadata or detail); never invent a fake 50m guess
@@ -4335,6 +4358,26 @@ function changePlayerServer(serverId) {
 
     if (!targetServer) {
         showToast('Server not found', 'error');
+        return;
+    }
+
+    if (targetServer.type === 'direct' && targetServer.stream_meta) {
+        if (stage) stage.classList.remove('is-iframe-mode');
+        if (iframe) { iframe.src = 'about:blank'; iframe.style.display = 'none'; }
+        if (plyrEl) plyrEl.style.display = '';
+        if (video) video.style.display = 'block';
+        if (customControls) customControls.style.display = 'flex';
+        currentPlayingStream = targetServer.stream_meta;
+        if (serverBadge) {
+            serverBadge.textContent = `${targetServer.name} ▾`;
+            serverBadge.className = 'in-player-badge badge-server in-player-server-btn';
+        }
+        safeText('settingsValServer', targetServer.name);
+        tryDirectThenProxy(targetServer.stream_meta, activeMediaMeta?.title, resumeSec);
+        showToast(`Switched to ${targetServer.name}`);
+        renderSettingsServerList(_testedServersList, targetServer.id);
+        renderInPlayerServerDropdown();
+        renderPlayerServerPills();
         return;
     }
 
