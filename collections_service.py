@@ -475,12 +475,14 @@ def get_collection_detail(engine: Any, slug: str) -> Optional[Dict[str, Any]]:
 
 
 def get_seasonal_feed_payload(engine: Any) -> Optional[Dict[str, Any]]:
-    """Fast non-blocking seasonal payload for /api/feed injection."""
+    """Fast non-blocking seasonal payload for /api/feed injection (reads disk/memory cache only)."""
     active_ev = get_active_seasonal_event()
     if not active_ev:
         return None
-    cache = ensure_collections_cache(engine, background=True)
-    seasonal_obj = (cache.get("seasonal") or {}).get(active_ev["slug"])
+    with _lock:
+        if not _mem_cache:
+            _mem_cache.update(_load_disk_cache())
+        seasonal_obj = (_mem_cache.get("seasonal") or {}).get(active_ev["slug"])
     if seasonal_obj and seasonal_obj.get("items"):
         return seasonal_obj
     return None

@@ -29,7 +29,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 import httpx
 import collections_service
-import infra_security
 
 try:
     from curl_cffi import requests as cr
@@ -77,9 +76,6 @@ class SelectiveGZipMiddleware:
         await self.gzip_app(scope, receive, send)
 
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
-app.add_middleware(infra_security.BrotliCompressionMiddleware, skip_prefixes=_GZIP_SKIP_PREFIXES, minimum_size=600)
-app.add_middleware(infra_security.RateLimitMiddleware, skip_prefixes=_GZIP_SKIP_PREFIXES)
-app.add_middleware(infra_security.IdempotencyMiddleware, ttl_seconds=600)
 
 app.add_middleware(
     CORSMiddleware,
@@ -589,7 +585,6 @@ class SimpleCache:
         self.default_ttl = default_ttl
         self.cache = OrderedDict()
         self._lock = threading.Lock()
-        self._redis = infra_security.RedisL2Adapter()
         self._db = None
         try:
             target_db = db_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "shared_cache.db")
@@ -612,13 +607,6 @@ class SimpleCache:
                 if now < exp:
                     return val
                 del self.cache[key]
-            if self._is_shared(key):
-                r_val = self._redis.get(key)
-                if r_val is not None:
-                    if len(self.cache) >= self.maxsize:
-                        self.cache.popitem(last=False)
-                    self.cache[key] = (r_val, now + self.default_ttl)
-                    return r_val
             if self._db is not None and self._is_shared(key):
                 try:
                     row = self._db.execute("SELECT v, exp FROM kv WHERE k = ?", (key,)).fetchone()
@@ -644,8 +632,6 @@ class SimpleCache:
             if len(self.cache) >= self.maxsize:
                 self.cache.popitem(last=False)
             self.cache[key] = (val, exp)
-            if self._is_shared(key):
-                self._redis.set(key, val, ttl=ttl)
             if self._db is not None and self._is_shared(key):
                 try:
                     self._db.execute(
@@ -659,8 +645,6 @@ class SimpleCache:
     def delete(self, key: str) -> None:
         with self._lock:
             self.cache.pop(key, None)
-            if self._is_shared(key):
-                self._redis.delete(key)
             if self._db is not None and self._is_shared(key):
                 try:
                     self._db.execute("DELETE FROM kv WHERE k = ?", (key,))
@@ -2371,8 +2355,6 @@ class MovieBoxEngine:
                 cip = client_ip or "154.208.51.69"
 
                 def _fetch_domain(domain: str):
-                    if infra_security.upstream_breaker.is_open(domain):
-                        return domain, None
                     play_url = (
                         f"{domain}/wefeed-h5-bff/web/subject/play?"
                         f"subjectId={subject_id}&se={season}&ep={episode}&detailPath={d_path}"
@@ -2393,14 +2375,11 @@ class MovieBoxEngine:
                     try:
                         r = self.session.get(play_url, headers=headers, timeout=3.5)
                         if r.status_code == 200:
-                            infra_security.upstream_breaker.record_success(domain)
                             data = r.json().get("data", {})
                             if data.get("streams") or data.get("dash") or data.get("hls"):
                                 return domain, data
-                        elif r.status_code in (403, 429) or r.status_code >= 500:
-                            infra_security.upstream_breaker.record_failure(domain)
                     except Exception:
-                        infra_security.upstream_breaker.record_failure(domain)
+                        pass
                     return domain, None
 
                 pool = ThreadPoolExecutor(max_workers=len(WEB_DOMAINS))
@@ -6402,36 +6381,6 @@ def _inject_seasonal_into_feed(feed_dict: Dict[str, Any]) -> Dict[str, Any]:
         return out
     except Exception:
         return feed_dict
-
-
-@app.post("/api/auth/login")
-async def auth_login(request: Request, response: Response):
-    body = await request.json()
-    username = str(body.get("username") or "").strip()
-    password = str(body.get("password") or "")
-    admin_pw_hash = os.getenv("ADMIN_PASSWORD_HASH") or ""
-    admin_secret = os.getenv("ADMIN_SECRET") or os.getenv("MOVIEBOX_ADMIN_SECRET") or ""
-    valid = False
-    if admin_pw_hash:
-        valid = infra_security.verify_password(password, admin_pw_hash)
-    elif admin_secret:
-        valid = secrets.compare_digest(password, admin_secret)
-    if not username or not valid:
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-    is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-    infra_security.set_secure_session_cookie(response, username=username, role="admin", is_https=is_https)
-    return {"status": "ok", "username": username, "role": "admin"}
-
-
-@app.get("/api/auth/me")
-def auth_me(sess: Dict[str, Any] = Depends(infra_security.require_rbac_role({"admin", "moderator", "viewer"}))):
-    return sess
-
-
-@app.post("/api/auth/logout")
-def auth_logout(response: Response):
-    response.delete_cookie("mv_session", path="/")
-    return {"status": "ok"}
 
 
 @app.get("/api/collections")
