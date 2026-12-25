@@ -49,15 +49,15 @@ export const CONFIG = {
 
   // App colors — dark cinema theme
   COLORS: {
-    bg: '#0A0A0F',
-    card: '#16161E',
-    nav: '#12121A',
-    accent: '#FF2E55',
+    bg: '#0E0A14',
+    card: '#181422',
+    nav: '#181422',
+    accent: '#E11D48',
     accentSecondary: '#8B5CF6',
     text: '#FFFFFF',
-    textSecondary: '#B0B0CC',
-    navSelected: '#8B5CF6',
-    navUnselected: '#555577',
+    textSecondary: '#A6A1B5',
+    navSelected: '#E11D48',
+    navUnselected: '#7A748E',
   },
 };
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Platform, PermissionsAndroid, AppState, Text, TextInput } from 'react-native';
+import { Platform, PermissionsAndroid, AppState, Text, TextInput, View, TouchableOpacity } from 'react-native';
 
 // Cap Android/iOS system font scaling so large accessibility fonts never overflow buttons/cards
 (Text as any).defaultProps = { ...((Text as any).defaultProps || {}), maxFontSizeMultiplier: 1.15 };
@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import SplashScreen from './components/SplashScreen';
 import HomeScreen from './screens/HomeScreen';
@@ -46,26 +46,101 @@ const NavTheme = {
   },
 };
 
-const TAB_ICONS: Record<
-  string,
-  { icon: keyof typeof Ionicons.glyphMap; activeIcon: keyof typeof Ionicons.glyphMap }
-> = {
-  Home:      { icon: 'home-outline',      activeIcon: 'home' },
-  Search:    { icon: 'search-outline',    activeIcon: 'search' },
-  Sports:    { icon: 'football-outline',  activeIcon: 'football' },
-  Downloads: { icon: 'download-outline',  activeIcon: 'download' },
-  Watchlist: { icon: 'bookmark-outline',  activeIcon: 'bookmark' },
-  Settings:  { icon: 'settings-outline',  activeIcon: 'settings' },
+const TAB_LABELS: Record<string, string> = {
+  Home: 'Home',
+  Search: 'Search',
+  Sports: 'Sports',
+  Downloads: 'Saved',
+  Watchlist: 'My list',
 };
 
-function TabIcon({ name, focused }: { name: string; focused: boolean }) {
-  const cfg = TAB_ICONS[name] || { icon: 'cube-outline', activeIcon: 'cube' };
+function FloatingPillTabBar({ state, navigation, activeCount }: any) {
+  const insets = useSafeAreaInsets();
   return (
-    <Ionicons
-      name={focused ? cfg.activeIcon : cfg.icon}
-      size={24}
-      color={focused ? CONFIG.COLORS.accent : 'rgba(255,255,255,0.35)'}
-    />
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: 'absolute',
+        left: 16,
+        right: 16,
+        bottom: Math.max(insets.bottom, 12),
+        alignItems: 'center',
+      }}
+    >
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: '#181422',
+          borderRadius: 999,
+          padding: 6,
+          width: '100%',
+          borderWidth: 1,
+          borderColor: 'rgba(255,255,255,0.08)',
+          elevation: 24,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 10 },
+          shadowOpacity: 0.55,
+          shadowRadius: 20,
+        }}
+      >
+        {state.routes.map((route: any, index: number) => {
+          const isFocused = state.index === index;
+          const label = TAB_LABELS[route.name] || route.name;
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
+            }
+          };
+          return (
+            <TouchableOpacity
+              key={route.key}
+              accessibilityRole="button"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              onPress={onPress}
+              activeOpacity={0.85}
+              style={{
+                flex: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingVertical: 11,
+                borderRadius: 999,
+                backgroundColor: isFocused ? CONFIG.COLORS.accent : 'transparent',
+                flexDirection: 'row',
+                gap: 4,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: 12,
+                  fontWeight: isFocused ? '700' : '600',
+                  color: isFocused ? '#FFFFFF' : '#A6A1B5',
+                }}
+              >
+                {label}
+              </Text>
+              {route.name === 'Downloads' && activeCount > 0 && (
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: isFocused ? '#FFFFFF' : '#38BDF8',
+                  }}
+                />
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -75,68 +150,16 @@ function MainTabs() {
   return (
     <Tab.Navigator
       backBehavior="history"
-      screenOptions={({ route }: { route: any }) => ({
+      tabBar={(props: any) => <FloatingPillTabBar {...props} activeCount={activeCount} />}
+      screenOptions={{
         headerShown: false,
-        tabBarStyle: {
-          backgroundColor: '#0D0D16',
-          borderTopColor: 'rgba(255,255,255,0.06)',
-          borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 88 : 64,
-          paddingBottom: Platform.OS === 'ios' ? 26 : 10,
-          paddingTop: 10,
-          elevation: 30,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: -6 },
-          shadowOpacity: 0.6,
-          shadowRadius: 16,
-        },
-        tabBarActiveTintColor: CONFIG.COLORS.accent,
-        tabBarInactiveTintColor: 'rgba(255,255,255,0.28)',
-        tabBarLabelStyle: {
-          fontSize: 10,
-          fontWeight: '700',
-          letterSpacing: 0.4,
-          marginTop: 2,
-        },
-        tabBarIcon: ({ focused }: { focused: boolean }) => (
-          <TabIcon name={route.name} focused={focused} />
-        ),
-      })}
+      }}
     >
-      <Tab.Screen
-        name="Home"
-        component={HomeScreen}
-        options={{ tabBarLabel: 'Discover' }}
-      />
-      <Tab.Screen
-        name="Search"
-        component={SearchScreen}
-        options={{ tabBarLabel: 'Search' }}
-      />
-      <Tab.Screen
-        name="Sports"
-        component={LiveSportsScreen}
-        options={{ tabBarLabel: 'Sports' }}
-      />
-      <Tab.Screen
-        name="Downloads"
-        component={DownloadsScreen}
-        options={{
-          tabBarLabel: 'Downloads',
-          tabBarBadge: activeCount > 0 ? activeCount : undefined,
-          tabBarBadgeStyle: {
-            backgroundColor: '#38BDF8',
-            color: '#0F172A',
-            fontSize: 10,
-            fontWeight: '800',
-          },
-        }}
-      />
-      <Tab.Screen
-        name="Watchlist"
-        component={WatchlistScreen}
-        options={{ tabBarLabel: 'My List' }}
-      />
+      <Tab.Screen name="Home" component={HomeScreen} />
+      <Tab.Screen name="Search" component={SearchScreen} />
+      <Tab.Screen name="Sports" component={LiveSportsScreen} />
+      <Tab.Screen name="Downloads" component={DownloadsScreen} />
+      <Tab.Screen name="Watchlist" component={WatchlistScreen} />
     </Tab.Navigator>
   );
 }

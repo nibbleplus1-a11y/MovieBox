@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { CONFIG } from '../config';
 import { api, SearchResult, resolvePoster } from '../services/api';
 import { SafeAdBanner } from '../components/SafeAdBanner';
@@ -16,17 +17,17 @@ import { SafeAdBanner } from '../components/SafeAdBanner';
 const SEARCH_HISTORY_KEY = '@cinescope_search_history_v1';
 
 const TRENDING_SEARCHES = [
-  'Inception', 'Breaking Bad', 'The Batman', 'Oppenheimer',
-  'Interstellar', 'Attack on Titan', 'The Bear', 'Dune',
+  'Inception', 'Dune', 'The Bear', 'Interstellar',
+  'Breaking Bad', 'The Batman', 'Oppenheimer', 'Attack on Titan',
 ];
 
-const QUICK_CATEGORIES = [
-  { label: '🔥 Hindi Dubbed', query: 'Hindi' },
-  { label: '💥 Action', query: 'Action' },
-  { label: '👻 Horror', query: 'Horror' },
-  { label: '😂 Comedy', query: 'Comedy' },
-  { label: '⚡ Anime', query: 'Anime' },
-  { label: '🎭 K-Drama', query: 'Korean' },
+const QUICK_CATEGORIES: Array<{ label: string; query: string; colors: [string, string] }> = [
+  { label: 'Hindi dubbed', query: 'Hindi', colors: ['#C2412D', '#291724'] },
+  { label: 'Action', query: 'Action', colors: ['#B45309', '#251920'] },
+  { label: 'Horror', query: 'Horror', colors: ['#4C1D95', '#1C152B'] },
+  { label: 'Comedy', query: 'Comedy', colors: ['#856D17', '#231D1F'] },
+  { label: 'Anime', query: 'Anime', colors: ['#0E7490', '#161C2E'] },
+  { label: 'K-drama', query: 'Korean', colors: ['#9D174D', '#271429'] },
 ];
 
 export default function SearchScreen() {
@@ -173,87 +174,68 @@ export default function SearchScreen() {
           {history.length > 0 && (
             <View style={styles.historySection}>
               <View style={styles.historyHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Ionicons name="time-outline" size={15} color="#38BDF8" />
-                  <Text style={styles.historyLabel}>RECENT SEARCHES</Text>
-                </View>
+                <Text style={styles.sectionTitle}>Recent</Text>
                 <TouchableOpacity onPress={clearAllHistory} activeOpacity={0.7}>
-                  <Text style={styles.clearHistoryText}>Clear All</Text>
+                  <Text style={styles.clearHistoryText}>Clear</Text>
                 </TouchableOpacity>
               </View>
               <View style={styles.historyChips}>
-                {history.map((term) => (
-                  <View key={`hist_${term}`} style={styles.historyChip}>
-                    <TouchableOpacity
-                      style={styles.historyChipMain}
-                      onPress={() => {
-                        setQuery(term);
-                        doSearch(term);
-                      }}
-                      activeOpacity={0.75}
-                    >
-                      <Ionicons name="search-outline" size={12} color="#94A3B8" style={{ marginRight: 5 }} />
-                      <Text style={styles.historyChipText} numberOfLines={1}>{term}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.historyChipRemove}
-                      onPress={() => removeHistoryItem(term)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="close" size={13} color="#64748B" />
-                    </TouchableOpacity>
-                  </View>
+                {history.slice(0, 6).map((term) => (
+                  <TouchableOpacity
+                    key={`hist_${term}`}
+                    style={styles.pillChip}
+                    onPress={() => {
+                      setQuery(term);
+                      doSearch(term);
+                    }}
+                    onLongPress={() => removeHistoryItem(term)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.pillChipText} numberOfLines={1}>{term}</Text>
+                  </TouchableOpacity>
                 ))}
               </View>
             </View>
           )}
 
           <View style={styles.trendingSection}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
-              <Ionicons name="compass-outline" size={15} color="#38BDF8" />
-              <Text style={styles.trendingLabel}>BROWSE BY MOOD</Text>
-            </View>
-            <View style={[styles.trendingChips, { marginBottom: 22 }]}>
+            <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>Browse by mood</Text>
+            <View style={styles.moodGrid}>
               {QUICK_CATEGORIES.map(cat => (
                 <TouchableOpacity
                   key={cat.label}
-                  style={styles.trendingChip}
+                  style={styles.moodCardWrap}
                   onPress={() => {
                     setQuery(cat.query);
                     doSearch(cat.query);
                   }}
-                  activeOpacity={0.75}
+                  activeOpacity={0.82}
                 >
-                  <Text style={styles.trendingChipText}>{cat.label}</Text>
+                  <LinearGradient
+                    colors={cat.colors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.moodCard}
+                  >
+                    <Text style={styles.moodCardText}>{cat.label}</Text>
+                  </LinearGradient>
                 </TouchableOpacity>
               ))}
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
-              <Ionicons name="trending-up-outline" size={15} color="#e50914" />
-              <Text style={styles.trendingLabel}>TRENDING SEARCHES</Text>
-            </View>
+            <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>Trending</Text>
             <View style={styles.trendingChips}>
               {TRENDING_SEARCHES.map(term => (
                 <TouchableOpacity
                   key={term}
-                  style={styles.trendingChip}
+                  style={styles.pillChip}
                   onPress={() => { setQuery(term); doSearch(term); }}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.trendingChipText}>{term}</Text>
+                  <Text style={styles.pillChipText}>{term}</Text>
                 </TouchableOpacity>
               ))}
             </View>
-          </View>
-
-          <View style={styles.emptyHero}>
-            <Ionicons name="film-outline" size={48} color="#27272a" style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyTitle}>Find Your Next Watch</Text>
-            <Text style={styles.emptySubtitle}>
-              Search millions of movies, TV shows, and anime titles
-            </Text>
           </View>
         </ScrollView>
       ) : results.length === 0 ? (
@@ -345,18 +327,13 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1C1C28',
-    borderRadius: 16,
-    paddingHorizontal: 14,
+    backgroundColor: '#181422',
+    borderRadius: 999,
+    paddingHorizontal: 18,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(255,255,255,0.12)',
     gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
   },
   searchIconText: {
     color: '#52525b',
@@ -433,9 +410,52 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   clearHistoryText: {
-    color: '#64748B',
-    fontSize: 11,
-    fontWeight: '700',
+    color: '#A6A1B5',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sectionTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  pillChip: {
+    backgroundColor: '#181422',
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+  },
+  pillChipText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  moodGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 12,
+    marginBottom: 24,
+  },
+  moodCardWrap: {
+    width: '48.2%',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  moodCard: {
+    height: 76,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    justifyContent: 'flex-end',
+    borderRadius: 16,
+  },
+  moodCardText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
   },
   historyChips: {
     flexDirection: 'row',

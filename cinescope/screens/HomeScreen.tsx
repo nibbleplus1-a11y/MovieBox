@@ -327,29 +327,24 @@ export default function HomeScreen() {
 
       {/* Modern Spatial Navbar */}
       <View style={styles.navbar}>
-        <View style={styles.brandRow}>
-          <View style={styles.brandBadge}>
-            <Ionicons name="film" size={14} color="#fff" />
-          </View>
-          <Text style={styles.brandText}>MOVIE<Text style={{ color: '#E50914' }}>VERSE</Text></Text>
-        </View>
+        <Text style={styles.brandText}>MovieVerse</Text>
 
-        {/* Settings shortcut */}
+        {/* Settings pill */}
         <TouchableOpacity
           onPress={() => navigation.navigate('Settings')}
           style={{
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            backgroundColor: 'rgba(255,255,255,0.08)',
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            borderRadius: 999,
+            backgroundColor: '#181422',
             alignItems: 'center',
             justifyContent: 'center',
             borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.1)',
+            borderColor: 'rgba(255,255,255,0.08)',
           }}
           activeOpacity={0.75}
         >
-          <Ionicons name="settings-outline" size={18} color="#CBD5E1" />
+          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Settings</Text>
         </TouchableOpacity>
       </View>
 
@@ -413,36 +408,21 @@ export default function HomeScreen() {
               />
 
               <View style={styles.heroContent} pointerEvents="box-none">
-                {/* Bento Match & Quality Badges */}
-                <View style={styles.bentoRow}>
-                  <View style={styles.matchBadge}>
-                    <Text style={styles.matchText}>98% MATCH</Text>
-                  </View>
-                  <View style={styles.fhdBadge}>
-                    <Text style={styles.fhdText}>1080p FHD</Text>
-                  </View>
-                  <View style={styles.audioBadge}>
-                    <Text style={styles.audioText}>DOLBY 5.1</Text>
-                  </View>
-                  {heroRating ? (
-                    <View style={styles.starBadge}>
-                      <Ionicons name="star" size={11} color="#eab308" style={{ marginRight: 4 }} />
-                      <Text style={styles.starText}>{heroRating}</Text>
-                    </View>
-                  ) : null}
-                </View>
-
                 {/* Hero Title */}
                 <Text style={styles.heroTitle} numberOfLines={2}>
                   {hero.title}
                 </Text>
 
-                {/* Genre Tag */}
-                {hero.genre ? (
-                  <Text style={styles.heroGenre}>
-                    {hero.genre.split(',').slice(0, 3).join(' • ')}
-                  </Text>
-                ) : null}
+                {/* Concise Meta Line */}
+                <Text style={styles.heroGenre} numberOfLines={1}>
+                  {[
+                    heroRating ? `★ ${heroRating}` : null,
+                    hero.genre ? hero.genre.split(',').slice(0, 2).join(', ') : null,
+                    '1080p',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
 
                 {/* Action Buttons */}
                 <View style={styles.heroButtons}>
@@ -451,8 +431,8 @@ export default function HomeScreen() {
                     onPress={() => openPlayer(hero)}
                     activeOpacity={0.85}
                   >
-                    <Ionicons name="play" size={17} color="#fff" style={{ marginRight: 6 }} />
-                    <Text style={styles.playBtnText}>Stream Now</Text>
+                    <Ionicons name="play" size={15} color="#fff" style={{ marginRight: 4 }} />
+                    <Text style={styles.playBtnText}>Watch now</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -460,8 +440,7 @@ export default function HomeScreen() {
                     onPress={() => openDetail(hero)}
                     activeOpacity={0.85}
                   >
-                    <Ionicons name="information-circle-outline" size={19} color="#fff" style={{ marginRight: 6 }} />
-                    <Text style={styles.infoBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>Details & Dubs</Text>
+                    <Text style={styles.infoBtnText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>Details and dubs</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -581,13 +560,13 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#080A0F',
+    backgroundColor: '#0E0A14',
   },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#080A0F',
+    backgroundColor: '#0E0A14',
     padding: 24,
   },
   loadingText: {
@@ -625,25 +604,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: 10,
-    backgroundColor: '#080A0F',
+    backgroundColor: '#0E0A14',
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandBadge: {
     width: 30,
     height: 30,
     borderRadius: 8,
-    backgroundColor: '#E50914',
+    backgroundColor: '#E11D48',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#E50914',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 5,
   },
   brandGlyph: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', marginLeft: 2 },
-  brandText: { fontSize: 20, fontWeight: '900', color: '#FFFFFF', letterSpacing: 0.5 },
+  brandText: { fontSize: 24, fontWeight: '900', color: '#FFFFFF', letterSpacing: -0.5 },
   searchPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -661,44 +636,41 @@ const styles = StyleSheet.create({
   // Category Filter Bar
   categoryBar: {
     paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.05)',
   },
   categoryScroll: {
     paddingHorizontal: 16,
     gap: 8,
   },
   categoryChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#10131C',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#181422',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.06)',
   },
   categoryChipActive: {
-    backgroundColor: '#E50914',
-    borderColor: '#E50914',
-    shadowColor: '#E50914',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 5,
+    backgroundColor: '#E11D48',
+    borderColor: '#E11D48',
   },
   categoryChipText: {
-    color: '#94A3B8',
-    fontSize: 12,
+    color: '#A6A1B5',
+    fontSize: 13,
     fontWeight: '600',
   },
   categoryChipTextActive: {
     color: '#FFFFFF',
-    fontWeight: '800',
+    fontWeight: '700',
   },
 
   // Hero Spotlight
   heroWrapper: {
-    width,
-    height: HERO_H,
-    marginBottom: 8,
+    marginHorizontal: 16,
+    marginTop: 6,
+    height: HERO_H - 36,
+    borderRadius: 24,
+    overflow: 'hidden',
+    marginBottom: 14,
   },
   hero: {
     width: '100%',
@@ -799,36 +771,30 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   playBtnPrimary: {
-    flex: 1,
-    backgroundColor: '#E50914',
-    borderRadius: 10,
-    paddingVertical: 12,
+    backgroundColor: '#E11D48',
+    borderRadius: 999,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    shadowColor: '#E50914',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
+    gap: 4,
   },
   playBtnIcon: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  playBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 14 },
+  playBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   infoBtnSecondary: {
-    flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderRadius: 10,
-    paddingVertical: 12,
+    backgroundColor: 'rgba(18, 15, 28, 0.85)',
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   infoBtnIcon: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  infoBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  infoBtnText: { color: '#FFFFFF', fontWeight: '600', fontSize: 13 },
   heroDots: {
     position: 'absolute',
     bottom: 12,
