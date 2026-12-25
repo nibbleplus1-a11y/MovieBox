@@ -145,6 +145,7 @@ fun PlayerScreen(
 
     var showControls by remember { mutableStateOf(true) }
     var showQualityMenu by remember { mutableStateOf(false) }
+    var showAudioMenu by remember { mutableStateOf(false) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showSubStyleMenu by remember { mutableStateOf(false) }
     var subColorIndex by remember { mutableIntStateOf(0) } // 0=White,1=Yellow,2=Cyan,3=Green
@@ -369,6 +370,7 @@ fun PlayerScreen(
                 exoPlayer.play()
             }
             showSubStyleMenu -> showSubStyleMenu = false
+            showAudioMenu -> showAudioMenu = false
             showQualityMenu -> showQualityMenu = false
             showSubtitleMenu -> showSubtitleMenu = false
             showControls -> showControls = false
@@ -626,8 +628,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, isPlaying, interactionTick, showQualityMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
-        if (showControls && isPlaying && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd) {
+    LaunchedEffect(showControls, isPlaying, interactionTick, showQualityMenu, showAudioMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
+        if (showControls && isPlaying && !showQualityMenu && !showAudioMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd) {
             delay(5000L)
             showControls = false
         }
@@ -690,8 +692,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
-        if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPostroll && !showPauseAd) {
+    LaunchedEffect(showControls, showPreroll, state.loading, showQualityMenu, showAudioMenu, showSubtitleMenu, showSubStyleMenu, showPauseAd) {
+        if (showControls && !showPreroll && !state.loading && !showQualityMenu && !showAudioMenu && !showSubtitleMenu && !showSubStyleMenu && !showPostroll && !showPauseAd) {
             delay(80L)
             runCatching { playPauseFocus.requestFocus() }
         }
@@ -732,7 +734,7 @@ fun PlayerScreen(
                 if (event.type == KeyEventType.KeyUp) {
                     val kc = event.nativeKeyEvent.keyCode
                     if ((kc == KeyEvent.KEYCODE_DPAD_CENTER || kc == KeyEvent.KEYCODE_ENTER) &&
-                        showControls && !showQualityMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd &&
+                        showControls && !showQualityMenu && !showAudioMenu && !showSubtitleMenu && !showSubStyleMenu && !showPauseAd &&
                         (isRewindFocused || isForwardFocused)
                     ) {
                         return@onPreviewKeyEvent true
@@ -1144,9 +1146,34 @@ fun PlayerScreen(
                             Text(scaleLabel, maxLines = 1, softWrap = false)
                         }
 
+                        if (state.dubs.size > 1) {
+                            Button(
+                                onClick = {
+                                    showAudioMenu = !showAudioMenu
+                                    showQualityMenu = false
+                                    showSubtitleMenu = false
+                                    showSubStyleMenu = false
+                                },
+                                contentPadding = compactPad,
+                                colors = ButtonDefaults.colors(
+                                    containerColor = CinemaColors.GlassSurface,
+                                    contentColor = CinemaColors.TextPrimary,
+                                    focusedContainerColor = CinemaColors.ElectricCyan,
+                                    focusedContentColor = CinemaColors.ObsidianBg,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(8.dp)),
+                            ) {
+                                val audioLabel = state.dubs.firstOrNull { it.subjectId == state.activeDubId }?.label
+                                    ?: state.resolvedLanguage
+                                    ?: "Audio"
+                                Text(audioLabel.take(12), maxLines = 1, softWrap = false)
+                            }
+                        }
+
                         Button(
                             onClick = {
                                 showQualityMenu = !showQualityMenu
+                                showAudioMenu = false
                                 showSubtitleMenu = false
                             },
                             contentPadding = compactPad,
@@ -1678,6 +1705,19 @@ fun PlayerScreen(
                     }
                 },
                 onDismiss = { showSubStyleMenu = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        if (showAudioMenu && state.dubs.isNotEmpty()) {
+            PickerOverlay(
+                title = "Audio Language",
+                items = state.dubs.map { it.label to (it.subjectId == state.activeDubId) },
+                onSelect = { index ->
+                    viewModel.selectDub(state.dubs[index], season, episode)
+                    showAudioMenu = false
+                },
+                onDismiss = { showAudioMenu = false },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }

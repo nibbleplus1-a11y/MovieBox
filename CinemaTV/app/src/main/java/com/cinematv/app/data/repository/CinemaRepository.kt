@@ -313,8 +313,8 @@ class CinemaRepository(
             val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val fmt = s.format ?: "MP4"
             if (fmt.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return@mapNotNull null
-            val rawRef = s.headers?.get("Referer") ?: "https://movie-box.co/"
-            val safeRef = if (rawRef.contains("aoneroom.com")) "https://movie-box.co/" else rawRef
+            val rawRef = s.headers?.get("Referer") ?: "https://sflix.film/"
+            val safeRef = if (rawRef.contains("aoneroom.com") || rawRef.contains("movie-box.co")) "https://sflix.film/" else rawRef
             StreamOption(
                 url = u,
                 quality = s.quality ?: "1080p",
@@ -340,11 +340,20 @@ class CinemaRepository(
             )
         }
 
+        val dubs = stResp.dubs.mapNotNull { d ->
+            val dSid = d.subjectId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            DubTrack(
+                subjectId = dSid,
+                label = d.langName ?: "Original Audio"
+            )
+        }
+
         PlaybackBundle(
             title = stResp.title ?: "Now Playing",
             streams = streams,
             subtitles = subs,
-            resolvedLanguage = stResp.resolvedLanguage
+            resolvedLanguage = stResp.resolvedLanguage,
+            dubs = dubs
         )
     }
 

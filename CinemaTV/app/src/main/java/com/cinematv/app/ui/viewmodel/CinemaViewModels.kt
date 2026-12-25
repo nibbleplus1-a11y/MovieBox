@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.cinematv.app.data.model.CinemaDetail
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.data.model.CinemaShelf
+import com.cinematv.app.data.model.DubTrack
 import com.cinematv.app.data.model.EpisodeInfo
 import com.cinematv.app.data.model.PlaybackBundle
 import com.cinematv.app.data.model.StreamOption
@@ -246,6 +247,8 @@ data class PlayerUiState(
     val activeSubtitle: SubtitleOption? = null,
     val useProxy: Boolean = false,
     val resolvedLanguage: String? = null,
+    val dubs: List<DubTrack> = emptyList(),
+    val activeDubId: String = "",
     val nextEpisode: EpisodeInfo? = null,
     val previousEpisode: EpisodeInfo? = null,
     val contentRating: String? = null,
@@ -300,8 +303,10 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     activeStream = best,
                     subtitles = bundle.subtitles,
                     activeSubtitle = defaultSub,
-                    useProxy = !best.url.contains("/api/torrent/stream/") && !best.url.contains("/api/sports/"),
-                    resolvedLanguage = bundle.resolvedLanguage
+                    useProxy = false,
+                    resolvedLanguage = bundle.resolvedLanguage,
+                    dubs = bundle.dubs,
+                    activeDubId = subjectId
                 )
                 viewModelScope.launch {
                     val isSeries = type.equals("series", ignoreCase = true) || type.equals("tv series", ignoreCase = true) || season > 0
@@ -332,6 +337,39 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
 
     fun selectSubtitle(sub: SubtitleOption?) {
         _uiState.value = _uiState.value.copy(activeSubtitle = sub)
+    }
+
+    fun selectDub(dub: DubTrack, season: Int, episode: Int) {
+        if (dub.subjectId == _uiState.value.activeDubId) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loading = true, error = null)
+            try {
+                val bundle = repository.getPlayback(dub.subjectId, season, episode, _uiState.value.detailPath)
+                val best = pickBestStream(bundle.streams)
+                if (best == null) {
+                    _uiState.value = _uiState.value.copy(
+                        loading = false,
+                        error = "No stream available for ${dub.label}."
+                    )
+                    return@launch
+                }
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    streams = bundle.streams,
+                    activeStream = best,
+                    subtitles = if (bundle.subtitles.isNotEmpty()) bundle.subtitles else _uiState.value.subtitles,
+                    useProxy = false,
+                    resolvedLanguage = dub.label,
+                    activeDubId = dub.subjectId,
+                    dubs = if (bundle.dubs.isNotEmpty()) bundle.dubs else _uiState.value.dubs
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    error = e.message ?: "Failed to switch audio."
+                )
+            }
+        }
     }
 
     fun reportCurrentStream(subjectId: String, title: String, mediaType: String, season: Int, episode: Int) {

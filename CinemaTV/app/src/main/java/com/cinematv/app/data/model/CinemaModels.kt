@@ -91,7 +91,8 @@ data class PlaybackBundle(
     val title: String,
     val streams: List<StreamOption>,
     val subtitles: List<SubtitleOption>,
-    val resolvedLanguage: String? = null
+    val resolvedLanguage: String? = null,
+    val dubs: List<DubTrack> = emptyList()
 )
 
 // ── Retrofit API DTOs ─────────────────────────────────────────────────────────
@@ -189,6 +190,7 @@ data class StreamSourceDto(
 data class StreamResponseDto(
     val title: String? = null,
     val streams: List<StreamSourceDto> = emptyList(),
+    val dubs: List<DubDto> = emptyList(),
     @SerializedName("resolved_subject_id") val resolvedSubjectId: String? = null,
     @SerializedName("resolved_language") val resolvedLanguage: String? = null
 )
