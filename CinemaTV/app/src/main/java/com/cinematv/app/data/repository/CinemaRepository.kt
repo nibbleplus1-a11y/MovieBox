@@ -77,17 +77,18 @@ class CinemaRepository(
             }
 
             val blob = "${det.contentRating.orEmpty()} ${det.genre} ${det.description}".lowercase()
+            fun hasWord(w: String): Boolean = Regex("\\b${Regex.escape(w)}\\b").containsMatchIn(blob)
             val reasons = mutableListOf<String>()
-            if (listOf("violence", "blood", "gore", "action", "war", "crime", "kill", "murder", "brutal").any { blob.contains(it) }) {
+            if (listOf("violence", "blood", "gore", "war", "crime", "kill", "murder", "brutal").any { hasWord(it) }) {
                 reasons += "Violence"
             }
-            if (listOf("language", "profanity", "explicit").any { blob.contains(it) }) {
+            if (listOf("language", "profanity", "explicit").any { hasWord(it) }) {
                 reasons += "Strong Language"
             }
-            if (listOf("nudity", "sex", "erotic", "romance", "intimate").any { blob.contains(it) }) {
+            if (listOf("nudity", "sex", "erotic", "intimate").any { hasWord(it) }) {
                 reasons += "Mature / Sexual Content"
             }
-            if (listOf("horror", "thriller", "terror", "scary", "disturbing", "drug", "substance").any { blob.contains(it) }) {
+            if (listOf("horror", "thriller", "terror", "scary", "disturbing", "drug", "substance").any { hasWord(it) }) {
                 reasons += "Intense / Disturbing Scenes"
             }
             if (reasons.isEmpty() && normRating != null && normRating.startsWith("18+")) {
@@ -98,7 +99,7 @@ class CinemaRepository(
                 nextEpisode = nextEp,
                 previousEpisode = prevEp,
                 contentRating = normRating,
-                contentReasons = reasons.distinct().take(3),
+                contentReasons = if (normRating != null) reasons.distinct().take(3) else emptyList(),
             )
         }.getOrDefault(PlayerMetadata())
     }

@@ -862,6 +862,7 @@ fun PlayerScreen(
                         )
                     )
                     sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+                    sv.setBottomPaddingFraction(if (showControls) 0.24f else 0.08f)
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -1117,18 +1118,18 @@ fun PlayerScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val pillPad = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                        val pillPad = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         val darkPill = ButtonDefaults.colors(
-                            containerColor = Color(0xFF1A1526),
-                            contentColor = Color.White,
-                            focusedContainerColor = Color.White,
-                            focusedContentColor = Color(0xFF0E0A14),
+                            containerColor = Color(0xCC161B26),
+                            contentColor = Color(0xFFE2E8F0),
+                            focusedContainerColor = CinemaColors.ElectricCyan,
+                            focusedContentColor = Color(0xFF0A0D14),
                         )
-                        val crimsonPill = ButtonDefaults.colors(
-                            containerColor = Color(0xFFE11D48),
-                            contentColor = Color.White,
-                            focusedContainerColor = Color.White,
-                            focusedContentColor = Color(0xFF0E0A14),
+                        val audioPill = ButtonDefaults.colors(
+                            containerColor = Color(0xCC2A1525),
+                            contentColor = Color(0xFFFDA4AF),
+                            focusedContainerColor = CinemaColors.ElectricCyan,
+                            focusedContentColor = Color(0xFF0A0D14),
                         )
 
                         Button(
@@ -1141,7 +1142,7 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text(scaleLabel, maxLines = 1, softWrap = false)
                         }
@@ -1155,7 +1156,7 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text(activeStream?.quality ?: "Auto", maxLines = 1, softWrap = false)
                         }
@@ -1170,8 +1171,8 @@ fun PlayerScreen(
                                 }
                             },
                             contentPadding = pillPad,
-                            colors = crimsonPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            colors = audioPill,
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             val audioLabel = state.dubs.firstOrNull { it.subjectId == state.activeDubId }?.label
                                 ?: state.resolvedLanguage
@@ -1189,7 +1190,7 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             val subShort = activeSub?.language?.substringBefore(" (")?.take(10)
                             Text(if (subShort != null) "CC: $subShort" else "Subtitles", maxLines = 1, softWrap = false)
@@ -1205,7 +1206,7 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text("More", maxLines = 1, softWrap = false)
                         }
@@ -1216,7 +1217,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val progressFraction = if (durationMs > 0L) {
                         (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1230,35 +1231,35 @@ fun PlayerScreen(
                         Text(
                             text = formatMs(currentPositionMs),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFE2E0EC),
+                            color = Color(0xFFE2E8F0),
                         )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(6.dp)
+                                .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(Color(0xFF2D253E)),
+                                .background(Color.White.copy(alpha = 0.22f)),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(progressFraction)
-                                    .background(Color(0xFFE11D48)),
+                                    .background(CinemaColors.ElectricCyan),
                             )
                         }
                         Text(
                             text = formatMs(durationMs),
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFA6A1B5),
+                            color = Color(0xFF94A3B8),
                         )
                     }
 
-                    val bottomPillPad = PaddingValues(horizontal = 20.dp, vertical = 11.dp)
+                    val bottomPillPad = PaddingValues(horizontal = 18.dp, vertical = 9.dp)
                     val bottomDarkPill = ButtonDefaults.colors(
-                        containerColor = Color(0xFF1A1526),
-                        contentColor = Color.White,
-                        focusedContainerColor = Color(0xFFE11D48),
-                        focusedContentColor = Color.White,
+                        containerColor = Color(0xCC161B26),
+                        contentColor = Color(0xFFE2E8F0),
+                        focusedContainerColor = CinemaColors.ElectricCyan,
+                        focusedContentColor = Color(0xFF0A0D14),
                     )
 
                     Row(
@@ -1272,11 +1273,11 @@ fun PlayerScreen(
                                 onClick = { playEpisodeWithAd(prevEp.season, prevEp.episode) },
                                 contentPadding = bottomPillPad,
                                 colors = bottomDarkPill,
-                                shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                             ) {
                                 Text("Prev episode", maxLines = 1, softWrap = false)
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                         }
 
                         Button(
@@ -1284,56 +1285,56 @@ fun PlayerScreen(
                             modifier = Modifier.onFocusChanged { isRewindFocused = it.isFocused },
                             contentPadding = bottomPillPad,
                             colors = bottomDarkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text("-10 s", maxLines = 1, softWrap = false)
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
                         Button(
                             onClick = {
                                 if (exoPlayer.isPlaying) triggerPauseWithSmartlink() else exoPlayer.play()
                             },
-                            contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                             colors = ButtonDefaults.colors(
-                                containerColor = Color.White,
-                                contentColor = Color(0xFF0E0A14),
-                                focusedContainerColor = Color(0xFFE11D48),
-                                focusedContentColor = Color.White,
+                                containerColor = CinemaColors.PrimeBlue,
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = Color(0xFF0A0D14),
                             ),
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                             modifier = Modifier.focusRequester(playPauseFocus),
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (isPlaying) "Pause" else "Play", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
                         Button(
                             onClick = { triggerSeekStep(1, 0) },
                             modifier = Modifier.onFocusChanged { isForwardFocused = it.isFocused },
                             contentPadding = bottomPillPad,
                             colors = bottomDarkPill,
-                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text("+10 s", maxLines = 1, softWrap = false)
                         }
 
                         val nextEpBtn = state.nextEpisode
                         if (nextEpBtn != null) {
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
                             Button(
                                 onClick = { playEpisodeWithAd(nextEpBtn.season, nextEpBtn.episode) },
                                 contentPadding = bottomPillPad,
                                 colors = bottomDarkPill,
-                                shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                             ) {
                                 Text("Next episode", maxLines = 1, softWrap = false)
                             }
@@ -1427,13 +1428,14 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = showRatingOverlay && (!state.contentRating.isNullOrBlank() || state.contentReasons.isNotEmpty()),
+            visible = showRatingOverlay && !state.contentRating.isNullOrBlank(),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(top = 84.dp, start = 28.dp),
         ) {
+            val ratingText = state.contentRating ?: ""
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -1444,7 +1446,7 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = state.contentRating ?: "18+",
+                    text = ratingText,
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
@@ -1758,25 +1760,28 @@ private fun PickerOverlay(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
                 items.forEachIndexed { idx, (label, selected) ->
+                    var itemFocused by remember { mutableStateOf(false) }
+                    val itemTextColor = if (itemFocused) Color(0xFF0A0D14) else Color.White
                     Button(
                         onClick = { onSelect(idx) },
                         colors = ButtonDefaults.colors(
                             containerColor = if (selected) Color(0xFFE11D48) else Color(0xFF1E182B),
                             contentColor = Color.White,
-                            focusedContainerColor = if (selected) Color(0xFFF43F5E) else Color.White,
-                            focusedContentColor = if (selected) Color.White else Color(0xFF0E0A14),
+                            focusedContainerColor = CinemaColors.ElectricCyan,
+                            focusedContentColor = Color(0xFF0A0D14),
                         ),
                         shape = ButtonDefaults.shape(RoundedCornerShape(12.dp)),
-                        modifier = if (idx == 0) Modifier.fillMaxWidth().focusRequester(firstItemFocus) else Modifier.fillMaxWidth(),
+                        modifier = (if (idx == 0) Modifier.fillMaxWidth().focusRequester(firstItemFocus) else Modifier.fillMaxWidth())
+                            .onFocusChanged { itemFocused = it.isFocused },
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(label, color = itemTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (selected) {
-                                Text("✓", fontWeight = FontWeight.Bold)
+                                Text("✓", color = itemTextColor, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
