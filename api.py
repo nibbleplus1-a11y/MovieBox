@@ -315,7 +315,7 @@ def download_tv_apk(request: Request):
 
 @app.get("/api/app/version")
 @app.head("/api/app/version")
-def get_app_version():
+async def get_app_version():
     if os.path.exists(APP_VERSION_FILE):
         try:
             with open(APP_VERSION_FILE, "r", encoding="utf-8") as f:
@@ -5867,7 +5867,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         streams = res
                         resolved_subject_id = str(d["subject_id"])
                         resolved_language = str(d.get("lang_name") or d.get("language") or "Alternate Audio").strip()
-                        app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=3600)
+                        app_cache.set(f"resolved_dub:{subject_id}", resolved_subject_id, ttl=120)
                         break
 
         # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled/dead duplicate) has 0 direct streams,
@@ -6461,7 +6461,7 @@ def get_home_curated(request: Request, response: Response, country: Optional[str
     if fresh is not None:
         return {**_inject_seasonal_into_feed(fresh), "geo": profile}
     stale = app_cache.get("feed:home_curated:stale")
-    if stale is not None and stale.get("pakistani_dramas") and stale.get("indian_dramas"):
+    if stale is not None and (stale.get("trending") or stale.get("cinema")):
         # Serve stale immediately (<5ms) and refresh in background
         if not app_cache.get("feed:home_curated:refreshing"):
             app_cache.set("feed:home_curated:refreshing", True, ttl=60)

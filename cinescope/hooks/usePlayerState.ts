@@ -55,7 +55,7 @@ export const isPlayableStream = (s: StreamSource): boolean =>
 
 /** Sanitize referer: hakunaymatata CDN rejects aoneroom.com with 429 */
 export const sanitizeReferer = (raw?: string): string => {
-  if (!raw || raw.includes('aoneroom.com')) return 'https://movie-box.co/';
+  if (!raw || raw.includes('aoneroom.com')) return 'https://sflix.film/';
   return raw;
 };
 
@@ -395,8 +395,8 @@ export function usePlayerState() {
         setUseIframe(false);
         setIframeServerName('');
         setStreamReferer(ref);
-        // Use authenticated proxy immediately for CDN URLs (prevents Pakistan ISP / Referer 403 retries); local /api/torrent/stream passes straight through
-        const initialUrl = best.url.includes('/api/torrent/stream/') ? best.url : api.proxyUrl(best.url, ref);
+        // Try direct CDN URL first (like Android TV, avoids VPS 61 KB/s bottleneck); onError falls back to proxy
+        const initialUrl = best.url;
         setStreamUrl(initialUrl);
         setIsPlaying(true);
       } else {
@@ -816,8 +816,8 @@ export function usePlayerState() {
               const lower = currentId.startsWith('sport_')
                 ? playableStreamsRef.current.find(s => s.url !== cur.url && !failedStreamUrlsRef.current.has(s.url))
                 : playableStreamsRef.current.find(
-                    s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
-                  );
+                  s => (s.quality_value || 0) > 0 && (s.quality_value || 0) < curQ && !failedStreamUrlsRef.current.has(s.url)
+                );
               if (lower) {
                 // Only blacklist cur on permanent error, or if other live servers exist
                 if (!currentId.startsWith('sport_')) {

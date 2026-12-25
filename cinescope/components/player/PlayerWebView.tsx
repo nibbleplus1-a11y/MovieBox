@@ -619,7 +619,7 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
   const prevSubUrlRef = useRef(activeSubtitleUrl);
   const prevSubLangRef = useRef(activeSubtitleLang);
 
-  const refererBase = (!referer || referer.includes('aoneroom.com')) ? 'https://movie-box.co/' : referer;
+  const refererBase = (!referer || referer.includes('aoneroom.com')) ? 'https://sflix.film/' : referer;
 
   // ── playerHTML only depends on stream identity, NOT on subtitle state ──────
   // Subtitle changes are handled imperatively below via webViewRef.injectJavaScript,

@@ -165,7 +165,7 @@ export const api = {
     if (streamUrl.includes('/api/torrent/') || streamUrl.startsWith(BASE + '/api/')) {
       return streamUrl;
     }
-    const ref = (!referer || referer.includes('aoneroom.com')) ? 'https://movie-box.co/' : referer;
+    const ref = (!referer || referer.includes('aoneroom.com')) ? 'https://sflix.film/' : referer;
     return `${BASE}/api/proxy/stream?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(ref)}`;
   },
 
