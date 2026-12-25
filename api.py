@@ -2535,7 +2535,7 @@ class MovieBoxEngine:
                         if str(q) in res_str:
                             quality_val = q
                             break
-                    safe_ref_dom = "https://movie-box.co" if "aoneroom.com" in domain else domain
+                    safe_ref_dom = "https://sflix.film" if ("aoneroom.com" in domain or "hakunaymatata.com" in url) else domain
                     streams.append({
                         "source": f"Web CDN ({domain.split('//')[-1]})",
                         "format": st.get("format", "MP4"),
@@ -2547,7 +2547,7 @@ class MovieBoxEngine:
                         "codec": st.get("codecName") or "h264",
                         "duration_sec": dur,
                         "headers": {
-                            "User-Agent": "Mozilla/5.0",
+                            "User-Agent": WEB_USER_AGENT,
                             "Referer": f"{safe_ref_dom}/",
                             "Origin": safe_ref_dom,
                         }
@@ -3132,8 +3132,8 @@ def get_stream_proxy_client() -> httpx.AsyncClient:
     return _STREAM_PROXY_CLIENT
 
 _WORKING_REFERERS: Dict[str, str] = {
-    "bcdnxw.hakunaymatata.com": "https://movie-box.co/",
-    "hakunaymatata.com": "https://movie-box.co/"
+    "bcdnxw.hakunaymatata.com": "https://sflix.film/",
+    "hakunaymatata.com": "https://sflix.film/"
 }
 
 # Cache of direct-accessible CDN URLs (tested in last 5 min)
@@ -3202,9 +3202,9 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
         candidate_refs.append(referer)
 
     if "hakunaymatata.com" in url or "hakunaymatata.com" in url_domain:
-        candidate_refs.extend(["https://movie-box.co/", "https://movieboxonline.net/", "https://sflix.film/", "https://123moviesfree.club/", "https://moviebox.ph/"])
+        candidate_refs.extend(["https://sflix.film/", "https://movie-box.co/", "https://movieboxonline.net/", "https://123moviesfree.club/", "https://moviebox.ph/"])
     else:
-        candidate_refs.extend(["https://movie-box.co/", "https://movieboxonline.net/", "https://sflix.film/", "https://api3.aoneroom.com/"])
+        candidate_refs.extend(["https://sflix.film/", "https://movie-box.co/", "https://movieboxonline.net/", "https://api3.aoneroom.com/"])
 
     seen_refs = set()
     unique_refs = []
@@ -3295,8 +3295,8 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
 
     async def content_iterator():
         try:
-            # Yield 256KB chunks for smoother high-bitrate video delivery
-            async for chunk in resp.aiter_bytes(chunk_size=262144):
+            # Yield 512KB chunks for smoother high-bitrate video delivery
+            async for chunk in resp.aiter_bytes(chunk_size=524288):
                 yield chunk
         except Exception:
             pass
