@@ -294,13 +294,16 @@ fun PlayerScreen(
             .build()
     }
 
-    val exoPlayer = remember(context) {
-        val headers = mapOf(
-            "Referer" to "https://movie-box.co/",
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    val dataSourceFactory = remember(context) {
+        OkHttpDataSource.Factory(okHttpClient).setDefaultRequestProperties(
+            mapOf(
+                "Referer" to "https://sflix.film/",
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            )
         )
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setDefaultRequestProperties(headers)
+    }
+
+    val exoPlayer = remember(context) {
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -483,7 +486,7 @@ fun PlayerScreen(
             val retriever = MediaMetadataRetriever()
             var initialized = false
             try {
-                val ref = activeStream?.referer?.takeIf { it.isNotBlank() } ?: "https://movie-box.co/"
+                val ref = activeStream?.referer?.takeIf { it.isNotBlank() } ?: "https://sflix.film/"
                 val hdrs = mapOf(
                     "Referer" to ref,
                     "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -543,6 +546,13 @@ fun PlayerScreen(
 
     LaunchedEffect(activeStream?.url, state.useProxy) {
         if (activeStream == null) return@LaunchedEffect
+        val streamRef = activeStream.referer.takeIf { it.isNotBlank() } ?: "https://sflix.film/"
+        dataSourceFactory.setDefaultRequestProperties(
+            mapOf(
+                "Referer" to streamRef,
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            )
+        )
         val targetUrl = if (state.useProxy) {
             CinemaApiService.buildProxyStreamUrl(activeStream.url)
         } else {
