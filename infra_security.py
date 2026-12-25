@@ -9,10 +9,9 @@ import secrets
 import threading
 import time
 from collections import defaultdict, deque
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Dict, Optional, Set
 
 from fastapi import HTTPException, Request, Response
-from starlette.middleware.base import BaseHTTPMiddleware
 
 try:
     import brotli as _brotli
@@ -40,10 +39,7 @@ def setup_logging(log_dir: str = "logs") -> logging.Logger:
     if logger.handlers:
         return logger
     logger.setLevel(logging.INFO)
-    fmt = logging.Formatter(
-        '{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":%(message)s}'
-        if False else "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-    )
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     fh = RotatingFileHandler(
         os.path.join(log_dir, "moviebox.log"),
         maxBytes=10 * 1024 * 1024,
@@ -76,8 +72,8 @@ class RedisL2Adapter:
             c = _redis_lib.from_url(
                 self.url,
                 decode_responses=True,
-                socket_connect_timeout=1.5,
-                socket_timeout=1.5,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.0,
             )
             c.ping()
             self._client = c
@@ -171,157 +167,236 @@ class CircuitBreaker:
 upstream_breaker = CircuitBreaker(failure_threshold=4, cooldown_seconds=60.0)
 
 
-# ─── 4. BROTLI + GZIP COMPRESSION MIDDLEWARE ─────────────────────────────────
+# ─── 4. PURE ASGI BROTLI COMPRESSION (Zero BaseHTTPMiddleware overhead) ──────
 _COMPRESSIBLE_TYPES = (
-    "application/json",
-    "text/html",
-    "text/css",
-    "application/javascript",
-    "text/javascript",
-    "text/plain",
-    "image/svg+xml",
+    b"application/json",
+    b"text/html",
+    b"text/css",
+    b"application/javascript",
+    b"text/javascript",
+    b"text/plain",
+    b"image/svg+xml",
 )
 
 
-class BrotliCompressionMiddleware(BaseHTTPMiddleware):
+class BrotliCompressionMiddleware:
+    """Pure ASGI Brotli compressor. Zero streaming/pipe overhead on video/image routes."""
+
     def __init__(self, app, skip_prefixes: tuple = (), minimum_size: int = 600):
-        super().__init__(app)
+        self.app = app
         self.skip_prefixes = skip_prefixes
         self.minimum_size = minimum_size
 
-    async def dispatch(self, request: Request, call_next: Callable):
-        response = await call_next(request)
-        path = request.url.path
-        if any(path.startswith(p) for p in self.skip_prefixes):
-            return response
-        if response.headers.get("content-encoding"):
-            return response
-        ct = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if ct not in _COMPRESSIBLE_TYPES:
-            return response
-        ae = (request.headers.get("accept-encoding") or "").lower()
-        use_br = bool(_brotli and "br" in ae)
-        use_gz = "gzip" in ae
-        if not (use_br or use_gz):
-            return response
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or not _brotli:
+            await self.app(scope, receive, send)
+            return
 
-        body = getattr(response, "body", None)
-        if body is None:
-            return response
-        if len(body) < self.minimum_size:
-            return response
+        path = scope.get("path", "")
+        if path.startswith(self.skip_prefixes):
+            await self.app(scope, receive, send)
+            return
 
-        if use_br:
-            compressed = _brotli.compress(body, quality=4)
-            enc = "br"
-        else:
-            compressed = gzip.compress(body, compresslevel=5)
-            enc = "gzip"
+        accept_br = False
+        for k, v in scope.get("headers", []):
+            if k == b"range":
+                await self.app(scope, receive, send)
+                return
+            if k == b"accept-encoding" and b"br" in v.lower():
+                accept_br = True
 
-        headers = dict(response.headers)
-        headers["content-encoding"] = enc
-        headers["content-length"] = str(len(compressed))
-        headers["vary"] = "Accept-Encoding"
-        return Response(
-            content=compressed,
-            status_code=response.status_code,
-            headers=headers,
-            media_type=response.media_type,
-        )
+        if not accept_br:
+            await self.app(scope, receive, send)
+            return
+
+        initial_message = None
+        body_chunks = []
+        passthrough = False
+
+        async def send_wrapper(message):
+            nonlocal initial_message, passthrough
+            msg_type = message.get("type")
+            if msg_type == "http.response.start":
+                headers = dict(message.get("headers") or [])
+                if b"content-encoding" in headers:
+                    passthrough = True
+                    await send(message)
+                    return
+                ct = headers.get(b"content-type", b"").split(b";")[0].strip().lower()
+                if ct not in _COMPRESSIBLE_TYPES:
+                    passthrough = True
+                    await send(message)
+                    return
+                initial_message = message
+                return
+
+            if msg_type == "http.response.body":
+                if passthrough or initial_message is None:
+                    await send(message)
+                    return
+                more_body = message.get("more_body", False)
+                chunk = message.get("body", b"")
+                if more_body and not body_chunks:
+                    # Streaming response: pass straight through without buffering
+                    passthrough = True
+                    await send(initial_message)
+                    await send(message)
+                    return
+                body_chunks.append(chunk)
+                if more_body:
+                    return
+
+                full_body = b"".join(body_chunks)
+                if len(full_body) >= self.minimum_size:
+                    compressed = _brotli.compress(full_body, quality=4)
+                    hdrs = [
+                        (k, v) for k, v in (initial_message.get("headers") or [])
+                        if k.lower() not in (b"content-length", b"content-encoding")
+                    ]
+                    hdrs.append((b"content-encoding", b"br"))
+                    hdrs.append((b"content-length", str(len(compressed)).encode("ascii")))
+                    hdrs.append((b"vary", b"Accept-Encoding"))
+                    initial_message["headers"] = hdrs
+                    await send(initial_message)
+                    await send({"type": "http.response.body", "body": compressed, "more_body": False})
+                else:
+                    await send(initial_message)
+                    await send({"type": "http.response.body", "body": full_body, "more_body": False})
+                return
+
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
-# ─── 5. SLIDING-WINDOW RATE LIMITER ──────────────────────────────────────────
-class RateLimitMiddleware(BaseHTTPMiddleware):
+# ─── 5. PURE ASGI SLIDING-WINDOW RATE LIMITER ────────────────────────────────
+class RateLimitMiddleware:
+    """Pure ASGI rate limiter with zero streaming overhead."""
+
     def __init__(self, app, skip_prefixes: tuple = ()):
-        super().__init__(app)
+        self.app = app
         self.skip_prefixes = skip_prefixes
         self._hits: Dict[str, deque] = defaultdict(deque)
         self._lock = threading.Lock()
 
     def _get_limit(self, path: str, method: str) -> tuple[int, int]:
-        # (max_requests, window_seconds)
         if path.startswith("/api/requests/submit") and method == "POST":
             return 10, 60
         if path.startswith("/admin"):
             return 40, 60
         if path.startswith("/search"):
-            return 60, 60
+            return 90, 60
         if path.startswith("/api/stream"):
-            return 80, 60
-        return 240, 60
+            return 120, 60
+        return 300, 60
 
-    async def dispatch(self, request: Request, call_next: Callable):
-        path = request.url.path
-        if any(path.startswith(p) for p in self.skip_prefixes) or path.startswith("/static"):
-            return await call_next(request)
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path.startswith(self.skip_prefixes) or path.startswith("/static"):
+            await self.app(scope, receive, send)
+            return
 
+        hdrs = dict(scope.get("headers") or [])
         ip = (
-            request.headers.get("cf-connecting-ip")
-            or request.headers.get("x-real-ip")
-            or (request.client.host if request.client else "unknown")
+            hdrs.get(b"cf-connecting-ip", b"").decode("latin-1")
+            or hdrs.get(b"x-real-ip", b"").decode("latin-1")
+            or ((scope.get("client") or ("unknown", 0))[0])
         )
-        max_req, win = self._get_limit(path, request.method)
+        method = scope.get("method", "GET")
+        max_req, win = self._get_limit(path, method)
         bucket = f"{ip}:{path.split('/')[1] if '/' in path else 'root'}"
         now = time.time()
 
+        blocked = False
         with self._lock:
             q = self._hits[bucket]
             cutoff = now - win
             while q and q[0] < cutoff:
                 q.popleft()
             if len(q) >= max_req:
-                return Response(
-                    content=json.dumps({"detail": "Rate limit exceeded. Please slow down."}),
-                    status_code=429,
-                    media_type="application/json",
-                    headers={"Retry-After": str(win)},
-                )
-            q.append(now)
+                blocked = True
+            else:
+                q.append(now)
 
-        return await call_next(request)
+        if blocked:
+            body = json.dumps({"detail": "Rate limit exceeded. Please slow down."}).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"retry-after", str(win).encode("ascii")),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+
+        await self.app(scope, receive, send)
 
 
-# ─── 6. IDEMPOTENCY KEY MIDDLEWARE ───────────────────────────────────────────
-class IdempotencyMiddleware(BaseHTTPMiddleware):
+# ─── 6. PURE ASGI IDEMPOTENCY KEY MIDDLEWARE ─────────────────────────────────
+class IdempotencyMiddleware:
+    """Pure ASGI Idempotency-Key cache for POST requests."""
+
     def __init__(self, app, ttl_seconds: int = 600):
-        super().__init__(app)
+        self.app = app
         self.ttl_seconds = ttl_seconds
-        self._store: Dict[str, tuple[float, int, bytes, str]] = {}
+        self._store: Dict[str, tuple[float, int, bytes, list]] = {}
         self._lock = threading.Lock()
 
-    async def dispatch(self, request: Request, call_next: Callable):
-        if request.method != "POST":
-            return await call_next(request)
-        idem_key = (request.headers.get("idempotency-key") or "").strip()
-        if not idem_key:
-            return await call_next(request)
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
 
-        cache_k = f"{request.url.path}:{idem_key}"
+        idem_key = ""
+        for k, v in scope.get("headers", []):
+            if k == b"idempotency-key":
+                idem_key = v.decode("latin-1").strip()
+                break
+        if not idem_key:
+            await self.app(scope, receive, send)
+            return
+
+        cache_k = f"{scope.get('path', '')}:{idem_key}"
         now = time.time()
         with self._lock:
             hit = self._store.get(cache_k)
             if hit and hit[0] > now:
-                _, status_code, body, media_type = hit
-                return Response(
-                    content=body,
-                    status_code=status_code,
-                    media_type=media_type,
-                    headers={"X-Idempotent-Replay": "true"},
-                )
+                _, status_code, body, hdrs = hit
+                replay_hdrs = list(hdrs) + [(b"x-idempotent-replay", b"true")]
+                await send({"type": "http.response.start", "status": status_code, "headers": replay_hdrs})
+                await send({"type": "http.response.body", "body": body, "more_body": False})
+                return
 
-        response = await call_next(request)
-        body = getattr(response, "body", None)
-        if body is not None and response.status_code < 500:
-            with self._lock:
-                if len(self._store) > 2000:
-                    self._store.clear()
-                self._store[cache_k] = (
-                    now + self.ttl_seconds,
-                    response.status_code,
-                    bytes(body),
-                    response.media_type or "application/json",
-                )
-        return response
+        resp_status = 200
+        resp_headers = []
+        resp_chunks = []
+
+        async def send_wrapper(message):
+            nonlocal resp_status, resp_headers
+            if message.get("type") == "http.response.start":
+                resp_status = message.get("status", 200)
+                resp_headers = list(message.get("headers") or [])
+            elif message.get("type") == "http.response.body":
+                resp_chunks.append(message.get("body", b""))
+                if not message.get("more_body", False) and resp_status < 500:
+                    with self._lock:
+                        if len(self._store) > 2000:
+                            self._store.clear()
+                        self._store[cache_k] = (
+                            now + self.ttl_seconds,
+                            resp_status,
+                            b"".join(resp_chunks),
+                            resp_headers,
+                        )
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 # ─── 7. ARGON2ID PASSWORD HASHING + RBAC + SECURE COOKIES ────────────────────
