@@ -436,6 +436,8 @@ function switchTab(tabId) {
         loadMovies(1);
     } else if (tabId === 'series' && !document.getElementById('seriesCatalogGrid').dataset.loaded) {
         loadTVSeries(1);
+    } else if (tabId === 'collections') {
+        loadCollectionsTab();
     } else if (tabId === 'sports') {
         loadLiveSports(false);
     } else if (tabId === 'watchlist') {
@@ -713,6 +715,21 @@ async function loadHomeFeed() {
         const feed = await res.json();
         if (feed.geo && feed.geo.label) _applyGeoRegionLabel(feed.geo.label);
 
+        const seasonalShelf = document.getElementById('seasonalShelf');
+        const seasonalRow = document.getElementById('seasonalRow');
+        if (seasonalShelf && seasonalRow) {
+            if (feed.seasonal && Array.isArray(feed.seasonal.items) && feed.seasonal.items.length) {
+                const titleEl = document.getElementById('seasonalShelfTitle');
+                const countEl = document.getElementById('seasonalShelfCount');
+                if (titleEl) titleEl.textContent = `${feed.seasonal.icon || '🎄'} ${feed.seasonal.title || 'Seasonal Favorites'}`;
+                if (countEl) countEl.textContent = `${feed.seasonal.items.length} Titles`;
+                seasonalRow.innerHTML = feed.seasonal.items.map(item => createMediaCardHtml({ ...item, type: item.type || 'Movie' })).join('');
+                seasonalShelf.style.display = 'block';
+            } else {
+                seasonalShelf.style.display = 'none';
+            }
+        }
+
         shelfMap.forEach(s => {
             const el = document.getElementById(s.id);
             if (!el) return;
@@ -751,6 +768,106 @@ async function loadHomeFeed() {
 function browseMoviesByCategory(cat) {
     switchTab('movies');
     filterMoviesCategory(cat);
+}
+
+// ─── FRANCHISES & SEASONAL COLLECTIONS TAB ───────────────────────────────────
+let _collectionsCache = null;
+
+async function loadCollectionsTab() {
+    const grid = document.getElementById('collectionsGrid');
+    if (!grid) return;
+    if (_collectionsCache) {
+        renderCollectionsOverview();
+        return;
+    }
+    grid.innerHTML = '<div class="grid-loading">Loading movie universes & seasonal collections...</div>';
+    try {
+        const res = await fetch('/api/collections');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        _collectionsCache = await res.json();
+        renderCollectionsOverview();
+    } catch (err) {
+        grid.innerHTML = `<div class="grid-loading">Failed to load franchises: ${escapeHtml(err.message)}</div>`;
+    }
+}
+
+function renderCollectionsOverview() {
+    const grid = document.getElementById('collectionsGrid');
+    const seasonalBox = document.getElementById('collectionsSeasonalBox');
+    const titleEl = document.getElementById('collectionsHeaderTitle');
+    const badgeEl = document.getElementById('collectionsCountBadge');
+    const backBtn = document.getElementById('collectionsBackBtn');
+    if (!grid || !_collectionsCache) return;
+
+    if (titleEl) titleEl.textContent = '🎬 Movie Franchises & Universes';
+    if (backBtn) backBtn.style.display = 'none';
+
+    const franchises = _collectionsCache.franchises || [];
+    if (badgeEl) badgeEl.textContent = `${franchises.length} Universes`;
+
+    if (seasonalBox) {
+        const s = _collectionsCache.seasonal;
+        if (s && s.items && s.items.length) {
+            seasonalBox.style.display = 'block';
+            seasonalBox.innerHTML = `
+                <div class="section-header" style="margin-bottom:12px;">
+                    <div class="section-title-wrap">
+                        <div class="section-dot dot-rose"></div>
+                        <h3>${escapeHtml((s.icon || '🎄') + ' ' + s.title)}</h3>
+                        <span class="shelf-count-badge">${s.items.length} Titles</span>
+                    </div>
+                </div>
+                <div class="horizontal-scroll-row">${s.items.map(it => createMediaCardHtml({ ...it, type: it.type || 'Movie' })).join('')}</div>
+            `;
+        } else {
+            seasonalBox.style.display = 'none';
+        }
+    }
+
+    grid.innerHTML = franchises.map(f => {
+        const posterUrl = resolvePoster(f.banner || (f.preview && f.preview[0] && f.preview[0].cover) || '');
+        return `
+            <div class="media-card" onclick="openCollectionDetail('${escapeHtml(f.slug)}')" style="cursor:pointer;">
+                <div class="media-poster-wrap">
+                    <img src="${posterUrl}" alt="${escapeHtml(f.title)}" loading="lazy" class="media-poster">
+                    <span class="media-badge-quality">${f.count} Movies</span>
+                </div>
+                <div class="media-card-body">
+                    <div class="media-title">${escapeHtml((f.icon || '🎬') + ' ' + f.title)}</div>
+                    <div class="media-meta" style="font-size:12px;opacity:0.75;">${escapeHtml(f.description || 'Watch in order')}</div>
+                </div>
+            </div>
+        `;
+    }).join('') || '<div class="grid-loading">No franchises available yet.</div>';
+}
+
+async function openCollectionDetail(slug) {
+    const grid = document.getElementById('collectionsGrid');
+    const seasonalBox = document.getElementById('collectionsSeasonalBox');
+    const titleEl = document.getElementById('collectionsHeaderTitle');
+    const badgeEl = document.getElementById('collectionsCountBadge');
+    const backBtn = document.getElementById('collectionsBackBtn');
+    if (!grid) return;
+
+    if (seasonalBox) seasonalBox.style.display = 'none';
+    if (backBtn) backBtn.style.display = 'inline-flex';
+    grid.innerHTML = '<div class="grid-loading">Loading watch order...</div>';
+
+    try {
+        const res = await fetch(`/api/collections/${encodeURIComponent(slug)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const col = await res.json();
+        if (titleEl) titleEl.textContent = `${col.icon || '🎬'} ${col.title}`;
+        if (badgeEl) badgeEl.textContent = `${col.count || (col.items || []).length} in Watch Order`;
+        const items = col.items || [];
+        grid.innerHTML = items.map((item, idx) => createMediaCardHtml({
+            ...item,
+            title: `#${item.order || idx + 1} · ${item.title}`,
+            type: item.type || 'Movie',
+        })).join('') || '<div class="grid-loading">No titles found in this collection.</div>';
+    } catch (err) {
+        grid.innerHTML = `<div class="grid-loading">Failed to load collection: ${escapeHtml(err.message)}</div>`;
+    }
 }
 
 function filterMoviesCategory(cat, btn) {

@@ -28,6 +28,7 @@ from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse, Pla
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 import httpx
+import collections_service
 
 try:
     from curl_cffi import requests as cr
@@ -6362,6 +6363,37 @@ def get_latest_release_notifications(response: Response):
     return {"items": items}
 
 
+def _inject_seasonal_into_feed(feed_dict: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        seasonal = collections_service.get_seasonal_feed_payload(engine)
+        if not seasonal or not seasonal.get("items"):
+            return feed_dict
+        out = dict(feed_dict)
+        out["seasonal"] = seasonal
+        existing_nr = list(out.get("new_releases") or [])
+        seen = {str(x.get("subject_id")) for x in seasonal["items"] if x.get("subject_id")}
+        merged_nr = list(seasonal["items"][:8]) + [x for x in existing_nr if str(x.get("subject_id")) not in seen]
+        out["new_releases"] = merged_nr[:24]
+        return out
+    except Exception:
+        return feed_dict
+
+
+@app.get("/api/collections")
+def get_collections(response: Response):
+    add_cache_headers(response, max_age=3600, stale_while_revalidate=300)
+    return collections_service.get_collections_overview(engine)
+
+
+@app.get("/api/collections/{slug}")
+def get_collection_by_slug(slug: str, response: Response):
+    add_cache_headers(response, max_age=3600, stale_while_revalidate=300)
+    col = collections_service.get_collection_detail(engine, slug)
+    if not col:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    return col
+
+
 @app.get("/api/feed")
 @app.get("/api/feed/home-curated")
 def get_home_curated(request: Request, response: Response, country: Optional[str] = None, _bust: Optional[str] = None):
@@ -6372,7 +6404,7 @@ def get_home_curated(request: Request, response: Response, country: Optional[str
         app_cache.delete("feed:home_curated:stale")
     fresh = app_cache.get("feed:home_curated")
     if fresh is not None:
-        return {**fresh, "geo": profile}
+        return {**_inject_seasonal_into_feed(fresh), "geo": profile}
     stale = app_cache.get("feed:home_curated:stale")
     if stale is not None and stale.get("pakistani_dramas") and stale.get("indian_dramas"):
         # Serve stale immediately (<5ms) and refresh in background
@@ -6384,9 +6416,9 @@ def get_home_curated(request: Request, response: Response, country: Optional[str
                 finally:
                     app_cache.delete("feed:home_curated:refreshing")
             _bg_executor.submit(_bg_refresh)
-        return {**stale, "geo": profile}
+        return {**_inject_seasonal_into_feed(stale), "geo": profile}
     feed = engine.get_curated_feed()
-    return {**feed, "geo": profile}
+    return {**_inject_seasonal_into_feed(feed), "geo": profile}
 
 @admin_router.post("/deploy")
 async def trigger_server_deploy(request: Request):

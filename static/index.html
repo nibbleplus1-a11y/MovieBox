@@ -137,6 +137,9 @@
                     </svg>
                     TV Series
                 </button>
+                <button class="nav-btn" id="tabBtn-collections" onclick="switchTab('collections')">
+                    🎬 Franchises
+                </button>
                 <button class="nav-btn" id="tabBtn-sports" onclick="switchTab('sports')">
                     <span
                         style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ef4444;margin-right:4px;"></span>
@@ -193,6 +196,7 @@
         <button class="quick-cat-chip active" onclick="switchTab('home')">Home</button>
         <button class="quick-cat-chip" onclick="switchTab('movies')">Movies</button>
         <button class="quick-cat-chip" onclick="switchTab('series')">TV Series</button>
+        <button class="quick-cat-chip" onclick="switchTab('collections')">🎬 Franchises</button>
         <button class="quick-cat-chip" onclick="switchTab('sports')">🔴 Live Sports</button>
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('hollywood')">Hollywood</button>
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('bollywood')">Bollywood</button>
@@ -277,6 +281,24 @@
                 </div>
                 <div class="continue-grid" id="continueWatchingGrid"></div>
                 <div class="section-divider"></div>
+            </div>
+
+            <!-- Seasonal Holiday Spotlight Shelf (auto-shown during holiday windows) -->
+            <div class="shelf-row-wrapper" id="seasonalShelf" style="display: none;">
+                <div class="section-header">
+                    <div class="section-title-wrap">
+                        <div class="section-dot dot-rose"></div>
+                        <h2 id="seasonalShelfTitle">🎄 Seasonal Favorites</h2>
+                        <span class="shelf-count-badge" id="seasonalShelfCount">Special</span>
+                    </div>
+                    <div class="shelf-controls">
+                        <button class="shelf-scroll-btn prev" onclick="scrollShelf('seasonalRow', -1)"
+                            aria-label="Previous">‹</button>
+                        <button class="shelf-scroll-btn next" onclick="scrollShelf('seasonalRow', 1)"
+                            aria-label="Next">›</button>
+                    </div>
+                </div>
+                <div class="horizontal-scroll-row" id="seasonalRow"></div>
             </div>
 
             <!-- Shelf 1: Trending Now -->
@@ -1143,6 +1165,20 @@
                     style="margin-left:auto; font-size:12px;">Clear</button>
             </div>
             <div class="cards-grid" id="searchResultsGrid"></div>
+        </section>
+
+        <!-- TAB: FRANCHISES & COLLECTIONS -->
+        <section id="tab-collections" class="tab-pane">
+            <div class="section-header" style="margin-bottom: 18px;">
+                <div class="section-title-wrap">
+                    <div class="section-dot dot-rose"></div>
+                    <h2 id="collectionsHeaderTitle">🎬 Movie Franchises & Universes</h2>
+                    <span class="shelf-count-badge" id="collectionsCountBadge">Watch Order</span>
+                </div>
+                <button class="btn-link" id="collectionsBackBtn" onclick="renderCollectionsOverview()" style="display:none;">← All Franchises</button>
+            </div>
+            <div id="collectionsSeasonalBox" style="display:none; margin-bottom: 28px;"></div>
+            <div id="collectionsGrid" class="cards-grid"></div>
         </section>
     </main>
 
