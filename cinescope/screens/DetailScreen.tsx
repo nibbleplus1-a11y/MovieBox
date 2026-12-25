@@ -103,28 +103,28 @@ function Section({ title, subtitle, children }: { title: string; subtitle?: stri
 
 // ── Main Screen ──────────────────────────────────────────────────────────────
 export default function DetailScreen() {
-  const insets     = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const route      = useRoute<any>();
+  const route = useRoute<any>();
   const { id: rawId, subjectId, title: initTitle, cover: initCover, autoPlay } = route.params || {};
   const id = rawId || subjectId;
 
   const cachedEntry = detailMemoryCache.get(id);
   const freshCache = cachedEntry && (Date.now() - cachedEntry.ts < DETAIL_CACHE_TTL_MS) ? cachedEntry : null;
 
-  const [detail, setDetail]                   = useState<DetailData | null>(freshCache?.detail ?? null);
-  const [loading, setLoading]                 = useState(!freshCache && !initTitle);
-  const [metaLoading, setMetaLoading]         = useState(!freshCache);
-  const [error, setError]                     = useState<string | null>(null);
-  const [inWatchlist, setInWatchlist]         = useState(false);
-  const [savedProgress, setSavedProgress]     = useState<WatchProgressItem | null>(null);
-  const [seasonsData, setSeasonsData]         = useState<any[]>(freshCache?.seasons ?? []);
-  const [selectedSeason, setSelectedSeason]   = useState(() => lastSelectedSeasonCache.get(id) ?? 1);
+  const [detail, setDetail] = useState<DetailData | null>(freshCache?.detail ?? null);
+  const [loading, setLoading] = useState(!freshCache && !initTitle);
+  const [metaLoading, setMetaLoading] = useState(!freshCache);
+  const [error, setError] = useState<string | null>(null);
+  const [inWatchlist, setInWatchlist] = useState(false);
+  const [savedProgress, setSavedProgress] = useState<WatchProgressItem | null>(null);
+  const [seasonsData, setSeasonsData] = useState<any[]>(freshCache?.seasons ?? []);
+  const [selectedSeason, setSelectedSeason] = useState(() => lastSelectedSeasonCache.get(id) ?? 1);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const fadeIn = useRef(new Animated.Value(freshCache || initTitle ? 1 : 0)).current;
 
   // Sponsored Download states
-  const [showDownloadAd, setShowDownloadAd]   = useState<boolean>(false);
+  const [showDownloadAd, setShowDownloadAd] = useState<boolean>(false);
   const [pendingDownload, setPendingDownload] = useState<any | null>(null);
 
   const applySeasonsList = useCallback((seasonsList: any[], progress: WatchProgressItem | null) => {
@@ -177,7 +177,7 @@ export default function DetailScreen() {
 
       // Pre-warm stream in background so tapping "Play Now" starts fast
       if (d && !d.coming_soon) {
-        api.streams(id, progress?.season || 0, progress?.episode || 0, d.detail_path).catch(() => {});
+        api.streams(id, progress?.season || 0, progress?.episode || 0, d.detail_path).catch(() => { });
       }
 
       const directSeasons = (d as any)?.seasons || [];
@@ -195,7 +195,7 @@ export default function DetailScreen() {
               applySeasonsList(list, progress);
               detailMemoryCache.set(id, { detail: d, seasons: list, ts: Date.now() });
             }
-          }).catch(() => {});
+          }).catch(() => { });
         }
       }
       Animated.timing(fadeIn, { toValue: 1, duration: 250, useNativeDriver: true }).start();
@@ -264,7 +264,7 @@ export default function DetailScreen() {
         const epTag = season > 0 ? `_S${season}E${ep}` : '';
         const filename = `${cleanName}${epTag}.mp4`;
         const episodeTitle = season > 0 ? `Season ${season} • Episode ${ep}` : undefined;
-        const dlUrl = api.proxyUrl(targetStream.url, targetStream.headers?.Referer) + `&download=true&filename=${encodeURIComponent(filename)}`;
+        const dlUrl = targetStream.url;
 
         // Automatically resolve English or top subtitle to download alongside video
         const movieYear = detail?.release_date ? String(detail.release_date).slice(0, 4) : undefined;
@@ -395,15 +395,15 @@ export default function DetailScreen() {
   };
 
   // ── Derived ──────────────────────────────────────────────────────────────────
-  const d            = detail;
-  const cover        = resolvePoster(d?.cover || initCover);
-  const title        = d?.title || initTitle;
-  const rawRating    = (d as any)?.imdb_rating ?? (d as any)?.rating;
-  const rating       = (() => { const n = parseFloat(String(rawRating || '')); return isNaN(n) ? null : n.toFixed(1); })();
-  const durationStr  = formatDuration((d as any)?.duration || (d as any)?.duration_seconds);
-  const isSeries     = d?.type === 'Series' || d?.type === 'TV Series' || seasonsData.length > 0;
+  const d = detail;
+  const cover = resolvePoster(d?.cover || initCover);
+  const title = d?.title || initTitle;
+  const rawRating = (d as any)?.imdb_rating ?? (d as any)?.rating;
+  const rating = (() => { const n = parseFloat(String(rawRating || '')); return isNaN(n) ? null : n.toFixed(1); })();
+  const durationStr = formatDuration((d as any)?.duration || (d as any)?.duration_seconds);
+  const isSeries = d?.type === 'Series' || d?.type === 'TV Series' || seasonsData.length > 0;
   const activeSeason = seasonsData.find(s => Number(s.season) === Number(selectedSeason)) || seasonsData[0];
-  const episodes     = (() => {
+  const episodes = (() => {
     if (!activeSeason) return [];
     if (activeSeason.episodes?.length > 0) return activeSeason.episodes;
     return Array.from({ length: activeSeason.episode_count || 1 }, (_, i) => ({
@@ -493,11 +493,11 @@ export default function DetailScreen() {
                 <Text style={S.playText}>
                   {isSeries
                     ? (savedProgress && (savedProgress.season > 0 || savedProgress.episode > 0)
-                        ? `Resume S${savedProgress.season || selectedSeason} • E${savedProgress.episode || 1}`
-                        : `Play S${selectedSeason} • E1`)
+                      ? `Resume S${savedProgress.season || selectedSeason} • E${savedProgress.episode || 1}`
+                      : `Play S${selectedSeason} • E1`)
                     : (savedProgress && savedProgress.currentTime > 15
-                        ? `Resume (${formatDuration(savedProgress.currentTime)})`
-                        : 'Watch Now')}
+                      ? `Resume (${formatDuration(savedProgress.currentTime)})`
+                      : 'Watch Now')}
                 </Text>
               </LinearGradient>
             </TouchableOpacity>
@@ -530,7 +530,7 @@ export default function DetailScreen() {
 
             <TouchableOpacity
               style={S.actionBtn}
-              onPress={() => Share.share({ message: `Watch ${title} on MovieVerse!` }).catch(() => {})}
+              onPress={() => Share.share({ message: `Watch ${title} on MovieVerse!` }).catch(() => { })}
               activeOpacity={0.8}
             >
               <Ionicons name="share-social-outline" size={18} color="#94A3B8" />
@@ -590,7 +590,7 @@ export default function DetailScreen() {
           <TouchableOpacity
             style={S.vpnBanner}
             activeOpacity={0.88}
-            onPress={() => Linking.openURL('https://go.nordvpn.net/aff_c?offer_id=15&aff_id=120817&url_id=902').catch(() => {})}
+            onPress={() => Linking.openURL('https://go.nordvpn.net/aff_c?offer_id=15&aff_id=120817&url_id=902').catch(() => { })}
           >
             <LinearGradient
               colors={['#0D1B4B', '#1A1F3A']}

@@ -245,10 +245,10 @@ class DownloadService : Service() {
                 conn.connectTimeout = 25_000
                 conn.readTimeout    = 60_000
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36")
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 conn.setRequestProperty("Accept", "*/*")
-                conn.setRequestProperty("Referer", "https://movieboxonline.net/")
-                conn.setRequestProperty("Origin", "https://movieboxonline.net")
+                conn.setRequestProperty("Referer", "https://sflix.film/")
+                conn.setRequestProperty("Origin", "https://sflix.film")
 
                 // If resuming, send HTTP Range header
                 if (writtenBytes > 0) {
