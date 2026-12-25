@@ -1586,6 +1586,9 @@ class MovieBoxEngine:
         raise HTTPException(status_code=502, detail=f"API returned HTTP {status_code}")
 
     def search(self, query: str, page: int = 1, per_page: int = 20, force_refresh: bool = False, client_ip: Optional[str] = None) -> List[Dict[str, Any]]:
+        query = " ".join((query or "").split())
+        if not query:
+            return []
         safe_per_page = min(max(1, int(per_page or 20)), 40)
         if is_adult_query(query):
             return []
@@ -3866,7 +3869,8 @@ def _unified_search_service(q: str, page: int = 1, limit: int = 20, force_refres
 @app.get("/search")
 def search(request: Request, response: Response, q: str = Query(..., min_length=1), page: int = 1, per_page: int = 20, _bust: Optional[str] = Query(None)):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
-    if is_adult_query(q):
+    q = " ".join((q or "").split())
+    if not q or is_adult_query(q):
         return {"query": q, "page": page, "results": []}
     safe_per_page = min(max(1, int(per_page or 20)), 20)
     client_ip = (
