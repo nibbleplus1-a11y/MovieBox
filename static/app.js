@@ -7246,9 +7246,15 @@ async function submitUserRequestForm(e) {
     };
     if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
     try {
+        const idemKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         const res = await fetch('/api/requests/submit', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Idempotency-Key': idemKey
+            },
             body: JSON.stringify(payload)
         });
         const data = await res.json();
@@ -7261,3 +7267,60 @@ async function submitUserRequestForm(e) {
         if (btn) { btn.disabled = false; btn.textContent = 'Submit'; }
     }
 }
+
+// ─── AUTO INFINITE-SCROLL PAGINATION & LEFT/RIGHT SWIPE TAB NAVIGATION ────────
+(function initAutoPaginationAndSwipe() {
+    const TAB_ORDER = ['home', 'movies', 'series', 'collections', 'sports', 'watchlist'];
+
+    document.addEventListener('DOMContentLoaded', () => {
+        // 1. Auto-load next page when reaching bottom of Movies / TV Series
+        if (typeof IntersectionObserver !== 'undefined') {
+            const io = new IntersectionObserver((entries) => {
+                entries.forEach((entry) => {
+                    if (!entry.isIntersecting) return;
+                    if (entry.target.id === 'moviesLoadMoreBtn' && currentTab === 'movies' && !isMoviesLoadingMore) {
+                        loadMoreMovies();
+                    } else if (entry.target.id === 'seriesLoadMoreBtn' && currentTab === 'series' && !isSeriesLoadingMore) {
+                        loadMoreSeries();
+                    }
+                });
+            }, { rootMargin: '320px 0px' });
+
+            const mBtn = document.getElementById('moviesLoadMoreBtn');
+            const sBtn = document.getElementById('seriesLoadMoreBtn');
+            if (mBtn) io.observe(mBtn);
+            if (sBtn) io.observe(sBtn);
+        }
+
+        // 2. Smooth Left/Right swipe between top-level tabs (ignores horizontal carousels/inputs)
+        let sx = 0, sy = 0, st = 0, ignoreSwipe = false;
+        const mainEl = document.querySelector('main.main-content');
+        if (mainEl) {
+            mainEl.addEventListener('touchstart', (e) => {
+                if (e.touches.length !== 1) return;
+                const target = e.target;
+                ignoreSwipe = Boolean(
+                    target.closest('.horizontal-scroll-row, .hero-banner, .mobile-quick-categories, .genre-bar, input, textarea, select, .player-modal.active')
+                );
+                sx = e.touches[0].clientX;
+                sy = e.touches[0].clientY;
+                st = Date.now();
+            }, { passive: true });
+
+            mainEl.addEventListener('touchend', (e) => {
+                if (ignoreSwipe || !e.changedTouches.length) return;
+                const dx = e.changedTouches[0].clientX - sx;
+                const dy = e.changedTouches[0].clientY - sy;
+                const dt = Date.now() - st;
+                if (dt > 550 || Math.abs(dx) < 85 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+                const idx = TAB_ORDER.indexOf(currentTab);
+                if (idx === -1) return;
+                if (dx < 0 && idx < TAB_ORDER.length - 1) {
+                    switchTab(TAB_ORDER[idx + 1]);
+                } else if (dx > 0 && idx > 0) {
+                    switchTab(TAB_ORDER[idx - 1]);
+                }
+            }, { passive: true });
+        }
+    });
+})();
