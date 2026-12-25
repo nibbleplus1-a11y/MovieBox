@@ -278,8 +278,16 @@ export const buildPlayerHTML = (
     }
 
     window._subBlobUrl = null;
+    window._subReqId = 0;
+    window._lastSubUrl = '';
     window.setSubtitleTrack = function(url, label) {
       try {
+        url = url || '';
+        if (url && url === window._lastSubUrl && v.querySelectorAll('track').length > 0) {
+          return;
+        }
+        window._lastSubUrl = url;
+        var reqId = ++window._subReqId;
         var old = v.querySelectorAll('track');
         old.forEach(function(t) { t.remove(); });
         if (window._subBlobUrl) {
@@ -294,6 +302,9 @@ export const buildPlayerHTML = (
         if (!url) return;
 
         function attachTrackSrc(srcUrl) {
+          if (reqId !== window._subReqId) return;
+          var prev = v.querySelectorAll('track');
+          prev.forEach(function(t) { t.remove(); });
           var track = document.createElement('track');
           track.kind = 'subtitles';
           track.label = label || 'Subtitle';
@@ -330,11 +341,13 @@ export const buildPlayerHTML = (
           fetch(url)
             .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
             .then(function(vtt) {
+              if (reqId !== window._subReqId) return;
               var blob = new Blob([vtt], { type: 'text/vtt' });
               window._subBlobUrl = URL.createObjectURL(blob);
               attachTrackSrc(window._subBlobUrl);
             })
             .catch(function() {
+              if (reqId !== window._subReqId) return;
               attachTrackSrc(url);
             });
         } else {
@@ -789,15 +802,6 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
         cacheEnabled={!isOffline}
         setSupportMultipleWindows={false}
         thirdPartyCookiesEnabled={!isOffline}
-        onLoadEnd={() => {
-          if (activeSubtitleUrl && webViewRef.current) {
-            const safeUrl = activeSubtitleUrl.replace(/'/g, "\\'");
-            const safeLang = (activeSubtitleLang || 'Subtitles').replace(/'/g, "\\'");
-            webViewRef.current.injectJavaScript(
-              `if(window.setSubtitleTrack) window.setSubtitleTrack('${safeUrl}', '${safeLang}'); true;`
-            );
-          }
-        }}
         onMessage={onMessage}
       />
       {isBuffering && (
