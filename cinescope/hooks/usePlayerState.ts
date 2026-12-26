@@ -53,6 +53,8 @@ interface RouteParams {
 export const isPlayableStream = (s: StreamSource): boolean => {
   const u = (s.url || '').toLowerCase();
   if (!u || s.format === 'DASH' || u.includes('.mpd')) return false;
+  const durationSec = Number(s.duration_sec || 0);
+  if (durationSec > 0 && durationSec <= 45) return false;
   if (
     u.includes('80da52722ee7de7a4303290af6783424') ||
     u.includes('b164fbfb4347792950bdfbfb563d39d9') ||
@@ -83,6 +85,77 @@ export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
     streams[0]
   );
 };
+
+/** Resolve MovieBox web streams from the device while the backend is resolving in parallel. */
+async function resolveDeviceStreams(subjectId: string, season: number, episode: number, detailPath: string): Promise<StreamSource[]> {
+  if (!subjectId || subjectId.startsWith('t2m:') || subjectId.startsWith('tt')) return [];
+  const path = detailPath || `subject-${subjectId}`;
+  const domains = ['https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
+  return new Promise((resolve) => {
+    let remaining = domains.length;
+    let settled = false;
+    const finishEmpty = () => {
+      remaining -= 1;
+      if (remaining === 0 && !settled) {
+        settled = true;
+        resolve([]);
+      }
+    };
+    for (const domain of domains) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const url = `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(path)}`;
+      fetch(url, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          'X-Client-Info': '{"timezone":"Asia/Calcutta"}',
+          'X-Request-Lang': 'en',
+          'X-Source': '',
+        },
+      }).then(async (response) => {
+        if (!response.ok) return [];
+        const payload = await response.json();
+        const raw = payload?.data?.streams || [];
+        const mapped: StreamSource[] = [];
+        for (const stream of raw) {
+          const streamUrl = String(stream?.url || '');
+          const durationSec = Number(stream?.duration || 0);
+          const sizeBytes = Number(stream?.size || 0);
+          if (!streamUrl || (durationSec > 0 && durationSec <= 45) || (sizeBytes > 0 && sizeBytes <= 3 * 1024 * 1024)) continue;
+          const lower = streamUrl.toLowerCase();
+          if (['80da52722ee7de7a4303290af6783424', 'b164fbfb4347792950bdfbfb563d39d9', '/other/', 'movieboxdownload'].some(part => lower.includes(part))) continue;
+          const resolution = String(stream?.resolutions || '1080');
+          const qualityValue = [2160, 1440, 1080, 720, 480, 360].find(q => resolution.includes(String(q))) || 1080;
+          mapped.push({
+            source: `Web CDN (${domain.replace('https://', '')})`,
+            format: stream?.format || 'MP4',
+            quality: `${qualityValue}p`,
+            quality_value: qualityValue,
+            resolution_tag: `${qualityValue}p`,
+            url: streamUrl,
+            size_mb: sizeBytes > 0 ? sizeBytes / (1024 * 1024) : 0,
+            duration_sec: durationSec || undefined,
+            codec: stream?.codecName || 'h264',
+            headers: { Referer: `${domain}/` },
+          });
+        }
+        return mapped;
+      }).then((mapped) => {
+        clearTimeout(timer);
+        if (mapped.length > 0 && !settled) {
+          settled = true;
+          resolve(mapped.sort((a, b) => (b.quality_value || 0) - (a.quality_value || 0)));
+        } else {
+          finishEmpty();
+        }
+      }).catch(() => {
+        clearTimeout(timer);
+        finishEmpty();
+      });
+    }
+  });
+}
 
 export function usePlayerState() {
   const navigation = useNavigation<any>();
@@ -194,7 +267,7 @@ export function usePlayerState() {
   const epLabel = isSeriesType && currentSeason > 0 ? `S${currentSeason} E${currentEpisode}` : null;
   const allStreams = streamData?.streams || [];
   const mp4Streams = allStreams.filter(isPlayableStream);
-  const playableStreams = mp4Streams.length > 0 ? mp4Streams : allStreams;
+  const playableStreams = mp4Streams;
   const dubsList = streamData?.dubs || [];
   const fallbackServers: any[] = [];
   const progressRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
@@ -336,79 +409,31 @@ export function usePlayerState() {
         return;
       }
 
-      const data = await api.streams(subjectId, se, ep, detailPath, bust);
+      const backendPromise = api.streams(subjectId, se, ep, detailPath, bust).catch(() => ({ streams: [] } as StreamData));
+      const devicePromise = resolveDeviceStreams(subjectId, se, ep, detailPath);
+      let completed = 0;
+      const selection = await new Promise<{ data: StreamData; playable: StreamSource[] }>((resolve) => {
+        const noPlayable = (data: StreamData) => {
+          completed += 1;
+          if (completed === 2) resolve({ data, playable: [] });
+        };
+        backendPromise.then((data) => {
+          const playable = (data.streams || []).filter(isPlayableStream);
+          if (playable.length > 0) resolve({ data, playable });
+          else noPlayable(data);
+        });
+        devicePromise.then((playable) => {
+          if (playable.length > 0) {
+            resolve({ data: { title: title || 'Now Playing', streams: playable }, playable });
+          } else {
+            noPlayable({ title: title || 'Now Playing', streams: [] });
+          }
+        });
+      });
       if (loadTokenRef.current !== token) return; // stale — discard
+      const data = selection.data;
       setStreamData(data);
-
-      let playable = (data.streams || []).filter(isPlayableStream);
-      if (playable.length === 0) {
-        // Direct stream resolution from web CDN (bypasses datacenter VPS block on phone)
-        const dPath = detailPath || data.detail_path || `subject-${subjectId}`;
-        const clientCandidateDomains = ['https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
-        for (const dom of clientCandidateDomains) {
-          try {
-            const ctrl = new AbortController();
-            const tmr = setTimeout(() => ctrl.abort(), 5000);
-            const playUrl = `${dom}/wefeed-h5-bff/web/subject/play?subjectId=${subjectId}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(dPath)}`;
-            const cRes = await fetch(playUrl, {
-              signal: ctrl.signal,
-              headers: {
-                'Accept': 'application/json',
-                'X-Client-Info': '{"timezone":"Asia/Calcutta"}',
-                'X-Request-Lang': 'en',
-                'X-Source': ''
-              }
-            });
-            clearTimeout(tmr);
-            if (cRes.ok) {
-              const cJson = await cRes.json();
-              const cRaw = cJson.data?.streams || [];
-              if (cRaw.length > 0) {
-                const cParsed: StreamSource[] = [];
-                for (const st of cRaw) {
-                  if (!st.url) continue;
-                  const uLow = String(st.url).toLowerCase();
-                  if (
-                    uLow.includes('80da52722ee7de7a4303290af6783424') ||
-                    uLow.includes('b164fbfb4347792950bdfbfb563d39d9') ||
-                    uLow.includes('/other/') ||
-                    uLow.includes('movieboxdownload')
-                  ) {
-                    continue;
-                  }
-                  const durSec = Number(st.duration || 0);
-                  const sizeBytes = Number(st.size || 0);
-                  if ((durSec > 0 && durSec <= 45) || (sizeBytes > 0 && sizeBytes <= 3 * 1024 * 1024)) {
-                    continue;
-                  }
-                  const resStr = String(st.resolutions || '1080');
-                  let qVal = 0;
-                  for (const q of [2160, 1440, 1080, 720, 480, 360]) {
-                    if (resStr.includes(String(q))) { qVal = q; break; }
-                  }
-                  cParsed.push({
-                    source: `Web CDN (${dom.replace('https://', '')})`,
-                    format: st.format || 'MP4',
-                    quality: `${qVal || 1080}p`,
-                    quality_value: qVal || 1080,
-                    resolution_tag: `${qVal || 1080}p`,
-                    url: st.url,
-                    size_mb: st.size ? Math.round(st.size / (1024 * 1024)) : 0,
-                    codec: st.codecName || 'h264',
-                    headers: { Referer: `${dom}/` }
-                  });
-                }
-                if (cParsed.length > 0) {
-                  cParsed.sort((a, b) => (b.quality_value || 0) - (a.quality_value || 0));
-                  data.streams = cParsed;
-                  playable = cParsed;
-                  break;
-                }
-              }
-            }
-          } catch { }
-        }
-      }
+      const playable = selection.playable;
 
       playableStreamsRef.current = playable;
       if (playable.length > 0) {

@@ -1351,7 +1351,7 @@ async function executeResolver() {
 
         const rawStreams = streamData.streams || [];
         const cleanStreams = rawStreams.filter(s => !isNoticeStream(s));
-        activeStreamList = cleanStreams.length > 0 ? cleanStreams : rawStreams;
+        activeStreamList = cleanStreams;
         activeCaptionList = captionData.captions || [];
         // Always take the LARGEST dubs list from stream or detail response
         const _sDubs = streamData.dubs || [];
@@ -2408,7 +2408,7 @@ function initPlyr() {
             window._triedTier2Fallback = true;
             try {
                 const t2Data = await fetch(`/api/stream/${currentPlayingSubjectId}?se=${currentSeason}&ep=${currentEpisode}&prefer_tier2=1&_bust=${Date.now()}`).then(r => r.json());
-                const t2Streams = (t2Data.streams || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url));
+            const t2Streams = (t2Data.streams || []).filter(s => s && !isNoticeStream(s) && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url));
                 if (t2Streams.length > 0) {
                     activeStreamList = t2Data.streams;
                     playInCinemaModal(encodeURIComponent(JSON.stringify(t2Streams[0])));
@@ -3257,9 +3257,10 @@ function isNoticeStream(s) {
     if (u.includes('80da52722ee7de7a4303290af6783424') || u.includes('/other/') || u.includes('b164fbfb4347792950bdfbfb563d39d9') || u.includes('movieboxdownload')) {
         return true;
     }
-    if (s.duration_sec && s.duration_sec <= 45 && s.size_mb > 0 && s.size_mb <= 5) {
-        return true;
-    }
+    const durationSec = Number(s.duration_sec ?? s.duration ?? 0);
+    if (durationSec > 0 && durationSec <= 45) return true;
+    const sizeMb = Number(s.size_mb ?? (s.size ? Number(s.size) / (1024 * 1024) : 0));
+    if (sizeMb > 0 && sizeMb <= 3) return true;
     return false;
 }
 
@@ -3401,65 +3402,69 @@ async function clientResolveDirectStreams(subjectId, season = 0, episode = 0, de
         } catch { }
     }
 
-    for (const domain of candidateDomains) {
+    const attempts = candidateDomains.map(async domain => {
+        const playUrl = `${domain}/wefeed-h5api-bff/subject/play?subjectId=${subjectId}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(dPath)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`;
+        const headers = {
+            'Accept': 'application/json',
+            'x-client-info': '{"timezone":"Asia/Calcutta"}',
+            'x-request-lang': 'en',
+            'x-source': 'moviebox'
+        };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
         try {
-            const playUrl = `${domain}/wefeed-h5api-bff/subject/play?subjectId=${subjectId}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(dPath)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`;
-            const headers = {
-                'Accept': 'application/json',
-                'x-client-info': '{"timezone":"Asia/Calcutta"}',
-                'x-request-lang': 'en',
-                'x-source': 'moviebox'
-            };
-            if (token) {
-                headers['Authorization'] = `Bearer ${token}`;
-            }
-
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4500);
             const res = await fetch(playUrl, { headers, mode: 'cors', signal: controller.signal });
-            clearTimeout(timeoutId);
-
-            if (res.ok) {
-                const json = await res.json();
-                const rawStreams = json.data?.streams || [];
-                if (rawStreams.length > 0) {
-                    const parsed = [];
-                    for (const st of rawStreams) {
-                        const url = st.url || '';
-                        if (!url || isNoticeStream({ url })) continue;
-                        const resStr = String(st.resolutions || '1080');
-                        let qVal = 0;
-                        for (const q of [2160, 1440, 1080, 720, 480, 360]) {
-                            if (resStr.includes(String(q))) { qVal = q; break; }
-                        }
-                        if (!qVal) qVal = parseInt(resStr) || 1080;
-                        parsed.push({
-                            source: `Web CDN (${domain.replace('https://', '')})`,
-                            format: st.format || 'MP4',
-                            quality: `${qVal}p`,
-                            quality_value: qVal,
-                            resolution_tag: `${qVal}p`,
-                            url: url,
-                            size_mb: st.size ? Math.round(st.size / (1024 * 1024)) : 0,
-                            codec: st.codecName || 'h264',
-                            headers: {
-                                Referer: `${domain}/`,
-                                Origin: domain
-                            }
-                        });
-                    }
-                    if (parsed.length > 0) {
-                        parsed.sort((a, b) => (b.quality_value || 0) - (a.quality_value || 0));
-                        console.log(`[MovieVerse] Client resolved ${parsed.length} direct streams from ${domain}`);
-                        return parsed;
-                    }
+            if (!res.ok) return [];
+            const json = await res.json();
+            const parsed = [];
+            for (const st of (json.data?.streams || [])) {
+                const url = st.url || '';
+                if (!url || isNoticeStream({ ...st, url, duration_sec: Number(st.duration || 0), size_mb: st.size ? Number(st.size) / (1024 * 1024) : 0 })) continue;
+                const resStr = String(st.resolutions || '1080');
+                let qVal = 0;
+                for (const q of [2160, 1440, 1080, 720, 480, 360]) {
+                    if (resStr.includes(String(q))) { qVal = q; break; }
                 }
+                if (!qVal) qVal = parseInt(resStr) || 1080;
+                parsed.push({
+                    source: `Web CDN (${domain.replace('https://', '')})`,
+                    format: st.format || 'MP4',
+                    quality: `${qVal}p`,
+                    quality_value: qVal,
+                    resolution_tag: `${qVal}p`,
+                    url,
+                    size_mb: st.size ? Number(st.size) / (1024 * 1024) : 0,
+                    duration_sec: Number(st.duration || 0) || undefined,
+                    codec: st.codecName || 'h264',
+                    headers: { Referer: `${domain}/`, Origin: domain }
+                });
             }
-        } catch (e) {
-            // Silently try next domain
+            return parsed.sort((a, b) => (b.quality_value || 0) - (a.quality_value || 0));
+        } catch {
+            return [];
+        } finally {
+            clearTimeout(timeoutId);
         }
-    }
-    return [];
+    });
+
+    return new Promise(resolve => {
+        let remaining = attempts.length;
+        let settled = false;
+        attempts.forEach(attempt => attempt.then(streams => {
+            if (streams.length > 0 && !settled) {
+                settled = true;
+                console.log(`[MovieVerse] Client resolved ${streams.length} direct streams from ${streams[0].source}`);
+                resolve(streams);
+                return;
+            }
+            remaining -= 1;
+            if (remaining === 0 && !settled) {
+                settled = true;
+                resolve([]);
+            }
+        }));
+    });
 }
 
 // ─── QUICK PLAY (INSTANT — opens modal + starts ad IMMEDIATELY, streams load in parallel) ─
@@ -3620,7 +3625,7 @@ async function quickPlay(subjectId, title, startTime = 0) {
 
         const rawStreams = streamData.streams || [];
         const cleanStreams = rawStreams.filter(s => !isNoticeStream(s));
-        activeStreamList = cleanStreams.length > 0 ? cleanStreams : rawStreams;
+        activeStreamList = cleanStreams;
         activeCaptionList = captionData.captions || [];
 
         // Collect dubs from ALL sources — merge stream endpoint + detail fetch + existing meta.
@@ -6898,7 +6903,7 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
 
         const rawStreams = streamRes.streams || [];
         const streams = rawStreams.filter(s => !isNoticeStream(s));
-        activeStreamList = streams.length > 0 ? streams : rawStreams;
+        activeStreamList = streams;
         activeCaptionList = [];
 
         // Merge dubs from stream + meta, always keep the longest list

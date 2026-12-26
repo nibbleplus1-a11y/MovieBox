@@ -568,6 +568,7 @@ async def update_user_request_status(req_id: str, status: str = Query(...)):
 import sqlite3
 
 _SHARED_CACHE_PREFIXES = (
+    "streams:",
     "t2magnet:",
     "t2dubs_v3:",
     "dub_parent_v2:",
@@ -5695,9 +5696,30 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         streams_fut = loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=init_se, episode=init_ep, detail_path=detail_path, client_ip=client_ip))
         details_fut = loop.run_in_executor(_bg_executor, lambda: _get_details_with_card_fallback(subject_id))
-        streams_res, details_res = await asyncio.gather(streams_fut, details_fut, return_exceptions=True)
+        def _consume_late_detail_error(task):
+            if not task.cancelled():
+                task.exception()
+        details_fut.add_done_callback(_consume_late_detail_error)
+        try:
+            streams_res = await streams_fut
+        except Exception:
+            streams_res = []
 
         streams = streams_res if isinstance(streams_res, list) else []
+        if streams:
+            # Do not hold playable media behind slow metadata/dub discovery on a cold cache.
+            # The executor task continues and warms the shared detail cache after this response.
+            try:
+                details_res = await asyncio.wait_for(asyncio.shield(details_fut), timeout=1.25)
+            except Exception:
+                details_res = None
+        else:
+            # Details are needed to title-match a fallback when direct playback is unavailable.
+            try:
+                details_res = await details_fut
+            except Exception:
+                details_res = None
+
         details = details_res if isinstance(details_res, dict) else None
 
         # If se=0 and ep=0 returned no streams, check if this subject is a TV series (Season 1 Episode 1)

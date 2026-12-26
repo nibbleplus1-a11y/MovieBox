@@ -183,6 +183,7 @@ data class StreamSourceDto(
     val quality: String? = null,
     val format: String? = null,
     @SerializedName("size_mb") val sizeMb: Double? = null,
+    @SerializedName("duration_sec") val durationSec: Int? = null,
     val codec: String? = null,
     val headers: Map<String, String>? = null
 )

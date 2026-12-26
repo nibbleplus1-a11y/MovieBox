@@ -321,7 +321,7 @@ class CinemaRepository(
         }
 
         val streamDef = async {
-            withTimeoutOrNull(18_000L) {
+            withTimeoutOrNull(35_000L) {
                 runCatching { api.getStreams(subjectId, season, episode, detailPath) }.getOrNull()
             }
         }
@@ -337,6 +337,10 @@ class CinemaRepository(
                 val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 val fmt = s.format ?: "MP4"
                 if (fmt.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return@mapNotNull null
+                if (s.durationSec != null && s.durationSec in 1..45) return@mapNotNull null
+                if (s.sizeMb != null && s.sizeMb > 0.0 && s.sizeMb <= 3.0) return@mapNotNull null
+                val lowerUrl = u.lowercase()
+                if (listOf("80da52722ee7de7a4303290af6783424", "b164fbfb4347792950bdfbfb563d39d9", "/other/", "movieboxdownload").any(lowerUrl::contains)) return@mapNotNull null
                 val rawRef = s.headers?.get("Referer") ?: "https://sflix.film/"
                 val safeRef = if (rawRef.contains("aoneroom.com") || rawRef.contains("movie-box.co")) "https://sflix.film/" else rawRef
                 StreamOption(
@@ -357,7 +361,7 @@ class CinemaRepository(
         if (streams.isNotEmpty()) {
             directDef.cancel()
         } else {
-            val directStreams = directDef.await()
+            val directStreams = withTimeoutOrNull(9_000L) { directDef.await() }.orEmpty()
             if (directStreams.isNotEmpty()) {
                 streams = directStreams
                 streamDef.cancel()
@@ -407,15 +411,16 @@ class CinemaRepository(
         season: Int,
         episode: Int,
         detailPath: String?
-    ): List<StreamOption> = withContext(Dispatchers.IO) {
-        val dp = detailPath?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
+    ): List<StreamOption> = coroutineScope {
+        val dp = detailPath?.takeIf { it.isNotBlank() } ?: return@coroutineScope emptyList()
         val client = OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
         val domains = listOf("https://h5.aoneroom.com", "https://movie-box.co", "https://movieboxonline.net")
-        for (dom in domains) {
-            val result = runCatching {
+        val attempts = domains.map { dom ->
+            async(Dispatchers.IO) {
+                runCatching {
                 val url = "$dom/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}"
                 val req = Request.Builder()
                     .url(url)
@@ -426,7 +431,7 @@ class CinemaRepository(
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching emptyList()
+                    if (!resp.isSuccessful) return@runCatching emptyList<StreamOption>()
                     val body = resp.body?.string().orEmpty()
                     val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
                     val arr = data.optJSONArray("streams") ?: return@runCatching emptyList()
@@ -456,10 +461,10 @@ class CinemaRepository(
                     }
                     list
                 }
-            }.getOrDefault(emptyList())
-            if (result.isNotEmpty()) return@withContext result
+                }.getOrDefault(emptyList())
+            }
         }
-        emptyList()
+        attempts.map { it.await() }.firstOrNull { it.isNotEmpty() } ?: emptyList()
     }
 
     private fun shelf(id: String, title: String, cards: List<CardDto>): CinemaShelf? {

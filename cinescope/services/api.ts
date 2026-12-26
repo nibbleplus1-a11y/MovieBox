@@ -43,6 +43,7 @@ export interface StreamSource {
   quality: string;
   format: string;
   size_mb?: number;
+  duration_sec?: number | null;
   codec?: string;
   headers?: Record<string, string>;
   source?: string;
