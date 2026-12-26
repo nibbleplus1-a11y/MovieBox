@@ -5789,12 +5789,35 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 except Exception:
                     pass
 
-        # Auto-Failover across MovieBox Audio Versions (e.g., Coolie / Drishyam -> Drishyam [Hindi])
-        # ONLY when NOT in strict version-selection mode (strict=1 forbids substituting another language).
+        # Auto-Failover across MovieBox Audio Versions
+        # ONLY when NOT in strict version-selection mode (strict=1 forbids substituting another language),
+        # and NEVER silently switch a non-tt subject to a different language (e.g. English -> Hindi).
         strict_mode = bool(strict)
         requested_subject_id = subject_id
         resolved_subject_id = subject_id if streams else None
         resolved_language = None
+        req_audio_label, req_audio_code = _extract_subject_audio(details or {}, title or "")
+        req_orig_lang = str((details or {}).get("language") or "").strip().lower()
+        if req_audio_code in ("", "orig") and req_orig_lang:
+            if req_orig_lang in ("en", "english"):
+                req_audio_code = "en"
+            elif req_orig_lang in ("hi", "hindi"):
+                req_audio_code = "hi"
+
+        def _same_requested_lang(cand_code: str, cand_label: str) -> bool:
+            if subject_id.startswith("tt"):
+                return True
+            cc = str(cand_code or "").lower().strip()
+            cl = str(cand_label or "").lower().strip()
+            if req_audio_code in ("", "orig", "en"):
+                # Requested Original / English: never substitute Hindi, Tamil, Telugu, Urdu, etc.
+                if cc in ("en", "english", "orig", "unknown", "") and not any(
+                    x in cl for x in ("hindi", "urdu", "tamil", "telugu", "malayalam", "punjabi", "bengali", "dub")
+                ):
+                    return True
+                return "english" in cl
+            return cc == req_audio_code or (req_audio_label and req_audio_label.lower() in cl)
+
         if len(streams) == 0 and not is_coming_soon and not strict_mode:
             if not dubs or len(dubs) <= 1:
                 try:
@@ -5816,6 +5839,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if d.get("subject_id")
                 and str(d.get("subject_id")) != str(subject_id)
                 and not str(d.get("subject_id")).startswith("t2m:")
+                and _same_requested_lang(d.get("language", ""), d.get("lang_name", ""))
             ]
             if candidate_dubs:
                 def _dub_prio(d: Dict[str, Any]) -> int:
@@ -5865,14 +5889,17 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 pre_sid = details.get("matched_subject_id") if details else None
                 pre_dpath = details.get("detail_path") if details else None
 
-                # 1. Fast failover via learned preferred_sibling & stored sibling_ids from search
+                # 1. Fast failover via learned preferred_sibling_v2 & stored sibling_ids from search
                 fast_cands: List[str] = []
-                learned_sib = app_cache.get(f"preferred_sibling:{subject_id}")
+                learned_sib = app_cache.get(f"preferred_sibling_v2:{subject_id}")
                 if learned_sib and str(learned_sib) != str(subject_id):
                     fast_cands.append(str(learned_sib))
                 for s_id in (app_cache.get(f"sibling_ids:{subject_id}") or []):
                     if s_id and str(s_id) != str(subject_id) and str(s_id) not in fast_cands:
-                        fast_cands.append(str(s_id))
+                        c_meta = app_cache.get(f"details:{s_id}") or app_cache.get(f"card:{s_id}") or {}
+                        c_lbl, c_code = _extract_subject_audio(c_meta, c_meta.get("title", ""))
+                        if _same_requested_lang(c_code, c_lbl):
+                            fast_cands.append(str(s_id))
                 if pre_sid and str(pre_sid) != str(subject_id) and str(pre_sid) not in fast_cands:
                     fast_cands.append(str(pre_sid))
 
@@ -5910,7 +5937,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             resolved_subject_id = csid
                             if cdpath:
                                 detail_path = cdpath
-                            app_cache.set(f"preferred_sibling:{subject_id}", csid, ttl=86400)
+                            app_cache.set(f"preferred_sibling_v2:{subject_id}", csid, ttl=86400)
                             break
 
                 if not streams:
@@ -5943,6 +5970,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             )
                         if not is_match:
                             continue
+                        h_lbl, h_code = _extract_subject_audio(h, h_title)
+                        if not _same_requested_lang(h_code, h_lbl):
+                            continue
                         if not resolved_subject_id or str(resolved_subject_id).startswith("tt"):
                             resolved_subject_id = h_sid
                             if h.get("detail_path") and not detail_path:
@@ -5961,7 +5991,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             resolved_subject_id = h_sid
                             if h.get("detail_path"):
                                 detail_path = h.get("detail_path")
-                            app_cache.set(f"preferred_sibling:{subject_id}", h_sid, ttl=86400)
+                            app_cache.set(f"preferred_sibling_v2:{subject_id}", h_sid, ttl=86400)
                             break
             except Exception:
                 pass
