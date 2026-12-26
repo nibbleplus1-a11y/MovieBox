@@ -213,10 +213,7 @@ class CinemaRepository(
     }
 
     suspend fun getDetail(subjectId: String): Pair<CinemaDetail, List<CinemaItem>> = coroutineScope {
-        val detDeferred = async { api.getDetail(subjectId) }
-        val feedDeferred = async { runCatching { fetchFeed() }.getOrNull() }
-
-        val det = detDeferred.await()
+        val det = api.getDetail(subjectId)
         val seasonsRaw = if (det.seasons.isNotEmpty()) {
             det.seasons
         } else if (det.type.equals("Series", true) || det.type.equals("TV Series", true)) {
@@ -268,7 +265,7 @@ class CinemaRepository(
             seasons = seasons
         )
 
-        val feed = feedDeferred.await()
+        val feed = cachedFeed
         val similarPool = if (detail.isSeries) {
             feed?.series.orEmpty() + feed?.asianDrama.orEmpty()
         } else {

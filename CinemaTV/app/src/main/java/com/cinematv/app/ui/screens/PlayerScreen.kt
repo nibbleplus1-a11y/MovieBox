@@ -102,6 +102,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
@@ -1107,26 +1108,42 @@ fun PlayerScreen(
                                 }
                             }
                             if (type.equals("series", ignoreCase = true) || season > 0) {
-                                Text(
-                                    text = "Season $season, episode $episode",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFA6A1B5),
-                                    maxLines = 1,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "S$season • E$episode",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CinemaColors.ElectricCyan,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(CinemaColors.ElectricCyan.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                    val qualityBadge = activeStream?.quality ?: "HD"
+                                    Text(
+                                        text = qualityBadge,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = CinemaColors.GoldAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val pillPad = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        val pillPad = PaddingValues(horizontal = 13.dp, vertical = 8.dp)
                         val darkPill = ButtonDefaults.colors(
-                            containerColor = Color(0xCC161B26),
-                            contentColor = Color(0xFFE2E8F0),
+                            containerColor = Color(0xD9141926),
+                            contentColor = Color(0xFFF1F5F9),
                             focusedContainerColor = CinemaColors.ElectricCyan,
                             focusedContentColor = Color(0xFF0A0D14),
                         )
                         val audioPill = ButtonDefaults.colors(
-                            containerColor = Color(0xCC2A1525),
+                            containerColor = Color(0xD92B1528),
                             contentColor = Color(0xFFFDA4AF),
                             focusedContainerColor = CinemaColors.ElectricCyan,
                             focusedContentColor = Color(0xFF0A0D14),
@@ -1142,8 +1159,13 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
+                            border = ButtonDefaults.border(
+                                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))),
+                            ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(scaleLabel, maxLines = 1, softWrap = false)
                         }
 
@@ -1156,8 +1178,13 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
+                            border = ButtonDefaults.border(
+                                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))),
+                            ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
+                            Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(activeStream?.quality ?: "Auto", maxLines = 1, softWrap = false)
                         }
 
@@ -1172,6 +1199,9 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = audioPill,
+                            border = ButtonDefaults.border(
+                                border = Border(BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.35f))),
+                            ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             val audioLabel = state.dubs.firstOrNull { it.subjectId == state.activeDubId }?.label
@@ -1190,10 +1220,15 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
+                            border = ButtonDefaults.border(
+                                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))),
+                            ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
+                            Icon(Icons.Rounded.ClosedCaption, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             val subShort = activeSub?.language?.substringBefore(" (")?.take(10)
-                            Text(if (subShort != null) "CC: $subShort" else "Subtitles", maxLines = 1, softWrap = false)
+                            Text(subShort ?: "CC Off", maxLines = 1, softWrap = false)
                         }
 
                         Button(
@@ -1206,6 +1241,9 @@ fun PlayerScreen(
                             },
                             contentPadding = pillPad,
                             colors = darkPill,
+                            border = ButtonDefaults.border(
+                                border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))),
+                            ),
                             shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
                         ) {
                             Text("More", maxLines = 1, softWrap = false)

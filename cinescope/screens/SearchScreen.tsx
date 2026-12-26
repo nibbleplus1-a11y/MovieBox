@@ -21,13 +21,13 @@ const TRENDING_SEARCHES = [
   'Breaking Bad', 'The Batman', 'Oppenheimer', 'Attack on Titan',
 ];
 
-const QUICK_CATEGORIES: Array<{ label: string; query: string; colors: [string, string] }> = [
-  { label: 'Hindi dubbed', query: 'Hindi', colors: ['#C2412D', '#291724'] },
-  { label: 'Action', query: 'Action', colors: ['#B45309', '#251920'] },
-  { label: 'Horror', query: 'Horror', colors: ['#4C1D95', '#1C152B'] },
-  { label: 'Comedy', query: 'Comedy', colors: ['#856D17', '#231D1F'] },
-  { label: 'Anime', query: 'Anime', colors: ['#0E7490', '#161C2E'] },
-  { label: 'K-drama', query: 'Korean', colors: ['#9D174D', '#271429'] },
+const QUICK_CATEGORIES: Array<{ label: string; query: string; feedKey: string; fallbackPoster: string }> = [
+  { label: 'Hindi dubbed', query: 'Hindi', feedKey: 'bollywood', fallbackPoster: 'https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg' },
+  { label: 'Action', query: 'Action', feedKey: 'action', fallbackPoster: 'https://image.tmdb.org/t/p/w500/vZloFAK7NmvMGKE7VkF5UHaz0I.jpg' },
+  { label: 'Horror', query: 'Horror', feedKey: 'horror', fallbackPoster: 'https://image.tmdb.org/t/p/w500/9E2y5Q7WlCVNEhP5GiVTjhEhx1o.jpg' },
+  { label: 'Comedy', query: 'Comedy', feedKey: 'comedy', fallbackPoster: 'https://image.tmdb.org/t/p/w500/iuFNMS8U5cb6xfzi51Dbkovj7vM.jpg' },
+  { label: 'Anime', query: 'Anime', feedKey: 'anime', fallbackPoster: 'https://image.tmdb.org/t/p/w500/xUfRZu2mi8jH6SzQEJGP6tjBuYj.jpg' },
+  { label: 'K-drama', query: 'Korean', feedKey: 'kdrama', fallbackPoster: 'https://image.tmdb.org/t/p/w500/dDlEmu3EZ0Pgg93K2SVNLCjCSvE.jpg' },
 ];
 
 export default function SearchScreen() {
@@ -36,12 +36,14 @@ export default function SearchScreen() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [history, setHistory] = useState<string[]>([]);
+  const [moodPosters, setMoodPosters] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const inputRef = useRef<any>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
 
-  // Load search history on mount
+  // Load search history & mood posters on mount
   useEffect(() => {
     AsyncStorage.getItem(SEARCH_HISTORY_KEY).then((raw) => {
       if (raw) {
@@ -51,6 +53,19 @@ export default function SearchScreen() {
         } catch {}
       }
     });
+    api.feed().then((feed: any) => {
+      if (!feed) return;
+      const map: Record<string, string> = {};
+      for (const cat of QUICK_CATEGORIES) {
+        const list = feed[cat.feedKey] || [];
+        const first = list.find((it: any) => it?.cover);
+        if (first?.cover) map[cat.feedKey] = resolvePoster(first.cover);
+      }
+      setMoodPosters(map);
+    }).catch(() => {});
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, []);
 
   const saveToHistory = useCallback((term: string) => {
@@ -76,34 +91,48 @@ export default function SearchScreen() {
     AsyncStorage.removeItem(SEARCH_HISTORY_KEY).catch(() => {});
   }, []);
 
-  const doSearch = useCallback(async (q: string) => {
+  const doSearch = useCallback(async (q: string, recordHistory = false) => {
     const trimmed = q.trim();
+    const seq = ++searchSeqRef.current;
     if (!trimmed) {
       setResults([]);
       setSearched(false);
+      setLoading(false);
       return;
     }
-    saveToHistory(trimmed);
+    if (recordHistory) saveToHistory(trimmed);
     setLoading(true);
     try {
       const data = await api.search(trimmed);
+      if (searchSeqRef.current !== seq) return;
       setResults(data.results || []);
     } catch {
+      if (searchSeqRef.current !== seq) return;
       setResults([]);
     } finally {
-      setLoading(false);
-      setSearched(true);
+      if (searchSeqRef.current === seq) {
+        setLoading(false);
+        setSearched(true);
+      }
     }
   }, [saveToHistory]);
 
   const onChangeText = (text: string) => {
     setQuery(text);
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => doSearch(text), 450);
+    if (!text.trim()) {
+      searchSeqRef.current++;
+      setResults([]);
+      setSearched(false);
+      setLoading(false);
+      return;
+    }
+    debounceRef.current = setTimeout(() => doSearch(text, false), 380);
   };
 
   const openDetail = (item: SearchResult) => {
     Keyboard.dismiss();
+    if (query.trim()) saveToHistory(query.trim());
     navigation.navigate('Detail', {
       id: item.subject_id,
       title: item.title,
@@ -150,7 +179,10 @@ export default function SearchScreen() {
             value={query}
             onChangeText={onChangeText}
             returnKeyType="search"
-            onSubmitEditing={() => doSearch(query)}
+            onSubmitEditing={() => {
+              if (debounceRef.current) clearTimeout(debounceRef.current);
+              doSearch(query, true);
+            }}
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -186,7 +218,7 @@ export default function SearchScreen() {
                     style={styles.pillChip}
                     onPress={() => {
                       setQuery(term);
-                      doSearch(term);
+                      doSearch(term, true);
                     }}
                     onLongPress={() => removeHistoryItem(term)}
                     activeOpacity={0.75}
@@ -207,14 +239,17 @@ export default function SearchScreen() {
                   style={styles.moodCardWrap}
                   onPress={() => {
                     setQuery(cat.query);
-                    doSearch(cat.query);
+                    doSearch(cat.query, true);
                   }}
                   activeOpacity={0.82}
                 >
+                  <Image
+                    source={{ uri: moodPosters[cat.feedKey] || cat.fallbackPoster }}
+                    style={styles.moodPosterBg}
+                    resizeMode="cover"
+                  />
                   <LinearGradient
-                    colors={cat.colors}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
+                    colors={['rgba(14,10,20,0.12)', 'rgba(14,10,20,0.88)']}
                     style={styles.moodCard}
                   >
                     <Text style={styles.moodCardText}>{cat.label}</Text>
@@ -229,7 +264,7 @@ export default function SearchScreen() {
                 <TouchableOpacity
                   key={term}
                   style={styles.pillChip}
-                  onPress={() => { setQuery(term); doSearch(term); }}
+                  onPress={() => { setQuery(term); doSearch(term, true); }}
                   activeOpacity={0.75}
                 >
                   <Text style={styles.pillChipText}>{term}</Text>
@@ -442,15 +477,27 @@ const styles = StyleSheet.create({
   },
   moodCardWrap: {
     width: '48.2%',
+    height: 92,
     borderRadius: 16,
     overflow: 'hidden',
+    backgroundColor: '#181422',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  moodPosterBg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
   },
   moodCard: {
-    height: 76,
-    paddingHorizontal: 16,
-    paddingBottom: 14,
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
     justifyContent: 'flex-end',
-    borderRadius: 16,
   },
   moodCardText: {
     color: '#FFFFFF',
