@@ -665,7 +665,7 @@ class SimpleCache:
                     pass
 
 app_cache = SimpleCache()
-_bg_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bg_imdb")
+_bg_executor = ThreadPoolExecutor(max_workers=32, thread_name_prefix="bg_imdb")
 
 SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
 SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
@@ -5222,10 +5222,10 @@ async def _resolve_torrent_streams(
         "episode": episode if is_series else 0,
         "imdbId": imdb_id,
         "preferredLang": preferred_lang,
-        "timeoutMs": 48000,
+        "timeoutMs": 14000,
     }
     try:
-        async with httpx.AsyncClient(timeout=50.0) as client:
+        async with httpx.AsyncClient(timeout=16.0) as client:
             resp = await client.post(f"{TORRENT_BRIDGE_URL}/resolve", json=payload)
             if resp.status_code != 200:
                 return [], []
