@@ -5875,6 +5875,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if pre_sid and str(pre_sid) != str(subject_id) and str(pre_sid) not in fast_cands:
                     fast_cands.append(str(pre_sid))
 
+                cand_items = []
                 for cand_sid in fast_cands[:3]:
                     if str(cand_sid).startswith("tt"):
                         continue
@@ -5883,22 +5884,33 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                         resolved_subject_id = str(cand_sid)
                         if c_dpath and not detail_path:
                             detail_path = c_dpath
-                    h_streams = await asyncio.wait_for(
+                    cand_items.append((str(cand_sid), c_dpath))
+
+                if cand_items:
+                    cand_futs = [
                         loop.run_in_executor(
                             _bg_executor,
-                            lambda sid_val=str(cand_sid), dpath_val=c_dpath: engine.get_streams(
+                            lambda sid_val=csid, dpath_val=cdpath: engine.get_streams(
                                 sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
                             )
-                        ),
-                        timeout=8.0,
-                    )
-                    if h_streams:
-                        streams = h_streams
-                        resolved_subject_id = str(cand_sid)
-                        if c_dpath:
-                            detail_path = c_dpath
-                        app_cache.set(f"preferred_sibling:{subject_id}", str(cand_sid), ttl=86400)
-                        break
+                        )
+                        for csid, cdpath in cand_items
+                    ]
+                    try:
+                        cand_results = await asyncio.wait_for(
+                            asyncio.gather(*cand_futs, return_exceptions=True),
+                            timeout=6.0,
+                        )
+                    except Exception:
+                        cand_results = []
+                    for (csid, cdpath), h_streams in zip(cand_items, cand_results):
+                        if isinstance(h_streams, list) and len(h_streams) > 0:
+                            streams = h_streams
+                            resolved_subject_id = csid
+                            if cdpath:
+                                detail_path = cdpath
+                            app_cache.set(f"preferred_sibling:{subject_id}", csid, ttl=86400)
+                            break
 
                 if not streams:
                     mb_hits = await asyncio.wait_for(

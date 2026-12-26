@@ -136,6 +136,7 @@ jobs:
 
       - name: Deploy APK to Oracle Cloud Server
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
+        continue-on-error: true
         env:
           DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
           SERVER_URL: ${{ secrets.SERVER_URL }}
@@ -152,7 +153,7 @@ jobs:
             -X POST \
             --data-binary "@$APK_FILE" \
             "${BASE_URL}/api/admin/upload-apk?secret=${SECRET}" \
-            --max-time 180)
+            --connect-timeout 20 --max-time 300 --retry 2)
           echo "HTTP Status: $HTTP_STATUS"
           cat /tmp/upload_response.txt
 

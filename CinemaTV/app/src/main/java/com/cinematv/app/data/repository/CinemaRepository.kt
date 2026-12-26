@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -315,32 +316,50 @@ class CinemaRepository(
         }
 
         val streamDef = async {
-            withTimeoutOrNull(22_000L) {
+            withTimeoutOrNull(18_000L) {
                 runCatching { api.getStreams(subjectId, season, episode, detailPath) }.getOrNull()
             }
         }
+        val directDef = async {
+            if (detailPath.isNullOrBlank()) return@async emptyList()
+            delay(1_200L)
+            fetchDirectWebStreamsFallback(subjectId, season, episode, detailPath)
+        }
         val capDef = async { runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull() }
 
-        val stResp = streamDef.await()
-        var streams = stResp?.streams.orEmpty().mapNotNull { s ->
-            val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val fmt = s.format ?: "MP4"
-            if (fmt.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return@mapNotNull null
-            val rawRef = s.headers?.get("Referer") ?: "https://sflix.film/"
-            val safeRef = if (rawRef.contains("aoneroom.com") || rawRef.contains("movie-box.co")) "https://sflix.film/" else rawRef
-            StreamOption(
-                url = u,
-                quality = s.quality ?: "1080p",
-                format = fmt,
-                sizeMb = s.sizeMb ?: 0.0,
-                codec = s.codec ?: "h264",
-                referer = safeRef
-            )
+        fun mapStreams(resp: com.cinematv.app.data.model.StreamResponseDto?): List<StreamOption> {
+            return resp?.streams.orEmpty().mapNotNull { s ->
+                val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val fmt = s.format ?: "MP4"
+                if (fmt.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return@mapNotNull null
+                val rawRef = s.headers?.get("Referer") ?: "https://sflix.film/"
+                val safeRef = if (rawRef.contains("aoneroom.com") || rawRef.contains("movie-box.co")) "https://sflix.film/" else rawRef
+                StreamOption(
+                    url = u,
+                    quality = s.quality ?: "1080p",
+                    format = fmt,
+                    sizeMb = s.sizeMb ?: 0.0,
+                    codec = s.codec ?: "h264",
+                    referer = safeRef
+                )
+            }
         }
 
-        // Direct client-side fallback (like Mobile) if backend timed out or returned 0 streams
-        if (streams.isEmpty()) {
-            streams = fetchDirectWebStreamsFallback(subjectId, season, episode, detailPath)
+        // Wait up to 3.5s for backend first (returns streams + dubs + captions when fast/cached).
+        // If backend is still resolving >3.5s and direct h5 fallback succeeded, return immediately!
+        var stResp = withTimeoutOrNull(3_500L) { streamDef.await() }
+        var streams = mapStreams(stResp)
+        if (streams.isNotEmpty()) {
+            directDef.cancel()
+        } else {
+            val directStreams = directDef.await()
+            if (directStreams.isNotEmpty()) {
+                streams = directStreams
+                streamDef.cancel()
+            } else {
+                stResp = streamDef.await()
+                streams = mapStreams(stResp)
+            }
         }
 
         var rawCaptions = capDef.await()?.captions.orEmpty()
