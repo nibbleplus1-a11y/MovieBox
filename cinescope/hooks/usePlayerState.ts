@@ -73,11 +73,14 @@ export const sanitizeReferer = (raw?: string): string => {
   return raw;
 };
 
-/** Pick best mobile-friendly MP4 stream (prefer 1080p H.264 <= 1.5GB -> 720p H.264 -> 1080p -> 720p -> 480p -> others) */
+/** Pick best mobile-friendly MP4 stream (prefer 1080p/720p H.264 <= 1.4GB -> 480p H.264 -> 1080p -> 720p -> 480p -> others) */
 export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
   const isH264 = (s: StreamSource) => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
+  const fitsBudget = (s: StreamSource) => !s.size_mb || s.size_mb <= 1400;
   return (
-    streams.find(s => s.quality === '1080p' && isH264(s) && (!s.size_mb || s.size_mb <= 1500)) ||
+    streams.find(s => s.quality === '1080p' && isH264(s) && fitsBudget(s)) ||
+    streams.find(s => s.quality === '720p' && isH264(s) && fitsBudget(s)) ||
+    streams.find(s => s.quality === '480p' && isH264(s) && fitsBudget(s)) ||
     streams.find(s => s.quality === '720p' && isH264(s)) ||
     streams.find(s => s.quality === '1080p') ||
     streams.find(s => s.quality === '720p') ||

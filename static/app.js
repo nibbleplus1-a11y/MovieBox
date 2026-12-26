@@ -3693,7 +3693,12 @@ async function quickPlay(subjectId, title, startTime = 0) {
 
         if (activeStreamList.length > 0) {
             const playable = activeStreamList.filter(s => s.format !== 'DASH' && !s.url.includes('.mpd'));
-            const bestStream = playable.find(s => (s.quality === '1080p' || s.quality === '720p') && (!s.codec || s.codec.toLowerCase().includes('h264')))
+            const isH264 = s => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
+            const withinProxyBudget = s => !s.size_mb || Number(s.size_mb) <= 1200;
+            const bestStream = playable.find(s => s.quality === '1080p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => s.quality === '720p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => s.quality === '480p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => (s.quality === '1080p' || s.quality === '720p') && isH264(s))
                 || playable.find(s => s.quality === '1080p')
                 || playable.find(s => s.quality === '720p')
                 || (playable.length > 0 ? playable[0] : activeStreamList[0]);

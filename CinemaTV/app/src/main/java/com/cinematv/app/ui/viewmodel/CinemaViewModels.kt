@@ -451,7 +451,10 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         val isH264 = { s: StreamOption ->
             s.codec.contains("h264", ignoreCase = true) || s.codec.contains("avc", ignoreCase = true)
         }
-        return streams.firstOrNull { it.quality == "1080p" && isH264(it) && (it.sizeMb <= 0.0 || it.sizeMb <= 1600.0) }
+        val fitsBudget = { s: StreamOption -> s.sizeMb <= 0.0 || s.sizeMb <= 1500.0 }
+        return streams.firstOrNull { it.quality == "1080p" && isH264(it) && fitsBudget(it) }
+            ?: streams.firstOrNull { it.quality == "720p" && isH264(it) && fitsBudget(it) }
+            ?: streams.firstOrNull { it.quality == "480p" && isH264(it) && fitsBudget(it) }
             ?: streams.firstOrNull { it.quality == "1080p" }
             ?: streams.firstOrNull { it.quality == "720p" && isH264(it) }
             ?: streams.firstOrNull { it.quality == "720p" }
