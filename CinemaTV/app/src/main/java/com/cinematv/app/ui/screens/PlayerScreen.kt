@@ -383,6 +383,12 @@ fun PlayerScreen(
 
     val latestActiveSub by rememberUpdatedState(state.activeSubtitle)
 
+    LaunchedEffect(state.loading) {
+        if (state.loading) {
+            exoPlayer.pause()
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {

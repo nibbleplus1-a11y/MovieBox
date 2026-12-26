@@ -49,9 +49,21 @@ interface RouteParams {
   subtitleLang?: string;
 }
 
-/** FIX P4 #22: single shared predicate — no duplicated DASH filter logic */
-export const isPlayableStream = (s: StreamSource): boolean =>
-  s.format !== 'DASH' && !s.url.includes('.mpd');
+/** FIX P4 #22: single shared predicate — no duplicated DASH/placeholder filter logic */
+export const isPlayableStream = (s: StreamSource): boolean => {
+  const u = (s.url || '').toLowerCase();
+  if (!u || s.format === 'DASH' || u.includes('.mpd')) return false;
+  if (
+    u.includes('80da52722ee7de7a4303290af6783424') ||
+    u.includes('b164fbfb4347792950bdfbfb563d39d9') ||
+    u.includes('/other/') ||
+    u.includes('movieboxdownload')
+  ) {
+    return false;
+  }
+  if (typeof s.size_mb === 'number' && s.size_mb > 0 && s.size_mb <= 3) return false;
+  return true;
+};
 
 /** Sanitize referer: hakunaymatata CDN rejects aoneroom.com with 429 */
 export const sanitizeReferer = (raw?: string): string => {
@@ -355,6 +367,20 @@ export function usePlayerState() {
                 const cParsed: StreamSource[] = [];
                 for (const st of cRaw) {
                   if (!st.url) continue;
+                  const uLow = String(st.url).toLowerCase();
+                  if (
+                    uLow.includes('80da52722ee7de7a4303290af6783424') ||
+                    uLow.includes('b164fbfb4347792950bdfbfb563d39d9') ||
+                    uLow.includes('/other/') ||
+                    uLow.includes('movieboxdownload')
+                  ) {
+                    continue;
+                  }
+                  const durSec = Number(st.duration || 0);
+                  const sizeBytes = Number(st.size || 0);
+                  if ((durSec > 0 && durSec <= 45) || (sizeBytes > 0 && sizeBytes <= 3 * 1024 * 1024)) {
+                    continue;
+                  }
                   const resStr = String(st.resolutions || '1080');
                   let qVal = 0;
                   for (const q of [2160, 1440, 1080, 720, 480, 360]) {
@@ -552,6 +578,8 @@ export function usePlayerState() {
   const switchDub = (dubId: string, dubName: string) => {
     // Save position so the new stream can seek back to where the user was
     if (currentTime > 0) resumePositionRef.current = currentTime;
+    setIsPlaying(false);
+    sendVideoCommand('var v=document.querySelector("video");if(v)v.pause();');
     setSelectedDubName(dubName);
     setCurrentId(dubId);
     const raw = title || streamData?.title || '';

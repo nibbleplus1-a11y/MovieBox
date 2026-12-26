@@ -434,7 +434,15 @@ class CinemaRepository(
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val u = obj.optString("url")
-                        if (u.isBlank() || u.contains("80da52722ee7de7a4303290af6783424")) continue
+                        if (u.isBlank() ||
+                            u.contains("80da52722ee7de7a4303290af6783424") ||
+                            u.contains("b164fbfb4347792950bdfbfb563d39d9") ||
+                            u.contains("/other/") ||
+                            u.contains("movieboxdownload")
+                        ) continue
+                        val dur = obj.optInt("duration", 0)
+                        val sizeBytes = obj.optDouble("size", 0.0)
+                        if ((dur in 1..45) || (sizeBytes > 0.0 && sizeBytes <= 3.0 * 1024.0 * 1024.0)) continue
                         val res = obj.optString("resolutions", "1080")
                         val q = listOf("2160", "1440", "1080", "720", "480", "360").firstOrNull { res.contains(it) } ?: "1080"
                         list += StreamOption(
