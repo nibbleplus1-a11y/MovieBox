@@ -665,7 +665,7 @@ class SimpleCache:
                     pass
 
 app_cache = SimpleCache()
-_bg_executor = ThreadPoolExecutor(max_workers=32, thread_name_prefix="bg_imdb")
+_bg_executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="bg_imdb")
 
 SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
 SECRET_KEY_ALT_B64 = "WHFuMm5uTzQxL0w5Mm8xaXVYaFNMSFRiWHZZNFo1Wlo2Mm04bVNMQQ=="
@@ -5827,7 +5827,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             _bg_executor,
                             lambda: engine.discover_all_audio_versions(subject_id, details, d_path)
                         ),
-                        timeout=6.0,
+                        timeout=4.5,
                     )
                     if discovered:
                         dubs = discovered
@@ -5927,7 +5927,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     try:
                         cand_results = await asyncio.wait_for(
                             asyncio.gather(*cand_futs, return_exceptions=True),
-                            timeout=6.0,
+                            timeout=4.5,
                         )
                     except Exception:
                         cand_results = []
@@ -5946,8 +5946,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             _bg_executor,
                             lambda: engine.search(clean_q_title or title, page=1, per_page=12, client_ip=client_ip)
                         ),
-                        timeout=8.0,
+                        timeout=5.0,
                     )
+                    matched_hits = []
                     for h in (mb_hits or [])[:5]:
                         h_sid = str(h.get("subject_id") or "")
                         h_title = h.get("title") or ""
@@ -5977,22 +5978,34 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                             resolved_subject_id = h_sid
                             if h.get("detail_path") and not detail_path:
                                 detail_path = h.get("detail_path")
-                        h_streams = await asyncio.wait_for(
+                        matched_hits.append(h)
+
+                    if matched_hits:
+                        hit_futs = [
                             loop.run_in_executor(
                                 _bg_executor,
-                                lambda sid_val=h_sid, dpath_val=h.get("detail_path"): engine.get_streams(
+                                lambda sid_val=str(h["subject_id"]), dpath_val=h.get("detail_path"): engine.get_streams(
                                     sid_val, season=local_se, episode=local_ep, detail_path=dpath_val, client_ip=client_ip
                                 )
-                            ),
-                            timeout=8.0,
-                        )
-                        if h_streams:
-                            streams = h_streams
-                            resolved_subject_id = h_sid
-                            if h.get("detail_path"):
-                                detail_path = h.get("detail_path")
-                            app_cache.set(f"preferred_sibling_v2:{subject_id}", h_sid, ttl=86400)
-                            break
+                            )
+                            for h in matched_hits[:3]
+                        ]
+                        try:
+                            hit_results = await asyncio.wait_for(
+                                asyncio.gather(*hit_futs, return_exceptions=True),
+                                timeout=5.5,
+                            )
+                        except Exception:
+                            hit_results = []
+                        for h, h_streams in zip(matched_hits[:3], hit_results):
+                            if isinstance(h_streams, list) and len(h_streams) > 0:
+                                h_sid = str(h["subject_id"])
+                                streams = h_streams
+                                resolved_subject_id = h_sid
+                                if h.get("detail_path"):
+                                    detail_path = h.get("detail_path")
+                                app_cache.set(f"preferred_sibling_v2:{subject_id}", h_sid, ttl=86400)
+                                break
             except Exception:
                 pass
 
