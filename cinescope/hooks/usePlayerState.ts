@@ -89,7 +89,16 @@ export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
 /** Resolve MovieBox web streams from the device while the backend is resolving in parallel. */
 async function resolveDeviceStreams(subjectId: string, season: number, episode: number, detailPath: string): Promise<StreamSource[]> {
   if (!subjectId || subjectId.startsWith('t2m:') || subjectId.startsWith('tt')) return [];
-  const path = detailPath || `subject-${subjectId}`;
+  let path = detailPath && !detailPath.startsWith('subject-') ? detailPath : '';
+  if (!path) {
+    try {
+      const det = await api.detail(subjectId);
+      if (det?.detail_path && !det.detail_path.startsWith('subject-')) {
+        path = det.detail_path;
+      }
+    } catch { }
+  }
+  if (!path) return [];
   const domains = ['https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
   return new Promise((resolve) => {
     let remaining = domains.length;
@@ -112,6 +121,7 @@ async function resolveDeviceStreams(subjectId: string, season: number, episode: 
           'X-Client-Info': '{"timezone":"Asia/Calcutta"}',
           'X-Request-Lang': 'en',
           'X-Source': '',
+          Referer: `${domain}/movies/${encodeURIComponent(path)}?id=${encodeURIComponent(subjectId)}`,
         },
       }).then(async (response) => {
         if (!response.ok) return [];
