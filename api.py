@@ -674,8 +674,8 @@ WEB_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 DEFAULT_WEB_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1aWQiOjU0MjU2MTE3OTA0MDExMjgyNjQsImF0cCI6MywiZXh0IjoiMTc5NTM2NjA1MCIsImV4cCI6MTgwMzE0MjA1MCwiaWF0IjoxNzk1MzY1NzUwfQ.-3citGwVXCQ2QoETzv1wh6A0c_SfTlXGFPxdT-m4aOE"
 API_BASE = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
 NATIVE_API_HOSTS = [
-    "https://api3.aoneroom.com",
     "https://api.aoneroom.com",
+    "https://api3.aoneroom.com",
     "https://apig.inmoviebox.com",
     "https://api-in.inmoviebox.com",
 ]
@@ -2352,7 +2352,7 @@ class MovieBoxEngine:
         def _fetch_native():
             try:
                 native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={subject_id}&se={season}&ep={episode}"
-                return self.api_request("GET", native_url, timeout_s=4).get("data", {})
+                return self.api_request("GET", native_url, timeout_s=6).get("data", {})
             except Exception:
                 return {}
 
