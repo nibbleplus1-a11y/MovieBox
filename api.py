@@ -1802,10 +1802,6 @@ class MovieBoxEngine:
         search_queries: List[str] = []
         if clean_title:
             search_queries.append(clean_title)
-            existing_dub_names = {str(d.get("lang_name") or "").lower() for d in collected_dubs.values()}
-            for regional_lang in ["hindi", "tamil", "telugu"]:
-                if not any(regional_lang in n for n in existing_dub_names):
-                    search_queries.append(f"{clean_title} {regional_lang}")
 
         def _run_sibling_search(sq: str, pg: int):
             try:
@@ -1815,21 +1811,27 @@ class MovieBoxEngine:
 
         web_sub, web_dubs = None, []
         all_search_hits: List[Dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=5) as pool:
-            web_fut = pool.submit(_fetch_web_details, d_path) if d_path else None
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            web_fut = pool.submit(_fetch_web_details, d_path) if (d_path and not native_dubs) else None
             search_futs = [pool.submit(_run_sibling_search, sq, 1) for sq in search_queries]
             if web_fut:
                 try:
-                    web_sub, web_dubs = web_fut.result()
+                    web_sub, web_dubs = web_fut.result(timeout=3.5)
                 except Exception:
                     web_sub, web_dubs = None, []
-            for fut in as_completed(search_futs):
-                try:
-                    s_res = fut.result()
-                    if s_res:
-                        all_search_hits.extend(s_res)
-                except Exception:
-                    pass
+            try:
+                for fut in as_completed(search_futs, timeout=4.5):
+                    try:
+                        s_res = fut.result()
+                        if s_res:
+                            all_search_hits.extend(s_res)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         if web_sub and not data.get("title"):
             for k, v in web_sub.items():
@@ -2142,19 +2144,22 @@ class MovieBoxEngine:
         is_series_subj = bool(data.get("subjectType") and data.get("subjectType") != 1 and ep_main_id and ep_main_id != "None")
         seasons_res: List[Dict[str, Any]] = []
         if is_series_subj:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                fut_dubs = pool.submit(self.discover_all_audio_versions, subject_id, data, detail_path)
+            pool = ThreadPoolExecutor(max_workers=2)
+            try:
+                fut_dubs = pool.submit(self.discover_all_audio_versions, subject_id, data, detail_path, False)
                 fut_eps = pool.submit(self.get_episodes, ep_main_id)
                 try:
-                    dubs = fut_dubs.result()
+                    dubs = fut_dubs.result(timeout=6.0)
                 except Exception:
                     dubs = []
                 try:
-                    seasons_res = fut_eps.result()
+                    seasons_res = fut_eps.result(timeout=6.0)
                 except Exception:
                     seasons_res = []
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
         else:
-            dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path)
+            dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path, verify_streams=False)
         data["dubs"] = dubs
 
         main_id = str(data.get("subjectId") or subject_id or "")
@@ -2385,7 +2390,7 @@ class MovieBoxEngine:
                 pool = ThreadPoolExecutor(max_workers=len(WEB_DOMAINS))
                 try:
                     futures = [pool.submit(_fetch_domain, d) for d in WEB_DOMAINS]
-                    for f in as_completed(futures, timeout=6.5):
+                    for f in as_completed(futures, timeout=4.0):
                         try:
                             domain, data = f.result()
                             if data:
