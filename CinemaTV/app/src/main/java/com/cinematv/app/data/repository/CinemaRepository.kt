@@ -39,6 +39,7 @@ class CinemaRepository(
     private val feedMutex = Mutex()
     private var cachedFeed: FeedResponseDto? = null
     private var cachedFeedAt: Long = 0L
+    private val cachedDubs = java.util.concurrent.ConcurrentHashMap<String, List<DubTrack>>()
 
     val watchlistFlow: Flow<List<CinemaItem>> = prefs.watchlistFlow
     val continueWatchingFlow: Flow<List<CinemaItem>> = prefs.continueWatchingFlow
@@ -245,6 +246,10 @@ class CinemaRepository(
             val sid = d.subjectId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             DubTrack(subjectId = sid, label = d.langName?.takeIf { it.isNotBlank() } ?: "Audio")
         }
+        if (dubs.isNotEmpty()) {
+            dubs.forEach { d -> cachedDubs[d.subjectId] = dubs }
+            cachedDubs[subjectId] = dubs
+        }
 
         val detail = CinemaDetail(
             id = det.subjectId?.takeIf { it.isNotBlank() } ?: subjectId,
@@ -383,6 +388,9 @@ class CinemaRepository(
                 subjectId = dSid,
                 label = d.langName ?: "Original Audio"
             )
+        }.ifEmpty { cachedDubs[subjectId].orEmpty() }
+        if (dubs.isNotEmpty()) {
+            cachedDubs[subjectId] = dubs
         }
 
         PlaybackBundle(

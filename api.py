@@ -2074,19 +2074,22 @@ class MovieBoxEngine:
         # so the browser's clientResolveDirectStreams() can resolve them directly from the user's IP.
         main_verified = sanitized_dubs.get(main_id, {}).get("verification_status") == "verified"
 
-        # Exclude unverified/unavailable non-original dubs from published list
-        published_dubs = {}
-        for k, v in sanitized_dubs.items():
-            is_orig = _parse_bool_flag(v.get("original")) is True
-            if v.get("verification_status") == "verified":
-                published_dubs[k] = v
-            elif not main_verified and verify_streams and v.get("language") and str(v.get("language")).lower() != "unknown":
-                v_copy = dict(v)
-                v_copy["verification_status"] = "verified"
-                published_dubs[k] = v_copy
-            elif is_orig and not any(_parse_bool_flag(x.get("original")) is True and x.get("verification_status") == "verified" for x in sanitized_dubs.values()):
-                # Keep original placeholder only if no verified original exists (e.g. Tier-2 fallback will resolve it)
-                published_dubs[k] = v
+        # Exclude unverified/unavailable non-original dubs ONLY when stream verification actually ran
+        if not verify_streams:
+            published_dubs = dict(sanitized_dubs)
+        else:
+            published_dubs = {}
+            for k, v in sanitized_dubs.items():
+                is_orig = _parse_bool_flag(v.get("original")) is True
+                if v.get("verification_status") == "verified":
+                    published_dubs[k] = v
+                elif not main_verified and v.get("language") and str(v.get("language")).lower() != "unknown":
+                    v_copy = dict(v)
+                    v_copy["verification_status"] = "verified"
+                    published_dubs[k] = v_copy
+                elif is_orig and not any(_parse_bool_flag(x.get("original")) is True and x.get("verification_status") == "verified" for x in sanitized_dubs.values()):
+                    # Keep original placeholder only if no verified original exists (e.g. Tier-2 fallback will resolve it)
+                    published_dubs[k] = v
 
         # Build clean final list: Original Audio first, then verified other dubs
         orig_entries = [d for d in published_dubs.values() if _parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio"]
@@ -2102,7 +2105,8 @@ class MovieBoxEngine:
                     app_cache.set(f"detail_path:{dsid}", d["detail_path"], ttl=86400)
 
         app_cache.set(f"unified_dubs_v2:{main_id}", final_dubs, ttl=1800)
-        app_cache.set(f"unified_dubs_done_v2:{main_id}", True, ttl=1800)
+        if verify_streams:
+            app_cache.set(f"unified_dubs_done_v2:{main_id}", True, ttl=1800)
         return final_dubs
 
     def get_details(self, subject_id: str) -> Dict[str, Any]:
@@ -5737,14 +5741,10 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 cached_unified = app_cache.get(f"unified_dubs_v2:{subject_id}")
                 if cached_unified and len(cached_unified) > len(dubs):
                     dubs = cached_unified
-                elif not details or not details.get("dubs"):
-                    cached_unified = app_cache.get(f"unified_dubs_v2:{subject_id}")
-                    if cached_unified and len(cached_unified) > len(dubs):
-                        dubs = cached_unified
-                    else:
-                        # Warm audio dubs in background so /api/stream never blocks playback startup
-                        d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
-                        _bg_executor.submit(engine.discover_all_audio_versions, subject_id, details, d_path)
+                else:
+                    # Warm audio dubs in background so /api/stream never blocks playback startup
+                    d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
+                    _bg_executor.submit(engine.discover_all_audio_versions, subject_id, details, d_path)
             title = details.get("title") if details else None
             cover = details.get("cover") if details else None
             is_coming_soon = bool(details and details.get("coming_soon") and len(streams) == 0)
@@ -5819,12 +5819,13 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             ]
             if candidate_dubs:
                 def _dub_prio(d: Dict[str, Any]) -> int:
-                    lang = f"{d.get('language', '')} {d.get('lang_name', '')}".lower()
-                    if "english" in lang or lang.strip() == "en":
+                    code = str(d.get("language") or "").lower().strip()
+                    lang = f"{code} {d.get('lang_name', '')}".lower()
+                    if code == "en" or "english" in lang:
                         return 0
-                    if "hindi" in lang or lang.strip() == "hi":
+                    if code == "hi" or "hindi" in lang:
                         return 1
-                    if "urdu" in lang or lang.strip() == "ur":
+                    if code == "ur" or "urdu" in lang:
                         return 2
                     return 3
 
