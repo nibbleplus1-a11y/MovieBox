@@ -6093,6 +6093,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 "fr": "French", "de": "German", "ar": "Arabic", "ru": "Russian",
                 "pt": "Portuguese", "ptbr": "Portuguese (Brazil)", "id": "Indonesian",
             }
+            _NAME_TO_CODE = {v.lower(): k for k, v in _LANG_NAMES.items()}
             clean_dubs = []
             seen_dub_sids = set()
             for d in dubs:
@@ -6100,14 +6101,18 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 if not d_sid or d_sid in seen_dub_sids:
                     continue
                 d_code = str(d.get("language") or "").lower().strip()
+                d_code_clean = d_code.replace(" dub", "").strip()
+                if d_code_clean in _NAME_TO_CODE:
+                    d_code = _NAME_TO_CODE[d_code_clean]
                 d_name = str(d.get("lang_name") or d.get("language") or "Audio").strip()
                 if d.get("original") and d_code in _LANG_NAMES and d_name.lower() in ("original", "original audio"):
                     d_name = f"{_LANG_NAMES[d_code]} (Original)"
                 seen_dub_sids.add(d_sid)
                 d_copy = dict(d)
                 d_copy["lang_name"] = d_name
-                if not d_copy.get("language"):
-                    d_copy["language"] = d_name
+                d_copy["language"] = d_code or d_name
+                if streams and d_sid in (str(subject_id), str(resolved_subject_id or "")):
+                    d_copy["verification_status"] = "verified"
                 clean_dubs.append(d_copy)
             dubs = clean_dubs
 

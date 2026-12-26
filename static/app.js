@@ -1692,7 +1692,7 @@ async function switchAudioDub(dubSubjectId, langName) {
         currentPlayingSubjectId = dubSubjectId;
         const mergedDubs = [...preservedDubsList];
         for (const nd of (res.dubs || [])) {
-            if (nd && nd.subject_id && nd.verification_status === 'verified' && !mergedDubs.some(d => String(d.subject_id) === String(nd.subject_id))) {
+            if (nd && nd.subject_id && nd.verification_status !== 'unavailable' && !mergedDubs.some(d => String(d.subject_id) === String(nd.subject_id))) {
                 mergedDubs.push(nd);
             }
         }
@@ -4104,11 +4104,10 @@ function renderSettingsAudioList(dubs) {
 
     let html = '';
 
-    // Show ONLY verified (or checking) separate language versions — never unverified/unavailable or embedded tracks
+    // Show all discovered audio versions except explicitly unavailable ones
     const visibleDubs = (dubsList || []).filter(d => {
         if (!d || d.type === 1) return false;
-        const st = d.verification_status;
-        return st === 'verified' || st === 'checking' || (!st && d.original);
+        return d.verification_status !== 'unavailable';
     });
     if (visibleDubs.length > 0) {
         visibleDubs.forEach(d => {
@@ -4205,8 +4204,7 @@ function renderInPlayerAudioPopover() {
 
     const visibleDubs = (dubsToUse || []).filter(d => {
         if (!d) return false;
-        const st = d.verification_status;
-        return st === 'verified' || st === 'checking' || (!st && d.original);
+        return d.verification_status !== 'unavailable';
     });
     if (visibleDubs.length > 0) {
         visibleDubs.forEach(d => {
