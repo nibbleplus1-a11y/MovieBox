@@ -37,7 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.Text
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.ui.components.CinemaErrorView
-import com.cinematv.app.ui.components.CinemaLoadingView
+import com.cinematv.app.ui.components.CinemaHomeSkeleton
 import com.cinematv.app.ui.components.CinemaShelfRow
 import com.cinematv.app.ui.components.HeroBanner
 import com.cinematv.app.ui.theme.CinemaColors
@@ -54,7 +54,7 @@ fun HomeScreen(
     val state by viewModel.uiState.collectAsState()
 
     if (state.loading && state.shelves.isEmpty()) {
-        CinemaLoadingView("Curating your cinema feed…")
+        CinemaHomeSkeleton()
         return
     }
 
@@ -164,14 +164,24 @@ fun HomeScreen(
                     }
                 }
             }
+        } else if (state.loading) {
+            item(key = "home_skeleton_below_cw") {
+                CinemaHomeSkeleton()
+            }
+        } else if (state.error != null) {
+            item(key = "home_error_below_cw") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.tv.material3.Button(onClick = { viewModel.load(forceRefresh = true) }) {
+                        Text("Tap to reload movies & shows")
+                    }
+                }
+            }
         } else {
             item(key = "top_spacer") {
                 Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    text = "MovieVerse",
-                    color = CinemaColors.TextPrimary,
-                    modifier = Modifier.padding(horizontal = 40.dp),
-                )
             }
         }
 

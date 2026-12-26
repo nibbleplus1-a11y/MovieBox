@@ -332,19 +332,19 @@ export function usePlayerState() {
       if (playable.length === 0) {
         // Direct stream resolution from web CDN (bypasses datacenter VPS block on phone)
         const dPath = detailPath || data.detail_path || `subject-${subjectId}`;
-        const clientCandidateDomains = ['https://movie-box.co', 'https://sflix.film', 'https://movieboxonline.net'];
+        const clientCandidateDomains = ['https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
         for (const dom of clientCandidateDomains) {
           try {
             const ctrl = new AbortController();
             const tmr = setTimeout(() => ctrl.abort(), 5000);
-            const playUrl = `${dom}/wefeed-h5api-bff/subject/play?subjectId=${subjectId}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(dPath)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`;
+            const playUrl = `${dom}/wefeed-h5-bff/web/subject/play?subjectId=${subjectId}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(dPath)}`;
             const cRes = await fetch(playUrl, {
               signal: ctrl.signal,
               headers: {
                 'Accept': 'application/json',
-                'x-client-info': '{"timezone":"Asia/Calcutta"}',
-                'x-request-lang': 'en',
-                'x-source': 'moviebox'
+                'X-Client-Info': '{"timezone":"Asia/Calcutta"}',
+                'X-Request-Lang': 'en',
+                'X-Source': ''
               }
             });
             clearTimeout(tmr);

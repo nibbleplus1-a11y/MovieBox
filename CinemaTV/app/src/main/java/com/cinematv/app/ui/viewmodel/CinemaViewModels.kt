@@ -96,15 +96,18 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
     }
 
     fun load(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _baseState.value.shelves.isNotEmpty() && _baseState.value.heroItems.isNotEmpty()) {
+            return
+        }
         viewModelScope.launch {
             _baseState.value = _baseState.value.copy(loading = true, error = null)
             try {
                 val (hero, shelves) = repository.getHomeShelves(forceRefresh)
                 _baseState.value = HomeUiState(loading = false, heroItems = hero, shelves = shelves)
             } catch (e: Exception) {
-                _baseState.value = HomeUiState(
+                _baseState.value = _baseState.value.copy(
                     loading = false,
-                    error = e.message ?: "Unable to connect to CinemaTV server."
+                    error = if (_baseState.value.shelves.isEmpty()) (e.message ?: "Unable to connect to CinemaTV server.") else null
                 )
             }
         }

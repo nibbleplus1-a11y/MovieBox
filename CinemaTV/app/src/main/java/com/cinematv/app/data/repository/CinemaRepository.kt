@@ -22,6 +22,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 class CinemaRepository(
     private val api: CinemaApiService,
@@ -140,10 +147,14 @@ class CinemaRepository(
         if (!forceRefresh && cur != null && (now - cachedFeedAt) < 5 * 60 * 1000L) {
             return cur
         }
-        val fresh = api.getFeed()
-        cachedFeed = fresh
-        cachedFeedAt = now
-        return fresh
+        return try {
+            val fresh = api.getFeed()
+            cachedFeed = fresh
+            cachedFeedAt = now
+            fresh
+        } catch (e: Exception) {
+            if (cur != null) cur else throw e
+        }
     }
 
     suspend fun getHomeShelves(forceRefresh: Boolean = false): Pair<List<CinemaItem>, List<CinemaShelf>> {
@@ -306,11 +317,15 @@ class CinemaRepository(
             )
         }
 
-        val streamDef = async { api.getStreams(subjectId, season, episode, detailPath) }
+        val streamDef = async {
+            withTimeoutOrNull(22_000L) {
+                runCatching { api.getStreams(subjectId, season, episode, detailPath) }.getOrNull()
+            }
+        }
         val capDef = async { runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull() }
 
         val stResp = streamDef.await()
-        val streams = stResp.streams.mapNotNull { s ->
+        var streams = stResp?.streams.orEmpty().mapNotNull { s ->
             val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val fmt = s.format ?: "MP4"
             if (fmt.equals("DASH", ignoreCase = true) || u.contains(".mpd")) return@mapNotNull null
@@ -326,8 +341,13 @@ class CinemaRepository(
             )
         }
 
+        // Direct client-side fallback (like Mobile) if backend timed out or returned 0 streams
+        if (streams.isEmpty()) {
+            streams = fetchDirectWebStreamsFallback(subjectId, season, episode, detailPath)
+        }
+
         var rawCaptions = capDef.await()?.captions.orEmpty()
-        val resolvedSid = stResp.resolvedSubjectId
+        val resolvedSid = stResp?.resolvedSubjectId
         if (rawCaptions.isEmpty() && !resolvedSid.isNullOrBlank() && resolvedSid != subjectId) {
             rawCaptions = runCatching { api.getCaptions(resolvedSid, season, episode).captions }.getOrDefault(emptyList())
         }
@@ -341,7 +361,7 @@ class CinemaRepository(
             )
         }
 
-        val dubs = stResp.dubs.mapNotNull { d ->
+        val dubs = stResp?.dubs.orEmpty().mapNotNull { d ->
             val dSid = d.subjectId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             DubTrack(
                 subjectId = dSid,
@@ -350,12 +370,64 @@ class CinemaRepository(
         }
 
         PlaybackBundle(
-            title = stResp.title ?: "Now Playing",
+            title = stResp?.title ?: "Now Playing",
             streams = streams,
             subtitles = subs,
-            resolvedLanguage = stResp.resolvedLanguage,
+            resolvedLanguage = stResp?.resolvedLanguage,
             dubs = dubs
         )
+    }
+
+    private suspend fun fetchDirectWebStreamsFallback(
+        subjectId: String,
+        season: Int,
+        episode: Int,
+        detailPath: String?
+    ): List<StreamOption> = withContext(Dispatchers.IO) {
+        val dp = detailPath?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
+        val client = OkHttpClient.Builder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+        val domains = listOf("https://h5.aoneroom.com", "https://movie-box.co", "https://movieboxonline.net")
+        for (dom in domains) {
+            val result = runCatching {
+                val url = "$dom/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("X-Client-Info", "{\"timezone\":\"Asia/Calcutta\"}")
+                    .header("X-Request-Lang", "en")
+                    .header("Referer", "$dom/movies/$dp?id=$subjectId")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching emptyList()
+                    val body = resp.body?.string().orEmpty()
+                    val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
+                    val arr = data.optJSONArray("streams") ?: return@runCatching emptyList()
+                    val list = mutableListOf<StreamOption>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val u = obj.optString("url")
+                        if (u.isBlank() || u.contains("80da52722ee7de7a4303290af6783424")) continue
+                        val res = obj.optString("resolutions", "1080")
+                        val q = listOf("2160", "1440", "1080", "720", "480", "360").firstOrNull { res.contains(it) } ?: "1080"
+                        list += StreamOption(
+                            url = u,
+                            quality = "${q}p",
+                            format = obj.optString("format", "MP4"),
+                            sizeMb = obj.optDouble("size", 0.0) / (1024.0 * 1024.0),
+                            codec = obj.optString("codecName", "h264"),
+                            referer = "https://sflix.film/"
+                        )
+                    }
+                    list
+                }
+            }.getOrDefault(emptyList())
+            if (result.isNotEmpty()) return@withContext result
+        }
+        emptyList()
     }
 
     private fun shelf(id: String, title: String, cards: List<CardDto>): CinemaShelf? {

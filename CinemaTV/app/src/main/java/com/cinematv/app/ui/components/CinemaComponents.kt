@@ -8,8 +8,12 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -844,6 +848,60 @@ fun CinemaLoadingView(message: String = "Loading MovieVerse…") {
                 style = MaterialTheme.typography.titleMedium,
                 color = CinemaColors.TextSecondary
             )
+        }
+    }
+}
+
+@Composable
+fun CinemaHomeSkeleton() {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "skel")
+    val alpha by inf.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.58f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(900),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "skel_alpha",
+    )
+    val cardBg = Color(0xFF1A2030).copy(alpha = alpha)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CinemaColors.ObsidianBg)
+            .padding(horizontal = 40.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        // Hero skeleton
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(260.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(cardBg)
+        )
+        // Two shelf skeleton rows
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(cardBg)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(6) {
+                        Box(
+                            modifier = Modifier
+                                .width(138.dp)
+                                .height(196.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(cardBg)
+                        )
+                    }
+                }
+            }
         }
     }
 }
