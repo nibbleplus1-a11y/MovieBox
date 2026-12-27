@@ -704,10 +704,7 @@ async function loadHomeFeed() {
     });
 
     try {
-        const bustOnce = !sessionStorage.getItem('home_feed_loaded_v2');
-        if (bustOnce) sessionStorage.setItem('home_feed_loaded_v2', '1');
         const qsParams = new URLSearchParams();
-        if (bustOnce) qsParams.set('_bust', String(Date.now()));
         if (_geoRegionOverride) qsParams.set('country', _geoRegionOverride);
         const qsStr = qsParams.toString();
         const feedUrl = qsStr ? `/api/feed/home-curated?${qsStr}` : '/api/feed/home-curated';
@@ -1128,7 +1125,7 @@ function createMediaCardHtml(item) {
     return `
         <div class="media-card" onclick="openDetailsModal('${safeId}')" id="card-${safeId}">
             <div class="poster-wrap">
-                <img class="card-poster" src="${poster}" alt="${escapeHtml(fullTitle)}" decoding="async" onerror="this.src='${fallback}'">
+                <img class="card-poster" src="${poster}" alt="${escapeHtml(fullTitle)}" loading="lazy" decoding="async" onerror="this.src='${fallback}'">
                 ${rating ? `<span class="card-badge-rating">★ ${rating}</span>` : ''}
                 <span class="card-badge-type">${type}</span>
                 ${dubBadgeText ? `<span class="card-badge-dub" title="${escapeAttr(dubBadgeText)}">🎙 ${escapeHtml(dubBadgeText)}</span>` : ''}
@@ -2408,7 +2405,7 @@ function initPlyr() {
             window._triedTier2Fallback = true;
             try {
                 const t2Data = await fetch(`/api/stream/${currentPlayingSubjectId}?se=${currentSeason}&ep=${currentEpisode}&prefer_tier2=1&_bust=${Date.now()}`).then(r => r.json());
-            const t2Streams = (t2Data.streams || []).filter(s => s && !isNoticeStream(s) && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url));
+                const t2Streams = (t2Data.streams || []).filter(s => s && !isNoticeStream(s) && s.format !== 'DASH' && !s.url.includes('.mpd') && !window._failedStreamUrls.has(s.url));
                 if (t2Streams.length > 0) {
                     activeStreamList = t2Data.streams;
                     playInCinemaModal(encodeURIComponent(JSON.stringify(t2Streams[0])));
@@ -3368,6 +3365,15 @@ async function _loadFallbackServersInBackground(subjectId, title, year, isSeries
     renderPlayerServerPills();
 }
 
+function _isValidMbSlug(dp) {
+    if (!dp || typeof dp !== 'string') return false;
+    const s = dp.trim();
+    if (!s || s.startsWith('subject-') || !s.includes('-')) return false;
+    const suf = s.split('-').pop() || '';
+    if (suf.length < 7 || !/^[A-Za-z0-9]+$/.test(suf)) return false;
+    return /[A-Z]/.test(suf) || (suf.length >= 8 && /[a-z]/.test(suf) && /\d/.test(suf));
+}
+
 // ─── CLIENT-SIDE DIRECT STREAM RESOLUTION (bypasses datacenter VPS IP blocking) ─
 async function clientResolveDirectStreams(subjectId, season = 0, episode = 0, detailPath = '', token = '') {
     if (!subjectId) return [];
@@ -3381,26 +3387,29 @@ async function clientResolveDirectStreams(subjectId, season = 0, episode = 0, de
         'https://123moviesfree.club'
     ];
 
-    let dPath = detailPath || (activeMediaMeta && activeMediaMeta.detail_path) || '';
+    let dPath = _isValidMbSlug(detailPath) ? detailPath : ((activeMediaMeta && _isValidMbSlug(activeMediaMeta.detail_path)) ? activeMediaMeta.detail_path : '');
     if (!dPath) {
         // Try to read detail_path from DOM card if available
         const cardEl = document.getElementById('card-' + subjectId);
-        if (cardEl && cardEl.dataset && cardEl.dataset.detailPath) {
+        if (cardEl && cardEl.dataset && _isValidMbSlug(cardEl.dataset.detailPath)) {
             dPath = cardEl.dataset.detailPath;
         }
     }
     if (!dPath && activeMediaMeta && activeMediaMeta.title) {
-        // Quick 1-item search to discover detail_path in under 150ms
+        // Quick search to discover real hashed detail_path in under 150ms
         try {
             const cleanT = activeMediaMeta.title.replace(/\[.*?\]|\(.*?\)/g, '').trim();
-            const sRes = await fetch(`/search?q=${encodeURIComponent(cleanT)}&per_page=1`).then(r => r.json());
-            const first = (sRes.results || [])[0];
-            if (first && first.detail_path) {
-                dPath = first.detail_path;
+            const sRes = await fetch(`/search?q=${encodeURIComponent(cleanT)}&per_page=5`).then(r => r.json());
+            const resultsList = sRes.results || [];
+            const matched = resultsList.find(x => String(x.subject_id) === String(subjectId) && _isValidMbSlug(x.detail_path))
+                || resultsList.find(x => _isValidMbSlug(x.detail_path));
+            if (matched && String(matched.subject_id) === String(subjectId)) {
+                dPath = matched.detail_path;
                 if (activeMediaMeta) activeMediaMeta.detail_path = dPath;
             }
         } catch { }
     }
+    if (!_isValidMbSlug(dPath)) return [];
 
     const attempts = candidateDomains.map(async domain => {
         const playUrl = `${domain}/wefeed-h5api-bff/subject/play?subjectId=${subjectId}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(dPath)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`;
@@ -6141,7 +6150,7 @@ function _stopSportsPreviews() {
         _sportsPreviewObserver.disconnect();
         _sportsPreviewObserver = null;
     }
-    _sportsPreviewAborters.forEach(fn => { try { fn(); } catch (_) {} });
+    _sportsPreviewAborters.forEach(fn => { try { fn(); } catch (_) { } });
     _sportsPreviewAborters.clear();
     _sportsPreviewInFlight.clear();
     _sportsPreviewActive = 0;
@@ -6196,12 +6205,12 @@ function _captureSportsFrame(channelId, streamUrl) {
             done = true;
             if (timer) clearTimeout(timer);
             _sportsPreviewAborters.delete(cleanup);
-            try { if (hls) hls.destroy(); } catch (_) {}
+            try { if (hls) hls.destroy(); } catch (_) { }
             try {
                 video.pause();
                 video.removeAttribute('src');
                 video.load();
-            } catch (_) {}
+            } catch (_) { }
             resolve();
         };
         _sportsPreviewAborters.add(cleanup);
@@ -6219,7 +6228,7 @@ function _captureSportsFrame(channelId, streamUrl) {
                     _sportsPreviewCache.set(channelId, { url: dataUrl, ts: Date.now() });
                     _applySportsPreviewToCard(channelId, dataUrl);
                 }
-            } catch (_) {}
+            } catch (_) { }
             cleanup();
         };
 
@@ -6242,7 +6251,7 @@ function _captureSportsFrame(channelId, streamUrl) {
                 fragLoadingTimeOut: 6500,
             });
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                video.play().catch(() => {});
+                video.play().catch(() => { });
             });
             hls.on(Hls.Events.ERROR, (_, data) => {
                 if (data && data.fatal) cleanup();
@@ -6251,7 +6260,7 @@ function _captureSportsFrame(channelId, streamUrl) {
             hls.attachMedia(video);
         } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
             video.src = streamUrl;
-            video.play().catch(() => {});
+            video.play().catch(() => { });
         } else {
             cleanup();
         }

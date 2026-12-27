@@ -89,19 +89,28 @@ export const pickBestDirectStream = (streams: StreamSource[]): StreamSource => {
   );
 };
 
+const isValidMbSlug = (dp?: string): boolean => {
+  if (!dp || typeof dp !== 'string') return false;
+  const s = dp.trim();
+  if (!s || s.startsWith('subject-') || !s.includes('-')) return false;
+  const suf = s.split('-').pop() || '';
+  if (suf.length < 7 || !/^[A-Za-z0-9]+$/.test(suf)) return false;
+  return /[A-Z]/.test(suf) || (suf.length >= 8 && /[a-z]/.test(suf) && /\d/.test(suf));
+};
+
 /** Resolve MovieBox web streams from the device while the backend is resolving in parallel. */
 async function resolveDeviceStreams(subjectId: string, season: number, episode: number, detailPath: string): Promise<StreamSource[]> {
   if (!subjectId || subjectId.startsWith('t2m:') || subjectId.startsWith('tt')) return [];
-  let path = detailPath && !detailPath.startsWith('subject-') ? detailPath : '';
+  let path = isValidMbSlug(detailPath) ? detailPath : '';
   if (!path) {
     try {
       const det = await api.detail(subjectId);
-      if (det?.detail_path && !det.detail_path.startsWith('subject-')) {
+      if (det?.detail_path && isValidMbSlug(det.detail_path)) {
         path = det.detail_path;
       }
     } catch { }
   }
-  if (!path) return [];
+  if (!isValidMbSlug(path)) return [];
   const domains = ['https://h5-api.aoneroom.com', 'https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
   return new Promise((resolve) => {
     let remaining = domains.length;
@@ -424,24 +433,50 @@ export function usePlayerState() {
         return;
       }
 
-      const backendPromise = api.streams(subjectId, se, ep, detailPath, bust).catch(() => ({ streams: [] } as StreamData));
-      const devicePromise = resolveDeviceStreams(subjectId, se, ep, detailPath);
+      const effectiveDetailPath = subjectId === initialId && isValidMbSlug(detailPath) ? detailPath : '';
+      const backendPromise = api.streams(subjectId, se, ep, effectiveDetailPath, bust).catch(() => ({ streams: [] } as StreamData));
+      const devicePromise = resolveDeviceStreams(subjectId, se, ep, effectiveDetailPath);
       let completed = 0;
+      let deviceWon = false;
+      let backendData: StreamData | null = null;
       const selection = await new Promise<{ data: StreamData; playable: StreamSource[] }>((resolve) => {
         const noPlayable = (data: StreamData) => {
           completed += 1;
           if (completed === 2) resolve({ data, playable: [] });
         };
         backendPromise.then((data) => {
+          backendData = data;
+          if (deviceWon) {
+            if (loadTokenRef.current === token && data) {
+              setStreamData((prev) => {
+                if (!prev) return data;
+                return {
+                  ...prev,
+                  title: data.title || prev.title,
+                  dubs: (data.dubs && data.dubs.length > 0) ? data.dubs : prev.dubs,
+                  detail_path: data.detail_path || prev.detail_path,
+                };
+              });
+            }
+            return;
+          }
           const playable = (data.streams || []).filter(isPlayableStream);
           if (playable.length > 0) resolve({ data, playable });
           else noPlayable(data);
         });
         devicePromise.then((playable) => {
           if (playable.length > 0) {
-            resolve({ data: { title: title || 'Now Playing', streams: playable }, playable });
+            deviceWon = true;
+            resolve({
+              data: {
+                ...(backendData || {}),
+                title: backendData?.title || title || 'Now Playing',
+                streams: playable,
+              },
+              playable,
+            });
           } else {
-            noPlayable({ title: title || 'Now Playing', streams: [] });
+            noPlayable(backendData || { title: title || 'Now Playing', streams: [] });
           }
         });
       });

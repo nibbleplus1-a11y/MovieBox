@@ -320,14 +320,15 @@ class CinemaRepository(
             )
         }
 
+        val validDetailPath = detailPath?.takeIf { isValidMbSlug(it) }
         val streamDef = async {
             withTimeoutOrNull(60_000L) {
-                runCatching { api.getStreams(subjectId, season, episode, detailPath) }.getOrNull()
+                runCatching { api.getStreams(subjectId, season, episode, validDetailPath) }.getOrNull()
             }
         }
         val directDef = async {
             delay(1_200L)
-            fetchDirectWebStreamsFallback(subjectId, season, episode, detailPath)
+            fetchDirectWebStreamsFallback(subjectId, season, episode, validDetailPath)
         }
         val capDef = async { runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull() }
 
@@ -405,17 +406,25 @@ class CinemaRepository(
         )
     }
 
+    private fun isValidMbSlug(slug: String?): Boolean {
+        val s = slug?.trim().orEmpty()
+        if (s.isBlank() || s.startsWith("subject-") || !s.contains("-")) return false
+        val suf = s.substringAfterLast("-")
+        if (suf.length < 7 || !suf.all { it.isLetterOrDigit() }) return false
+        return suf.any { it.isUpperCase() } || (suf.length >= 8 && suf.any { it.isLowerCase() } && suf.any { it.isDigit() })
+    }
+
     private suspend fun fetchDirectWebStreamsFallback(
         subjectId: String,
         season: Int,
         episode: Int,
         detailPath: String?
     ): List<StreamOption> = coroutineScope {
-        var dp = detailPath?.takeIf { it.isNotBlank() && !it.startsWith("subject-") }
+        var dp = detailPath?.takeIf { isValidMbSlug(it) }
         if (dp == null) {
             dp = withContext(Dispatchers.IO) {
                 runCatching { api.getDetail(subjectId).detailPath }.getOrNull()
-            }?.takeIf { it.isNotBlank() && !it.startsWith("subject-") }
+            }?.takeIf { isValidMbSlug(it) }
         }
         if (dp == null) return@coroutineScope emptyList()
         val client = OkHttpClient.Builder()

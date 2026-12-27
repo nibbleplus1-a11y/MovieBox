@@ -569,6 +569,7 @@ import sqlite3
 
 _SHARED_CACHE_PREFIXES = (
     "streams:",
+    "feed:",
     "t2magnet:",
     "t2dubs_v3:",
     "dub_parent_v2:",
@@ -592,6 +593,9 @@ class SimpleCache:
             os.makedirs(os.path.dirname(target_db), exist_ok=True)
             self._db = sqlite3.connect(target_db, check_same_thread=False, timeout=5.0)
             self._db.execute("PRAGMA journal_mode=WAL;")
+            self._db.execute("PRAGMA synchronous=NORMAL;")
+            self._db.execute("PRAGMA busy_timeout=3000;")
+            self._db.execute("PRAGMA temp_store=MEMORY;")
             self._db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, exp REAL NOT NULL)")
             self._db.commit()
         except Exception:
@@ -640,6 +644,31 @@ class SimpleCache:
                         (key, json.dumps(val), exp),
                     )
                     self._db.commit()
+                except Exception:
+                    pass
+
+    def set_many(self, items: Dict[str, Any], ttl: Optional[int] = None) -> None:
+        """Batch-write multiple cache entries in one lock acquisition and one SQLite transaction."""
+        if not items:
+            return
+        if ttl is None:
+            ttl = self.default_ttl
+        exp = time.time() + ttl
+        db_rows = []
+        with self._lock:
+            for key, val in items.items():
+                while len(self.cache) >= self.maxsize:
+                    self.cache.popitem(last=False)
+                self.cache[key] = (val, exp)
+                if self._db is not None and self._is_shared(key):
+                    db_rows.append((key, json.dumps(val), exp))
+            if db_rows and self._db is not None:
+                try:
+                    with self._db:
+                        self._db.executemany(
+                            "INSERT OR REPLACE INTO kv (k, v, exp) VALUES (?, ?, ?)",
+                            db_rows,
+                        )
                 except Exception:
                     pass
 
@@ -1321,15 +1350,35 @@ def _extract_subject_audio(sub: Optional[Dict[str, Any]], raw_title: str = "") -
     # Clean title with no dub tags = Original Audio
     return "Original Audio", "orig"
 
+def _is_valid_mb_slug(slug: Any) -> bool:
+    if not slug or not isinstance(slug, str):
+        return False
+    s = slug.strip()
+    if not s or s.startswith("subject-") or "-" not in s:
+        return False
+    suffix = s.rsplit("-", 1)[-1]
+    if len(suffix) < 7 or not suffix.isalnum():
+        return False
+    has_upper = any(c.isupper() for c in suffix)
+    has_lower = any(c.islower() for c in suffix)
+    has_digit = any(c.isdigit() for c in suffix)
+    # MovieBox hash suffixes are Base62 IDs (mixed case or >=8-char alphanumeric),
+    # never plain lowercase title words (e.g. "avengers-doomsday") or release years.
+    return has_upper or (len(suffix) >= 8 and has_lower and has_digit)
+
 def _extract_detail_path(sub: Any) -> Optional[str]:
     if not sub or not isinstance(sub, dict):
         return None
     dp = sub.get("detail_path") or sub.get("detailPath")
     if dp and isinstance(dp, str):
-        return dp.split("/")[-1].strip() if "/" in dp else dp.strip()
+        cand = dp.split("/")[-1].strip() if "/" in dp else dp.strip()
+        if _is_valid_mb_slug(cand):
+            return cand
     du = sub.get("detailUrl") or sub.get("detail_url")
     if du and isinstance(du, str):
-        return du.split("/")[-1].strip() if "/" in du else du.strip()
+        cand = du.split("/")[-1].strip() if "/" in du else du.strip()
+        if _is_valid_mb_slug(cand):
+            return cand
     return None
 
 def _append_dub(dubs: List[Dict[str, Any]], subject_id: str, tag: str) -> None:
@@ -1402,6 +1451,7 @@ class MovieBoxEngine:
         self.device_id = generate_device_id()
         self.bearer_token: Optional[str] = None
         self.web_token: Optional[str] = DEFAULT_WEB_TOKEN
+        self._feed_lock = threading.Lock()
         # High-concurrency pooled httpx.Client for fast non-contended upstream requests
         self.session = httpx.Client(
             timeout=httpx.Timeout(connect=4.0, read=10.0, write=10.0, pool=10.0),
@@ -1477,6 +1527,8 @@ class MovieBoxEngine:
             "Accept": "application/json",
             "Content-Type": "application/json",
             "User-Agent": WEB_USER_AGENT,
+            "Origin": "https://movieboxonline.net",
+            "Referer": "https://movieboxonline.net/",
             "X-Client-Info": '{"timezone":"Asia/Calcutta"}',
             "X-Request-Lang": "en",
             "Authorization": f"Bearer {token}",
@@ -1585,31 +1637,53 @@ class MovieBoxEngine:
                 return cached
         payload = {"keyword": query, "page": page, "perPage": safe_per_page}
         url = "/wefeed-mobile-bff/subject-api/search"
-        if app_cache.get("native_search_blocked"):
-            raw_resp = {"code": 406, "data": {}}
-        else:
+
+        def _fetch_mobile_search():
+            if app_cache.get("native_search_blocked"):
+                return {"code": 406, "data": {}}
             try:
-                raw_resp = self.api_request("POST", url, body_dict=payload, client_ip=client_ip, timeout_s=4)
+                resp = self.api_request("POST", url, body_dict=payload, client_ip=client_ip, timeout_s=3)
             except Exception:
-                raw_resp = {"code": 502, "data": {}}
-            if raw_resp.get("code") in (403, 406):
+                resp = {"code": 502, "data": {}}
+            if resp.get("code") in (403, 406):
                 app_cache.set("native_search_blocked", True, ttl=300)
-        data = raw_resp.get("data", {})
-        raw_items = data.get("items", []) or data.get("list", [])
-        # If native mobile API failed or returned 0 results (e.g. 406 geo-block on datacenter/VPS IPs), fallback to H5 web search API
-        if not raw_items:
-            print(f"[search] Native search empty or 406 for '{query}', falling back to H5 web search", flush=True)
-            h5_items = self.search_h5(query, page=page, per_page=safe_per_page, client_ip=client_ip)
-            if not h5_items and _AUDIO_LANG_RE.search(query):
+            return resp
+
+        def _fetch_h5_with_base():
+            items = self.search_h5(query, page=page, per_page=safe_per_page, client_ip=client_ip)
+            if not items and _AUDIO_LANG_RE.search(query):
                 base_query = _AUDIO_LANG_RE.sub("", query).strip()
                 base_query = re.sub(r'\s{2,}', ' ', base_query).strip(" :-,")
                 if base_query and base_query.lower() != query.lower():
-                    h5_items = self.search_h5(base_query, page=page, per_page=safe_per_page, client_ip=client_ip)
-            if h5_items:
-                raw_items = h5_items
+                    items = self.search_h5(base_query, page=page, per_page=safe_per_page, client_ip=client_ip)
+            return items or []
+
+        raw_resp = {"code": 0, "data": {}}
+        h5_items: List[Dict[str, Any]] = []
+        search_pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_mob = search_pool.submit(_fetch_mobile_search)
+            f_h5 = search_pool.submit(_fetch_h5_with_base)
+            try:
+                raw_resp = f_mob.result(timeout=4.5)
+            except Exception:
+                raw_resp = {"code": 502, "data": {}}
+            try:
+                h5_items = f_h5.result(timeout=5.5)
+            except Exception:
+                h5_items = []
+        finally:
+            search_pool.shutdown(wait=False, cancel_futures=True)
+
+        data = raw_resp.get("data", {})
+        mobile_items = data.get("items", []) or data.get("list", []) or []
+        # Put H5 items first so hashed detailPaths win, then append any unique mobile items
+        raw_items = list(h5_items) + list(mobile_items)
         results = []
         seen_sids = set()
         siblings_by_base = {}
+        dp_batch: Dict[str, str] = {}
+        parent_batch: Dict[str, str] = {}
 
         for item in raw_items:
             sub = item.get("subject", item)
@@ -1672,10 +1746,9 @@ class MovieBoxEngine:
             }
             siblings_by_base.setdefault(base_key, []).append((entry, sid_str, audio_tag))
             results.append(entry)
-            s_sid = entry.get("subject_id")
             s_dp = entry.get("detail_path")
-            if s_sid and s_dp:
-                app_cache.set(f"detail_path:{s_sid}", s_dp, ttl=86400)
+            if sid_str and s_dp:
+                dp_batch[f"detail_path:{sid_str}"] = s_dp
 
         # Cross-populate dubs across siblings so every version knows all available languages
         for base_key, sib_list in siblings_by_base.items():
@@ -1683,7 +1756,7 @@ class MovieBoxEngine:
                 primary_entry, primary_sid, _ = next(((e, s, a) for e, s, a in sib_list if not a or a == "Original Audio"), sib_list[0])
                 for entry_item, s_id, s_audio in sib_list:
                     if s_id != primary_sid:
-                        app_cache.set(f"dub_parent:{s_id}", primary_sid, ttl=7200)
+                        parent_batch[f"dub_parent:{s_id}"] = primary_sid
                     if "dubs" not in entry_item or not entry_item["dubs"]:
                         entry_item["dubs"] = []
                     if not any(d.get("subject_id") == primary_sid for d in entry_item["dubs"]):
@@ -1697,6 +1770,10 @@ class MovieBoxEngine:
                         if other_audio and other_audio != "Original Audio" and not any(d.get("subject_id") == other_sid for d in entry_item["dubs"]):
                             _append_dub(entry_item["dubs"], other_sid, other_audio)
 
+        if dp_batch:
+            app_cache.set_many(dp_batch, ttl=86400)
+        if parent_batch:
+            app_cache.set_many(parent_batch, ttl=7200)
         app_cache.set(cache_key, results, ttl=600)
         return results
 
@@ -1788,10 +1865,12 @@ class MovieBoxEngine:
                 }
 
         # --- SOURCE 2 & 3 CONCURRENTLY: Web Details (__NUXT_DATA__) + Sibling Search Discovery ---
-        d_path = detail_path or _extract_detail_path(data) or app_cache.get(f"detail_path:{main_id}")
+        d_path = (detail_path if _is_valid_mb_slug(detail_path) else None) or _extract_detail_path(data) or app_cache.get(f"detail_path:{main_id}")
+        if not _is_valid_mb_slug(d_path):
+            d_path = None
         if not d_path:
             card = app_cache.get(f"card:{main_id}")
-            if card and card.get("detail_path"):
+            if card and _is_valid_mb_slug(card.get("detail_path")):
                 d_path = card["detail_path"]
 
         raw_title = data.get("title") or ""
@@ -1814,15 +1893,16 @@ class MovieBoxEngine:
         all_search_hits: List[Dict[str, Any]] = []
         pool = ThreadPoolExecutor(max_workers=2)
         try:
-            web_fut = pool.submit(_fetch_web_details, d_path) if (d_path and not native_dubs) else None
+            # Always scrape __NUXT_DATA__ when a valid hashed detail_path exists so every dub gets its own detail_path
+            web_fut = pool.submit(_fetch_web_details, d_path) if d_path else None
             search_futs = [pool.submit(_run_sibling_search, sq, 1) for sq in search_queries]
             if web_fut:
                 try:
-                    web_sub, web_dubs = web_fut.result(timeout=3.5)
+                    web_sub, web_dubs = web_fut.result(timeout=4.0)
                 except Exception:
                     web_sub, web_dubs = None, []
             try:
-                for fut in as_completed(search_futs, timeout=4.5):
+                for fut in as_completed(search_futs, timeout=5.0):
                     try:
                         s_res = fut.result()
                         if s_res:
@@ -1834,6 +1914,29 @@ class MovieBoxEngine:
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
+        # If initial detail_path was missing (e.g. opened from native mobile/cache without slug),
+        # grab a valid hashed detail_path from exact or sibling search hits to harvest __NUXT_DATA__ dub slugs
+        if not web_dubs and all_search_hits:
+            fallback_dp = None
+            for hit in all_search_hits:
+                h_dp = hit.get("detail_path")
+                if not _is_valid_mb_slug(h_dp):
+                    continue
+                if str(hit.get("subject_id")) == main_id:
+                    fallback_dp = h_dp
+                    break
+                if not fallback_dp and raw_title and _is_sibling_title_match(raw_title, hit.get("title") or ""):
+                    fallback_dp = h_dp
+            if fallback_dp:
+                try:
+                    w_sub2, w_dubs2 = _fetch_web_details(fallback_dp)
+                    if w_sub2 and not web_sub:
+                        web_sub = w_sub2
+                    if w_dubs2:
+                        web_dubs = w_dubs2
+                except Exception:
+                    pass
+
         if web_sub and not data.get("title"):
             for k, v in web_sub.items():
                 if k not in data or not data[k]:
@@ -1842,6 +1945,8 @@ class MovieBoxEngine:
             clean_title = _clean_base_title(raw_title)
             main_orig_lang = main_orig_lang or str(data.get("language") or "").strip()
 
+        dub_dp_batch: Dict[str, str] = {}
+        dub_parent_batch: Dict[str, str] = {}
         if isinstance(web_dubs, list):
             for wd in web_dubs:
                 if not isinstance(wd, dict):
@@ -1865,9 +1970,10 @@ class MovieBoxEngine:
                     disp = _dub_display_label(raw_lang) or _dub_display_label(lang_code)
                     if not disp:
                         continue
-                w_dpath = wd.get("detailPath") or wd.get("detail_path") or ""
+                w_dpath_raw = wd.get("detailPath") or wd.get("detail_path") or ""
+                w_dpath = w_dpath_raw if _is_valid_mb_slug(w_dpath_raw) else ""
                 if w_dpath:
-                    app_cache.set(f"detail_path:{wsid}", w_dpath, ttl=86400)
+                    dub_dp_batch[f"detail_path:{wsid}"] = w_dpath
                 if wsid not in collected_dubs:
                     collected_dubs[wsid] = {
                         "subject_id": wsid,
@@ -1913,9 +2019,10 @@ class MovieBoxEngine:
                             continue
                         isid = str(idub.get("subject_id") or idub.get("subjectId") or "").strip()
                         if isid and isid not in collected_dubs and (iraw or _parse_bool_flag(idub.get("original")) is True):
-                            idub_path = idub.get("detail_path") or idub.get("detailPath")
+                            idub_raw = idub.get("detail_path") or idub.get("detailPath")
+                            idub_path = idub_raw if _is_valid_mb_slug(idub_raw) else None
                             if idub_path:
-                                app_cache.set(f"detail_path:{isid}", idub_path, ttl=86400)
+                                dub_dp_batch[f"detail_path:{isid}"] = idub_path
                             is_iorig = _parse_bool_flag(idub.get("original")) is True
                             collected_dubs[isid] = {
                                 "subject_id": isid,
@@ -1925,14 +2032,15 @@ class MovieBoxEngine:
                                 "type": 0,
                                 "source_kind": "moviebox_subject",
                                 "verification_status": "unverified",
-                                "detail_path": idub_path or None,
+                                "detail_path": idub_path,
                             }
                     if r_audio and r_audio != "Original Audio" and r_code and r_code != "orig":
                         if self._is_subtitle_dub_entry({}, r_audio):
                             continue
-                        r_dpath = r.get("detail_path") or r.get("detailPath")
+                        r_raw = r.get("detail_path") or r.get("detailPath")
+                        r_dpath = r_raw if _is_valid_mb_slug(r_raw) else None
                         if r_dpath:
-                            app_cache.set(f"detail_path:{r_sid}", r_dpath, ttl=86400)
+                            dub_dp_batch[f"detail_path:{r_sid}"] = r_dpath
                         if r_sid not in collected_dubs:
                             collected_dubs[r_sid] = {
                                 "subject_id": r_sid,
@@ -1942,14 +2050,18 @@ class MovieBoxEngine:
                                 "type": 0,
                                 "source_kind": "moviebox_subject",
                                 "verification_status": "unverified",
-                                "detail_path": r_dpath or None
+                                "detail_path": r_dpath
                             }
-                            app_cache.set(f"dub_parent_v2:{r_sid}", original_subject_id, ttl=7200)
+                            dub_parent_batch[f"dub_parent_v2:{r_sid}"] = original_subject_id
                     elif (not r_audio or r_audio == "Original Audio") and not main_orig_lang:
                         if original_subject_id == main_id and not any(_parse_bool_flag(d.get("original")) is True for d in collected_dubs.values()):
                             original_subject_id = r_sid
                 except Exception:
                     pass
+        if dub_dp_batch:
+            app_cache.set_many(dub_dp_batch, ttl=86400)
+        if dub_parent_batch:
+            app_cache.set_many(dub_parent_batch, ttl=7200)
 
         # --- SOURCE 4: Parent Relationship Link ---
         parent_id = app_cache.get(f"dub_parent_v2:{main_id}") or app_cache.get(f"dub_parent:{main_id}")
@@ -2043,13 +2155,21 @@ class MovieBoxEngine:
             if not sid:
                 return sid, "unavailable"
             try:
-                st = self.get_streams(
-                    sid,
-                    season=probe_se,
-                    episode=probe_ep,
-                    detail_path=entry.get("detail_path"),
-                    allow_details_fallback=False,
-                )
+                if getattr(self.get_streams, "__func__", None) is MovieBoxEngine.get_streams:
+                    st = self.get_streams(
+                        sid,
+                        season=probe_se,
+                        episode=probe_ep,
+                        detail_path=entry.get("detail_path"),
+                        allow_details_fallback=False,
+                    )
+                else:
+                    st = self.get_streams(
+                        sid,
+                        season=probe_se,
+                        episode=probe_ep,
+                        detail_path=entry.get("detail_path"),
+                    )
                 return sid, ("verified" if (isinstance(st, list) and len(st) > 0) else "unavailable")
             except Exception:
                 return sid, "unavailable"
@@ -2154,11 +2274,11 @@ class MovieBoxEngine:
                 fut_dubs = pool.submit(self.discover_all_audio_versions, subject_id, data, detail_path, False)
                 fut_eps = pool.submit(self.get_episodes, ep_main_id)
                 try:
-                    dubs = fut_dubs.result(timeout=6.0)
+                    dubs = fut_dubs.result(timeout=10.0)
                 except Exception:
                     dubs = []
                 try:
-                    seasons_res = fut_eps.result(timeout=6.0)
+                    seasons_res = fut_eps.result(timeout=8.0)
                 except Exception:
                     seasons_res = []
             finally:
@@ -2167,13 +2287,20 @@ class MovieBoxEngine:
             dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path, verify_streams=False)
         data["dubs"] = dubs
 
+        if detail_path and not _is_valid_mb_slug(detail_path):
+            detail_path = None
+
         main_id = str(data.get("subjectId") or subject_id or "")
         original_subject_id = next((d["subject_id"] for d in dubs if d.get("original") or d.get("lang_name") == "Original Audio"), main_id)
         raw_title = data.get("title") or ""
         clean_title = _clean_base_title(raw_title)
 
-        if not detail_path and clean_title:
-            detail_path = re.sub(r'[^a-z0-9]+', '-', clean_title.lower()).strip('-')
+        if not _is_valid_mb_slug(detail_path):
+            matched_self_dp = next(
+                (d.get("detail_path") for d in (dubs or []) if str(d.get("subject_id")) == main_id and _is_valid_mb_slug(d.get("detail_path"))),
+                None,
+            )
+            detail_path = matched_self_dp or None
 
         # Extract director and cast from staffList
         staff_list = data.get("staffList") or []
@@ -2312,22 +2439,26 @@ class MovieBoxEngine:
         streams: List[Dict[str, Any]] = []
         seen_urls = set()
 
+        if detail_path and not _is_valid_mb_slug(detail_path):
+            detail_path = None
         if not detail_path:
-            detail_path = app_cache.get(f"detail_path:{subject_id}")
+            cached_dp = app_cache.get(f"detail_path:{subject_id}")
+            if _is_valid_mb_slug(cached_dp):
+                detail_path = cached_dp
             if not detail_path:
                 card = app_cache.get(f"card:{subject_id}")
-                if card and card.get("detail_path"):
+                if card and _is_valid_mb_slug(card.get("detail_path")):
                     detail_path = card["detail_path"]
 
         # Resolve dub child's specific detail_path (NEVER fall back to parent's detail_path
         # because the parent's detail_path forces the Web CDN to stream the original/English audio)
         if not detail_path:
-            parent_sid = app_cache.get(f"dub_parent:{subject_id}")
+            parent_sid = app_cache.get(f"dub_parent_v2:{subject_id}") or app_cache.get(f"dub_parent:{subject_id}")
             if parent_sid and parent_sid != subject_id:
                 parent_det = app_cache.get(f"details:{parent_sid}")
                 if parent_det and parent_det.get("dubs"):
                     for d in parent_det["dubs"]:
-                        if str(d.get("subject_id")) == str(subject_id) and d.get("detail_path"):
+                        if str(d.get("subject_id")) == str(subject_id) and _is_valid_mb_slug(d.get("detail_path")):
                             detail_path = d["detail_path"]
                             app_cache.set(f"detail_path:{subject_id}", detail_path, ttl=86400)
                             break
@@ -2337,16 +2468,19 @@ class MovieBoxEngine:
                         or (app_cache.get(f"card:{parent_sid}") or {}).get("detail_path")
                         or (parent_det.get("detail_path") if parent_det else None)
                     )
-                    if parent_path:
+                    if _is_valid_mb_slug(parent_path):
                         try:
                             _, p_web_dubs = _fetch_web_details(parent_path)
+                            dp_updates: Dict[str, str] = {}
                             for pwd in p_web_dubs:
                                 pwd_sid = str(pwd.get("subjectId") or pwd.get("subject_id") or "")
                                 pwd_path = pwd.get("detailPath") or pwd.get("detail_path")
-                                if pwd_sid and pwd_path:
-                                    app_cache.set(f"detail_path:{pwd_sid}", pwd_path, ttl=86400)
+                                if pwd_sid and _is_valid_mb_slug(pwd_path):
+                                    dp_updates[f"detail_path:{pwd_sid}"] = pwd_path
                                     if pwd_sid == str(subject_id):
                                         detail_path = pwd_path
+                            if dp_updates:
+                                app_cache.set_many(dp_updates, ttl=86400)
                         except Exception:
                             pass
 
@@ -2416,7 +2550,8 @@ class MovieBoxEngine:
         # Query Mobile Native CDN and Web CDNs concurrently for maximum speed and 100% coverage
         native_data = {}
         web_results = []
-        d_path = detail_path or app_cache.get(f"detail_path:{subject_id}") or ""
+        cached_or_arg_dp = detail_path or app_cache.get(f"detail_path:{subject_id}") or ""
+        d_path = cached_or_arg_dp if _is_valid_mb_slug(cached_or_arg_dp) else ""
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             fut_native = pool.submit(_fetch_native)
@@ -2432,29 +2567,55 @@ class MovieBoxEngine:
 
         has_native_streams = bool(native_data and (native_data.get("streams") or native_data.get("dash")))
 
-        # If web returned 0 and d_path wasn't known, resolve detailPath rapidly via search_h5 (avoiding heavy get_details recursion)
+        # If web returned 0 and d_path wasn't known, resolve detailPath rapidly via search_h5 + sibling __NUXT_DATA__ scrape
         if not web_results and not d_path:
             try:
                 discovered_path = ""
                 cached_det = app_cache.get(f"details:{subject_id}")
-                if cached_det:
-                    discovered_path = cached_det.get("detail_path", "") or ""
+                if cached_det and _is_valid_mb_slug(cached_det.get("detail_path")):
+                    discovered_path = cached_det["detail_path"]
                 if not discovered_path:
                     try:
-                        info_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}", timeout_s=3)
-                        s_title = ((info_resp or {}).get("data") or {}).get("title") or ""
+                        s_title = (cached_det.get("title") if cached_det else "") or ((app_cache.get(f"card:{subject_id}") or {}).get("title") or "")
+                        if not s_title:
+                            info_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}", timeout_s=3)
+                            s_title = ((info_resp or {}).get("data") or {}).get("title") or ""
                         clean_q = _clean_base_title(s_title) or s_title
                         if clean_q:
-                            for hit in (self.search_h5(clean_q) or []):
-                                if str(hit.get("subjectId")) == str(subject_id) and hit.get("detailPath"):
-                                    discovered_path = hit["detailPath"]
-                                    break
+                            h5_hits = self.search_h5(clean_q) or []
+                            sib_dp = ""
+                            dp_updates: Dict[str, str] = {}
+                            for hit in h5_hits:
+                                h_sid = str(hit.get("subjectId") or "")
+                                h_dp = _extract_detail_path(hit)
+                                if h_sid and h_dp:
+                                    dp_updates[f"detail_path:{h_sid}"] = h_dp
+                                    if h_sid == str(subject_id):
+                                        discovered_path = h_dp
+                                        break
+                                    if not sib_dp and _is_sibling_title_match(clean_q, hit.get("title") or ""):
+                                        sib_dp = h_dp
+                            # If target dub isn't on page 1 (e.g. EN Harry Potter when HI is first),
+                            # scrape the sibling web page's __NUXT_DATA__ dubs array for exact per-dub detailPaths.
+                            if not discovered_path and sib_dp:
+                                _, sib_dubs = _fetch_web_details(sib_dp)
+                                for wd in (sib_dubs or []):
+                                    w_sid = str(wd.get("subjectId") or wd.get("subject_id") or "")
+                                    w_dp = wd.get("detailPath") or wd.get("detail_path")
+                                    if w_sid and _is_valid_mb_slug(w_dp):
+                                        dp_updates[f"detail_path:{w_sid}"] = w_dp
+                                        if w_sid == str(subject_id):
+                                            discovered_path = w_dp
+                            if dp_updates:
+                                app_cache.set_many(dp_updates, ttl=86400)
                     except Exception:
                         pass
                 if not discovered_path and allow_details_fallback and not has_native_streams:
                     details = self.get_details(subject_id)
-                    discovered_path = (details.get("detail_path", "") or "") if details else ""
-                if discovered_path:
+                    cand_dp = (details.get("detail_path", "") or "") if details else ""
+                    if _is_valid_mb_slug(cand_dp):
+                        discovered_path = cand_dp
+                if discovered_path and _is_valid_mb_slug(discovered_path):
                     d_path = discovered_path
                     app_cache.set(f"detail_path:{subject_id}", discovered_path, ttl=86400)
                     web_results = _fetch_web(discovered_path)
@@ -2464,22 +2625,24 @@ class MovieBoxEngine:
         # Second retry: if still no web/native results and this is a dub child, try resolving dub's specific detail_path
         if not web_results and not has_native_streams and allow_details_fallback:
             try:
-                parent_sid = app_cache.get(f"dub_parent:{subject_id}")
+                parent_sid = app_cache.get(f"dub_parent_v2:{subject_id}") or app_cache.get(f"dub_parent:{subject_id}")
                 if parent_sid and parent_sid != subject_id:
                     parent_path = app_cache.get(f"detail_path:{parent_sid}")
-                    if not parent_path:
+                    if not _is_valid_mb_slug(parent_path):
                         p_det = app_cache.get(f"details:{parent_sid}") or self.get_details(parent_sid)
-                        if p_det:
-                            parent_path = p_det.get("detail_path")
-                    if parent_path:
+                        parent_path = p_det.get("detail_path") if p_det else None
+                    if _is_valid_mb_slug(parent_path):
                         _, p_web_dubs = _fetch_web_details(parent_path)
+                        dp_updates = {}
                         for pwd in p_web_dubs:
                             pwd_sid = str(pwd.get("subjectId") or pwd.get("subject_id") or "")
                             pwd_path = pwd.get("detailPath") or pwd.get("detail_path")
-                            if pwd_sid and pwd_path:
-                                app_cache.set(f"detail_path:{pwd_sid}", pwd_path, ttl=86400)
+                            if pwd_sid and _is_valid_mb_slug(pwd_path):
+                                dp_updates[f"detail_path:{pwd_sid}"] = pwd_path
                                 if pwd_sid == str(subject_id):
                                     web_results = _fetch_web(pwd_path)
+                        if dp_updates:
+                            app_cache.set_many(dp_updates, ttl=86400)
             except Exception:
                 pass
 
@@ -2613,7 +2776,13 @@ class MovieBoxEngine:
         cached = app_cache.get(cache_key)
         if cached is not None:
             return cached
+        with self._feed_lock:
+            cached = app_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            return self._build_curated_feed(cache_key)
 
+    def _build_curated_feed(self, cache_key: str = "feed:home_curated") -> Dict[str, List[Dict[str, Any]]]:
         feed: Dict[str, List[Dict[str, Any]]] = {
             "trending": [],
             "cinema": [],
@@ -3024,7 +3193,8 @@ class MovieBoxEngine:
         feed["comedy"] = comedy_items[:30]
         feed["horror"] = horror_items[:30]
 
-        # Normalize all covers to /api/image if served from pbcdn and pre-cache detail_paths
+        # Normalize all covers to /api/image if served from pbcdn and batch-persist cards/detail_paths
+        batch_kv: Dict[str, Any] = {}
         for s_key in feed:
             for item in feed[s_key]:
                 if item.get("cover"):
@@ -3032,14 +3202,17 @@ class MovieBoxEngine:
                 sid = item.get("subject_id")
                 dp = item.get("detail_path")
                 if sid:
-                    app_cache.set(f"card:{sid}", item, ttl=86400)
-                    if dp:
-                        app_cache.set(f"detail_path:{sid}", dp, ttl=86400)
+                    batch_kv[f"card:{sid}"] = item
+                    if _is_valid_mb_slug(dp):
+                        batch_kv[f"detail_path:{sid}"] = dp
+
+        if batch_kv:
+            app_cache.set_many(batch_kv, ttl=86400)
 
         total_items = sum(len(v) for v in feed.values())
         if total_items >= 20:
-            app_cache.set(cache_key, feed, ttl=1800)  # 30-min fresh cache
-            app_cache.set(f"{cache_key}:stale", feed, ttl=86400)  # 24h stale-while-revalidate backup
+            app_cache.set_many({cache_key: feed}, ttl=1800)  # 30-min fresh cache
+            app_cache.set_many({f"{cache_key}:stale": feed}, ttl=86400)  # 24h stale-while-revalidate backup
         return feed
 
 
@@ -5592,6 +5765,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             "detail_path": "",
         }
 
+    if detail_path and not _is_valid_mb_slug(detail_path):
+        detail_path = None
+
     response.headers["Cache-Control"] = "public, max-age=60"
 
     try:
@@ -5886,8 +6062,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 probe_futs = [
                     loop.run_in_executor(
                         _bg_executor,
-                        lambda d_sid=str(d["subject_id"]): engine.get_streams(
-                            d_sid, season=local_se, episode=local_ep, client_ip=client_ip
+                        lambda d_sid=str(d["subject_id"]), d_dp=(d.get("detail_path") if _is_valid_mb_slug(d.get("detail_path")) else None): engine.get_streams(
+                            d_sid, season=local_se, episode=local_ep, detail_path=d_dp, client_ip=client_ip
                         )
                     )
                     for d in probe_list
@@ -6083,9 +6259,11 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         fallback_servers = []
 
         resolved_detail_path = detail_path or app_cache.get(f"detail_path:{subject_id}")
+        if resolved_detail_path and not _is_valid_mb_slug(resolved_detail_path):
+            resolved_detail_path = None
         if not resolved_detail_path:
             card = app_cache.get(f"card:{subject_id}")
-            if card and card.get("detail_path"):
+            if card and _is_valid_mb_slug(card.get("detail_path")):
                 resolved_detail_path = card["detail_path"]
 
         token_str = ""
@@ -6501,18 +6679,19 @@ def get_collection_by_slug(slug: str, response: Response):
 
 @app.get("/api/feed")
 @app.get("/api/feed/home-curated")
-def get_home_curated(request: Request, response: Response, country: Optional[str] = None, _bust: Optional[str] = None):
+async def get_home_curated(request: Request, response: Response, country: Optional[str] = None, _bust: Optional[str] = None):
     add_cache_headers(response, max_age=300, stale_while_revalidate=60)
     profile = _detect_region_profile(request, country)
+    loop = asyncio.get_event_loop()
     if _bust:
+        # Keep feed:home_curated:stale intact so visitors receive instant responses instead of stalling workers
         app_cache.delete("feed:home_curated")
-        app_cache.delete("feed:home_curated:stale")
     fresh = app_cache.get("feed:home_curated")
     if fresh is not None:
-        return {**_inject_seasonal_into_feed(fresh), "geo": profile}
+        return await loop.run_in_executor(_bg_executor, lambda: {**_inject_seasonal_into_feed(fresh), "geo": profile})
     stale = app_cache.get("feed:home_curated:stale")
     if stale is not None and (stale.get("trending") or stale.get("cinema")):
-        # Serve stale immediately (<5ms) and refresh in background
+        # Serve stale immediately (<5ms) and refresh in background (singleflight locked)
         if not app_cache.get("feed:home_curated:refreshing"):
             app_cache.set("feed:home_curated:refreshing", True, ttl=60)
             def _bg_refresh():
@@ -6521,9 +6700,9 @@ def get_home_curated(request: Request, response: Response, country: Optional[str
                 finally:
                     app_cache.delete("feed:home_curated:refreshing")
             _bg_executor.submit(_bg_refresh)
-        return {**_inject_seasonal_into_feed(stale), "geo": profile}
-    feed = engine.get_curated_feed()
-    return {**_inject_seasonal_into_feed(feed), "geo": profile}
+        return await loop.run_in_executor(_bg_executor, lambda: {**_inject_seasonal_into_feed(stale), "geo": profile})
+    feed = await loop.run_in_executor(_bg_executor, engine.get_curated_feed)
+    return await loop.run_in_executor(_bg_executor, lambda: {**_inject_seasonal_into_feed(feed), "geo": profile})
 
 @admin_router.post("/deploy")
 async def trigger_server_deploy(request: Request):
@@ -7522,10 +7701,36 @@ def get_ads_banner_html():
 </html>"""
     return HTMLResponse(content=html)
 
+def _scrub_poisoned_slug_cache():
+    """Purge stale un-hashed detail_path:* entries poisoned by older slug fallback."""
+    if app_cache._db is None:
+        return
+    try:
+        bad_keys = []
+        with app_cache._lock:
+            rows = app_cache._db.execute("SELECT k, v FROM kv WHERE k LIKE 'detail_path:%'").fetchall()
+            for k, v_json in rows:
+                try:
+                    val = json.loads(v_json)
+                except Exception:
+                    bad_keys.append(k)
+                    continue
+                if not _is_valid_mb_slug(val):
+                    bad_keys.append(k)
+            if bad_keys:
+                with app_cache._db:
+                    app_cache._db.executemany("DELETE FROM kv WHERE k = ?", [(bk,) for bk in bad_keys])
+                for bk in bad_keys:
+                    app_cache.cache.pop(bk, None)
+    except Exception:
+        pass
+
 @app.on_event("startup")
 def _warm_feed_on_startup():
-    _bg_executor.submit(lambda: engine.get_curated_feed())
+    _bg_executor.submit(_scrub_poisoned_slug_cache)
+    if app_cache.get("feed:home_curated") is None:
+        _bg_executor.submit(lambda: engine.get_curated_feed())
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=bool(os.getenv("UVICORN_RELOAD")))

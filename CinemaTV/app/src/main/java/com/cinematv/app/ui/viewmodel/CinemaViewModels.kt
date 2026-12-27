@@ -347,7 +347,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, error = null)
             try {
-                val bundle = repository.getPlayback(dub.subjectId, season, episode, _uiState.value.detailPath)
+                // Never pass the previous audio track's detailPath when switching dubs
+                val bundle = repository.getPlayback(dub.subjectId, season, episode, null)
                 val best = pickBestStream(bundle.streams)
                 if (best == null) {
                     _uiState.value = _uiState.value.copy(
