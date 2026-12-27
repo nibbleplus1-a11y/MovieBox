@@ -102,7 +102,7 @@ async function resolveDeviceStreams(subjectId: string, season: number, episode: 
     } catch { }
   }
   if (!path) return [];
-  const domains = ['https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
+  const domains = ['https://h5-api.aoneroom.com', 'https://h5.aoneroom.com', 'https://movie-box.co', 'https://movieboxonline.net'];
   return new Promise((resolve) => {
     let remaining = domains.length;
     let settled = false;
@@ -115,15 +115,17 @@ async function resolveDeviceStreams(subjectId: string, season: number, episode: 
     };
     for (const domain of domains) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
-      const url = `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(path)}`;
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const url = domain.includes('h5-api.')
+        ? `${domain}/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(path)}&streamSignType=1&supportCodecs[hevc]=1&supportCodecs[h264]=1`
+        : `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${season}&ep=${episode}&detailPath=${encodeURIComponent(path)}`;
       fetch(url, {
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
           'X-Client-Info': '{"timezone":"Asia/Calcutta"}',
           'X-Request-Lang': 'en',
-          'X-Source': '',
+          'X-Source': domain.includes('h5-api.') ? 'moviebox' : '',
           Referer: `${domain}/movies/${encodeURIComponent(path)}?id=${encodeURIComponent(subjectId)}`,
         },
       }).then(async (response) => {

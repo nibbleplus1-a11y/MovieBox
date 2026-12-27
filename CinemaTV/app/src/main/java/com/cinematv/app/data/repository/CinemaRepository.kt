@@ -321,12 +321,11 @@ class CinemaRepository(
         }
 
         val streamDef = async {
-            withTimeoutOrNull(35_000L) {
+            withTimeoutOrNull(60_000L) {
                 runCatching { api.getStreams(subjectId, season, episode, detailPath) }.getOrNull()
             }
         }
         val directDef = async {
-            if (detailPath.isNullOrBlank()) return@async emptyList()
             delay(1_200L)
             fetchDirectWebStreamsFallback(subjectId, season, episode, detailPath)
         }
@@ -412,21 +411,32 @@ class CinemaRepository(
         episode: Int,
         detailPath: String?
     ): List<StreamOption> = coroutineScope {
-        val dp = detailPath?.takeIf { it.isNotBlank() } ?: return@coroutineScope emptyList()
+        var dp = detailPath?.takeIf { it.isNotBlank() && !it.startsWith("subject-") }
+        if (dp == null) {
+            dp = withContext(Dispatchers.IO) {
+                runCatching { api.getDetail(subjectId).detailPath }.getOrNull()
+            }?.takeIf { it.isNotBlank() && !it.startsWith("subject-") }
+        }
+        if (dp == null) return@coroutineScope emptyList()
         val client = OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
-        val domains = listOf("https://h5.aoneroom.com", "https://movie-box.co", "https://movieboxonline.net")
-        val attempts = domains.map { dom ->
+        val endpoints = listOf(
+            "https://h5-api.aoneroom.com" to "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1",
+            "https://h5.aoneroom.com" to "https://h5.aoneroom.com/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}",
+            "https://movie-box.co" to "https://movie-box.co/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}",
+            "https://movieboxonline.net" to "https://movieboxonline.net/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}"
+        )
+        val attempts = endpoints.map { (dom, url) ->
             async(Dispatchers.IO) {
                 runCatching {
-                val url = "$dom/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}"
                 val req = Request.Builder()
                     .url(url)
                     .header("Accept", "application/json")
                     .header("X-Client-Info", "{\"timezone\":\"Asia/Calcutta\"}")
                     .header("X-Request-Lang", "en")
+                    .header("X-Source", if (dom.contains("h5-api.")) "moviebox" else "")
                     .header("Referer", "$dom/movies/$dp?id=$subjectId")
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                     .build()

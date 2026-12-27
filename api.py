@@ -5811,6 +5811,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 except Exception:
                     pass
 
+        # Overall budget for fallback resolution so /api/stream never exceeds Cloudflare's 60s limit
+        fallback_deadline = time.monotonic() + 18.0
+
         # Auto-Failover across MovieBox Audio Versions
         # ONLY when NOT in strict version-selection mode (strict=1 forbids substituting another language),
         # and NEVER silently switch a non-tt subject to a different language (e.g. English -> Hindi).
@@ -5840,7 +5843,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 return "english" in cl
             return cc == req_audio_code or (req_audio_label and req_audio_label.lower() in cl)
 
-        if len(streams) == 0 and not is_coming_soon and not strict_mode:
+        if len(streams) == 0 and not is_coming_soon and not strict_mode and time.monotonic() < fallback_deadline:
             if not dubs or len(dubs) <= 1:
                 try:
                     d_path = detail_path or (details and details.get("detail_path")) or app_cache.get(f"detail_path:{subject_id}")
@@ -5903,7 +5906,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         # If current subject (tt* OR a broken/empty MovieBox entry like a misspelled/dead duplicate) has 0 direct streams,
         # auto-switch to a working sibling MovieBox subject (first checking learned preferred_sibling + stored sibling_ids).
-        if len(streams) == 0 and title and (not is_coming_soon or subject_id.startswith("tt")) and not strict_mode:
+        if len(streams) == 0 and title and (not is_coming_soon or subject_id.startswith("tt")) and not strict_mode and time.monotonic() < fallback_deadline:
             try:
                 import difflib as _dl
                 clean_q_title = _normalize_search_text(title)
@@ -6032,7 +6035,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 pass
 
         # Tier-2 Unified Fallback: if MovieBox returned 0 streams (or prefer_tier2=1), try local torrent-bridge
-        if (len(streams) == 0 or prefer_tier2) and title and not is_coming_soon and not strict_mode:
+        if (len(streams) == 0 or prefer_tier2) and title and not is_coming_soon and not strict_mode and (prefer_tier2 or time.monotonic() < fallback_deadline):
             if prefer_tier2:
                 streams = []
             proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
@@ -6043,17 +6046,24 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             pref_lang = m_tag.group(1).strip() if m_tag else None
             if pref_lang and str(pref_lang).lower() in ("original", "original audio", "english", "dual", "dual audio"):
                 pref_lang = None
-            torrent_streams, t2_dubs = await _resolve_torrent_streams(
-                title=title,
-                year=det_release,
-                is_series=is_ser,
-                season=local_se or 1,
-                episode=local_ep or 1,
-                imdb_id=t2_imdb,
-                base_url=req_base_url,
-                parent_subject_id=subject_id,
-                preferred_lang=pref_lang,
-            )
+            t2_rem = max(4.0, fallback_deadline - time.monotonic()) if not prefer_tier2 else 16.0
+            try:
+                torrent_streams, t2_dubs = await asyncio.wait_for(
+                    _resolve_torrent_streams(
+                        title=title,
+                        year=det_release,
+                        is_series=is_ser,
+                        season=local_se or 1,
+                        episode=local_ep or 1,
+                        imdb_id=t2_imdb,
+                        base_url=req_base_url,
+                        parent_subject_id=subject_id,
+                        preferred_lang=pref_lang,
+                    ),
+                    timeout=t2_rem,
+                )
+            except Exception:
+                torrent_streams, t2_dubs = [], []
             if torrent_streams:
                 streams.extend(torrent_streams)
             if t2_dubs:

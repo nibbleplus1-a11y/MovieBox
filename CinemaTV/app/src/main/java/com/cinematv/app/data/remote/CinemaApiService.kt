@@ -73,7 +73,7 @@ interface CinemaApiService {
         fun create(): CinemaApiService {
             val client = OkHttpClient.Builder()
                 .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(40, TimeUnit.SECONDS)
+                .readTimeout(65, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .build()
 
