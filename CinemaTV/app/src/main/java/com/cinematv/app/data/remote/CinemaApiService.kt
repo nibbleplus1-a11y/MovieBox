@@ -61,6 +61,9 @@ interface CinemaApiService {
     @POST("api/requests/submit")
     suspend fun submitUserRequest(@Body payload: Map<String, Any>): Map<String, Any>
 
+    @POST("api/feedback")
+    suspend fun submitFeedback(@Body payload: Map<String, @JvmSuppressWildcards Any>): Map<String, Any>
+
     @GET("api/sports/channels")
     suspend fun getSportsChannels(): SportChannelsResponseDto
 

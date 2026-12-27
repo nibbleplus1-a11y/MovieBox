@@ -227,7 +227,7 @@ export function resolvePoster(url?: string): string {
 }
 
 export async function submitUserRequest(payload: {
-  kind: 'request' | 'broken_stream';
+  kind: 'request' | 'broken_stream' | 'feedback';
   title: string;
   media_type?: string;
   season?: number;
@@ -243,6 +243,26 @@ export async function submitUserRequest(payload: {
     body: JSON.stringify({ platform: 'android', ...payload }),
   });
   return res.json();
+}
+
+export async function submitFeedback(payload: {
+  category: string;
+  message: string;
+  rating?: number;
+  contact?: string;
+  app_version?: string;
+  platform?: string;
+}): Promise<{ status: string; id?: string; message?: string }> {
+  const res = await fetch(`${BASE}/api/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ platform: 'android', ...payload }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.detail || `HTTP ${res.status}`);
+  }
+  return data;
 }
 
 export interface SportChannel {

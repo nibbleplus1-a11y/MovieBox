@@ -390,10 +390,153 @@ def test_x_playwright_browser_playback_transition():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_y_feedback_and_comedy_safety():
+    import re
+    import smtplib
+
+    _clear_caches()
+    tmp_dir = tempfile.mkdtemp(prefix="test_fb_")
+    orig_cfg = api.FEEDBACK_EMAIL_CONFIG_FILE
+    orig_req = api.USER_REQUESTS_FILE
+    orig_api_req = api.engine.api_request
+    orig_sess_get = api.engine.session.get
+    orig_search = api.engine.search
+
+    try:
+        api.FEEDBACK_EMAIL_CONFIG_FILE = os.path.join(tmp_dir, "feedback_email_config.json")
+        api.USER_REQUESTS_FILE = os.path.join(tmp_dir, "user_requests.json")
+        client = TestClient(api.app)
+
+        unauth = client.get("/api/admin/feedback-email-config")
+        assert unauth.status_code in (401, 403), f"Admin endpoint exposed: {unauth.status_code}"
+
+        cfg_res = client.post(
+            "/api/admin/feedback-email-config?secret=moviebox_deploy_2026",
+            json={
+                "to_email": "private-owner@example.com",
+                "smtp_user": "sender@example.com",
+                "smtp_pass": "test-app-pass",
+            },
+        )
+        assert cfg_res.status_code == 200, cfg_res.text
+
+        status_res = client.get("/api/admin/feedback-email-config?secret=moviebox_deploy_2026")
+        assert status_res.status_code == 200
+        status_json = status_res.json()
+        assert status_json["configured"] is True
+        assert status_json["has_smtp_credentials"] is True
+        assert "private-owner@example.com" not in status_res.text
+
+        submitted_jobs = []
+        with patch.object(api._bg_executor, "submit", side_effect=lambda fn, *a, **kw: submitted_jobs.append((fn, a))):
+            fb_res = client.post(
+                "/api/feedback",
+                json={
+                    "category": "Playback / Buffering",
+                    "message": "Video started smoothly on mobile after the fix.",
+                    "platform": "tv",
+                    "app_version": "1.5.0",
+                },
+            )
+        assert fb_res.status_code == 200, fb_res.text
+        assert "private-owner@example.com" not in fb_res.text
+        assert fb_res.json()["status"] == "ok"
+        assert len(submitted_jobs) == 1
+        saved_entry = submitted_jobs[0][1][0]
+        assert saved_entry["kind"] == "feedback"
+        assert saved_entry["platform"] == "tv"
+
+        with open(api.USER_REQUESTS_FILE, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+        assert stored and stored[0]["id"] == saved_entry["id"]
+
+        # Verify SMTP delivery uses configured private recipient without leaking it
+        with patch.object(smtplib, "SMTP_SSL") as mock_smtp:
+            smtp_inst = MagicMock()
+            mock_smtp.return_value.__enter__.return_value = smtp_inst
+            assert api._send_feedback_email_sync(saved_entry) is True
+            smtp_inst.login.assert_called_once_with("sender@example.com", "test-app-pass")
+            smtp_inst.send_message.assert_called_once()
+            sent_msg = smtp_inst.send_message.call_args[0][0]
+            assert sent_msg["To"] == "private-owner@example.com"
+
+        # Verify Resend HTTPS path works when resend_api_key is configured
+        client.post(
+            "/api/admin/feedback-email-config?secret=moviebox_deploy_2026",
+            json={"resend_api_key": "re_test_key"},
+        )
+        with patch("httpx.post") as mock_httpx:
+            mock_httpx.return_value = MagicMock(status_code=200)
+            assert api._send_feedback_email_sync(saved_entry) is True
+            _, kwargs = mock_httpx.call_args
+            assert kwargs["json"]["to"] == ["private-owner@example.com"]
+
+        # Verify curated comedy shelf excludes standalone Romance (City Girl) and prioritizes family comedy
+        class FakeOpResp:
+            status_code = 200
+            def json(self):
+                return {
+                    "data": {
+                        "operatingList": [
+                            {
+                                "title": "Trending Now",
+                                "subjects": [
+                                    {"subjectId": "8001", "title": "City Girl", "genre": "Romance", "subjectType": 1, "cover": {"url": "https://img/city.jpg"}},
+                                    {"subjectId": "8003", "title": "Date Night", "genre": "Comedy, Romance", "subjectType": 1, "cover": {"url": "https://img/date.jpg"}},
+                                    {"subjectId": "8002", "title": "Inside Out 2", "genre": "Animation, Comedy, Family", "subjectType": 1, "cover": {"url": "https://img/io2.jpg"}},
+                                ],
+                            }
+                        ]
+                    }
+                }
+
+        api.engine.api_request = lambda *a, **kw: {"data": {"subjects": []}}
+        api.engine.session.get = lambda *a, **kw: FakeOpResp()
+        api.engine.search = lambda *a, **kw: []
+        feed = api.engine._build_curated_feed(cache_key="test:curated_comedy")
+        comedy_ids = [item["subject_id"] for item in feed.get("comedy", [])]
+        assert "8001" not in comedy_ids, f"Standalone Romance leaked into comedy: {feed.get('comedy')}"
+        assert comedy_ids and comedy_ids[0] == "8002", f"Family comedy should be first: {feed.get('comedy')}"
+
+        # Static safety checks: no hardcoded gmail address & expected versions/poster
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for rel in (
+            "api.py",
+            "static/index.html",
+            "static/app.js",
+            "static/app_version_next.json",
+            "static/tv_version_next.json",
+            "cinescope/app.json",
+            "cinescope/config.ts",
+            "cinescope/services/api.ts",
+            "cinescope/screens/SearchScreen.tsx",
+            "cinescope/screens/SettingsScreen.tsx",
+            "CinemaTV/app/build.gradle.kts",
+            "CinemaTV/app/src/main/java/com/cinematv/app/ui/screens/FeedbackScreen.kt",
+        ):
+            txt = open(os.path.join(repo_root, rel), "r", encoding="utf-8", errors="ignore").read()
+            assert not re.search(r"@gmail\.com", txt, re.IGNORECASE), f"Gmail address leaked into {rel}"
+
+        search_tsx = open(os.path.join(repo_root, "cinescope/screens/SearchScreen.tsx"), "r", encoding="utf-8").read()
+        assert "vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg" in search_tsx
+        assert "lockPoster: true" in search_tsx
+        assert '"1.7.0"' in open(os.path.join(repo_root, "cinescope/app.json"), encoding="utf-8").read()
+        assert 'versionName = "1.5.0"' in open(os.path.join(repo_root, "CinemaTV/app/build.gradle.kts"), encoding="utf-8").read()
+        print("PASS Test Y: Feedback endpoint, private email dispatch, comedy family-friendly filter, and leak checks verified!")
+    finally:
+        api.FEEDBACK_EMAIL_CONFIG_FILE = orig_cfg
+        api.USER_REQUESTS_FILE = orig_req
+        api.engine.api_request = orig_api_req
+        api.engine.session.get = orig_sess_get
+        api.engine.search = orig_search
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_k_dhamaal_false_english_prevention()
     test_l_python_sibling_sequels()
     test_s_t_u_strict_switching_and_t2m()
     test_v_search_regression()
     test_x_playwright_browser_playback_transition()
-    print("ALL PRODUCTION REPAIR TESTS (K, L, S, T, U, V, X) PASSED!")
+    test_y_feedback_and_comedy_safety()
+    print("ALL PRODUCTION REPAIR TESTS (K, L, S, T, U, V, X, Y) PASSED!")

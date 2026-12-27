@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
   TouchableOpacity, Linking, Alert, Switch,
+  Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +10,7 @@ import { useNavigation } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { CONFIG } from '../config';
 import { checkForAppUpdate, UpdateInfo } from '../services/updateService';
+import { submitFeedback } from '../services/api';
 import { UpdateModal } from '../components/UpdateModal';
 import { useTVDetect } from '../hooks/useTVDetect';
 import { openPrivacyOptionsForm } from '../services/admobPolicy';
@@ -38,11 +40,53 @@ export default function SettingsScreen() {
   const [subtitles, setSubtitles] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackCategory, setFeedbackCategory] = useState('Playback / Buffering');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [feedbackContact, setFeedbackContact] = useState('');
+  const [feedbackSending, setFeedbackSending] = useState(false);
   const { isTVDevice, setTVMode, clearTVOverride, debugSignals } = useTVDetect();
+
+  const handleSendFeedback = async () => {
+    const cleanMsg = feedbackMessage.trim();
+    if (cleanMsg.length < 3) {
+      Alert.alert('Feedback Required', 'Please write a short message so we know how to help.');
+      return;
+    }
+    setFeedbackSending(true);
+    try {
+      const res = await submitFeedback({
+        category: feedbackCategory,
+        message: cleanMsg,
+        contact: feedbackContact.trim(),
+        app_version: CONFIG.APP_VERSION,
+        platform: 'android',
+      });
+      setFeedbackOpen(false);
+      setFeedbackMessage('');
+      setFeedbackContact('');
+      Alert.alert('Thank You!', res.message || 'Your feedback has been sent privately to our team.');
+    } catch (err: any) {
+      Alert.alert('Send Failed', err?.message || 'Could not send feedback right now. Please try again.');
+    } finally {
+      setFeedbackSending(false);
+    }
+  };
 
   const openLink = (url: string) => Linking.openURL(url);
 
   const SECTIONS: SettingsSection[] = [
+    {
+      title: 'SUPPORT & FEEDBACK',
+      rows: [
+        {
+          icon: 'chatbox-ellipses-outline',
+          label: 'Send Feedback',
+          subtitle: 'Sorry for recent issues — tell us what to fix or improve',
+          action: () => setFeedbackOpen(true),
+        },
+      ],
+    },
     {
       title: 'PLAYBACK',
       rows: [
@@ -337,6 +381,88 @@ export default function SettingsScreen() {
           onDismiss={() => setUpdateInfo(null)}
         />
       )}
+
+      {/* Private Feedback Modal (owner email kept strictly server-side) */}
+      <Modal
+        visible={feedbackOpen}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => {
+          if (!feedbackSending) setFeedbackOpen(false);
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.fbOverlay}
+        >
+          <View style={styles.fbCard}>
+            <View style={styles.fbHeader}>
+              <Text style={styles.fbTitle}>Send Feedback</Text>
+              <TouchableOpacity onPress={() => !feedbackSending && setFeedbackOpen(false)}>
+                <Ionicons name="close" size={22} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.fbApologyBox}>
+              <Text style={styles.fbApologyText}>
+                We sincerely apologize for any playback or loading issues you faced recently. We are working hard to improve MovieVerse and read every message!
+              </Text>
+            </View>
+
+            <Text style={styles.fbLabel}>Topic</Text>
+            <View style={styles.fbChipRow}>
+              {['Playback / Buffering', 'Audio / Subtitles', 'Slow App', 'Feature Idea', 'Other'].map((cat) => {
+                const active = feedbackCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[styles.fbChip, active && styles.fbChipActive]}
+                    onPress={() => setFeedbackCategory(cat)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.fbChipText, active && styles.fbChipTextActive]}>{cat}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.fbLabel}>Your Feedback *</Text>
+            <TextInput
+              style={styles.fbTextArea}
+              multiline
+              numberOfLines={4}
+              placeholder="Tell us what happened, the movie/show name, or how we can improve..."
+              placeholderTextColor="#64748b"
+              value={feedbackMessage}
+              onChangeText={setFeedbackMessage}
+              textAlignVertical="top"
+            />
+
+            <Text style={styles.fbLabel}>Your Email / Contact (Optional)</Text>
+            <TextInput
+              style={styles.fbInput}
+              placeholder="Optional if you'd like a reply"
+              placeholderTextColor="#64748b"
+              value={feedbackContact}
+              onChangeText={setFeedbackContact}
+              autoCapitalize="none"
+            />
+
+            <TouchableOpacity
+              style={[styles.fbSubmitBtn, feedbackSending && { opacity: 0.65 }]}
+              onPress={handleSendFeedback}
+              disabled={feedbackSending}
+              activeOpacity={0.85}
+            >
+              {feedbackSending ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.fbSubmitText}>Send Feedback</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -504,5 +630,110 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginBottom: 8,
     fontWeight: '500',
+  },
+  fbOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(5, 7, 13, 0.85)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  fbCard: {
+    backgroundColor: '#14121E',
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  fbHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  fbTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  fbApologyBox: {
+    backgroundColor: 'rgba(225, 29, 72, 0.12)',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(225, 29, 72, 0.3)',
+    marginBottom: 12,
+  },
+  fbApologyText: {
+    color: '#FECDD3',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  fbLabel: {
+    color: '#94A3B8',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 6,
+    marginTop: 4,
+  },
+  fbChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  fbChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  fbChipActive: {
+    backgroundColor: '#E11D48',
+    borderColor: '#FB7185',
+  },
+  fbChipText: {
+    color: '#CBD5E1',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  fbChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  fbTextArea: {
+    backgroundColor: '#1E1B2B',
+    borderRadius: 12,
+    padding: 12,
+    color: '#FFFFFF',
+    fontSize: 13,
+    minHeight: 92,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    marginBottom: 8,
+  },
+  fbInput: {
+    backgroundColor: '#1E1B2B',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    marginBottom: 14,
+  },
+  fbSubmitBtn: {
+    backgroundColor: '#E11D48',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fbSubmitText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

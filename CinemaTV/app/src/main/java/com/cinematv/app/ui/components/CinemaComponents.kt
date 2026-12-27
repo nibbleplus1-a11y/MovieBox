@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LiveTv
@@ -99,6 +100,7 @@ enum class TopDestination(val route: String, val label: String, val icon: ImageV
     Series("series", "TV Shows", Icons.Rounded.Tv),
     Sports("sports", "Sports", Icons.Rounded.LiveTv),
     Watchlist("watchlist", "My List", Icons.Rounded.Bookmark),
+    Feedback("feedback", "Feedback", Icons.Rounded.Feedback),
 }
 
 @Composable
@@ -248,12 +250,37 @@ fun CinemaTopBar(
             }
         }
 
-        // Right: Search icon button + Profile Avatar badge
+        // Right: Feedback + Search icon buttons + Profile Avatar badge
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val feedbackSelected = currentRoute == TopDestination.Feedback.route
+            Surface(
+                onClick = { onNavigate(TopDestination.Feedback) },
+                shape = ClickableSurfaceDefaults.shape(CircleShape),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = if (feedbackSelected) Color.White else Color(0xB30F172A),
+                    contentColor = if (feedbackSelected) Color(0xFF0A0C14) else CinemaColors.TextPrimary,
+                    focusedContainerColor = if (feedbackSelected) Color.White else Color(0x38FFFFFF),
+                    focusedContentColor = if (feedbackSelected) Color(0xFF0A0C14) else Color.White
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    border = Border(BorderStroke(1.dp, Color(0x26FFFFFF)), shape = CircleShape),
+                    focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
+                ),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Feedback,
+                        contentDescription = "Send Feedback",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             val searchSelected = currentRoute == TopDestination.Search.route
             Surface(
                 onClick = { onNavigate(TopDestination.Search) },

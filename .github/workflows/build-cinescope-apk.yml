@@ -160,7 +160,7 @@ jobs:
           echo "Updating live app version metadata on server..."
           curl -s -X POST \
             -H "Content-Type: application/json" \
-            -d @static/app_version.json \
+            -d @static/app_version_next.json \
             "${BASE_URL}/api/admin/set-version?secret=${SECRET}" || true
 
       - name: Report Build Error Log

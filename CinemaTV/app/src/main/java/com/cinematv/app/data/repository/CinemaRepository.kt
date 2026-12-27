@@ -145,6 +145,33 @@ class CinemaRepository(
         }.getOrDefault(false)
     }
 
+    suspend fun submitFeedback(
+        category: String,
+        message: String,
+        contact: String = "",
+        appVersion: String = "1.5.0",
+    ): Pair<Boolean, String> {
+        val cleanMessage = message.trim()
+        if (cleanMessage.isEmpty()) {
+            return false to "Please write your feedback before sending."
+        }
+        return runCatching {
+            val payload = buildMap<String, Any> {
+                put("category", category.trim().ifEmpty { "general" })
+                put("message", cleanMessage)
+                if (contact.isNotBlank()) put("contact", contact.trim())
+                put("platform", "tv")
+                put("app_version", appVersion)
+            }
+            val res = api.submitFeedback(payload)
+            val msg = res["message"]?.toString()?.takeIf { it.isNotBlank() }
+                ?: "Thank you — your feedback has been sent to our team."
+            true to msg
+        }.getOrElse { err ->
+            false to (err.message?.takeIf { it.isNotBlank() } ?: "Could not send feedback right now.")
+        }
+    }
+
     private suspend fun fetchFeed(forceRefresh: Boolean = false): FeedResponseDto = feedMutex.withLock {
         val now = System.currentTimeMillis()
         val cur = cachedFeed

@@ -21,11 +21,11 @@ const TRENDING_SEARCHES = [
   'Breaking Bad', 'The Batman', 'Oppenheimer', 'Attack on Titan',
 ];
 
-const QUICK_CATEGORIES: Array<{ label: string; query: string; feedKey: string; fallbackPoster: string }> = [
+const QUICK_CATEGORIES: Array<{ label: string; query: string; feedKey: string; fallbackPoster: string; lockPoster?: boolean }> = [
   { label: 'Hindi dubbed', query: 'Hindi', feedKey: 'bollywood', fallbackPoster: 'https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg' },
   { label: 'Action', query: 'Action', feedKey: 'action', fallbackPoster: 'https://image.tmdb.org/t/p/w500/vZloFAK7NmvMGKE7VkF5UHaz0I.jpg' },
   { label: 'Horror', query: 'Horror', feedKey: 'horror', fallbackPoster: 'https://image.tmdb.org/t/p/w500/9E2y5Q7WlCVNEhP5GiVTjhEhx1o.jpg' },
-  { label: 'Comedy', query: 'Comedy', feedKey: 'comedy', fallbackPoster: 'https://image.tmdb.org/t/p/w500/iuFNMS8U5cb6xfzi51Dbkovj7vM.jpg' },
+  { label: 'Comedy', query: 'Comedy', feedKey: 'comedy', fallbackPoster: 'https://image.tmdb.org/t/p/w500/vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg', lockPoster: true },
   { label: 'Anime', query: 'Anime', feedKey: 'anime', fallbackPoster: 'https://image.tmdb.org/t/p/w500/xUfRZu2mi8jH6SzQEJGP6tjBuYj.jpg' },
   { label: 'K-drama', query: 'Korean', feedKey: 'kdrama', fallbackPoster: 'https://image.tmdb.org/t/p/w500/dDlEmu3EZ0Pgg93K2SVNLCjCSvE.jpg' },
 ];
@@ -57,6 +57,7 @@ export default function SearchScreen() {
       if (!feed) return;
       const map: Record<string, string> = {};
       for (const cat of QUICK_CATEGORIES) {
+        if (cat.lockPoster) continue;
         const list = feed[cat.feedKey] || [];
         const first = list.find((it: any) => it?.cover);
         if (first?.cover) map[cat.feedKey] = resolvePoster(first.cover);

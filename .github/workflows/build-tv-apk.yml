@@ -89,6 +89,12 @@ jobs:
           cat /tmp/tv_upload_response.txt
           test "$HTTP_STATUS" = "200"
 
+          echo "Updating live TV version metadata on server..."
+          curl -s -X POST \
+            -H "Content-Type: application/json" \
+            -d @static/tv_version_next.json \
+            "${BASE_URL}/api/admin/set-tv-version?secret=${SECRET}" || true
+
       - name: Upload TV APK Artifact
         uses: actions/upload-artifact@v4
         with:

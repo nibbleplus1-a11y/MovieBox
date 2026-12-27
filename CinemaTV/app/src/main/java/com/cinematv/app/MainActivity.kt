@@ -200,6 +200,13 @@ private fun CinemaTvAppRoot(factory: CinemaViewModelFactory) {
                         contentFocusRequester = contentFocusRequester,
                     )
                 }
+                composable(TopDestination.Feedback.route) {
+                    val appRepo = (context.applicationContext as CinemaTvApplication).repository
+                    com.cinematv.app.ui.screens.FeedbackScreen(
+                        repository = appRepo,
+                        contentFocusRequester = contentFocusRequester,
+                    )
+                }
 
                 composable(TopDestination.Sports.route) {
                     val repo = (context.applicationContext as CinemaTvApplication).repository

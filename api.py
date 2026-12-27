@@ -188,6 +188,8 @@ def verify_admin_access(
 admin_router = APIRouter(prefix="/api/admin", dependencies=[Depends(verify_admin_access)])
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+os.makedirs(DATA_DIR, exist_ok=True)
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -252,6 +254,32 @@ def serve_sw():
 
 DEFAULT_CDN_APK_URL = "https://movieverse.click/cinescope.apk"
 APP_VERSION_FILE = os.path.join(STATIC_DIR, "app_version.json")
+LIVE_APP_VERSION_FILE = os.path.join(DATA_DIR, "live_app_version.json")
+TV_VERSION_FILE = os.path.join(STATIC_DIR, "tv_version.json")
+LIVE_TV_VERSION_FILE = os.path.join(DATA_DIR, "live_tv_version.json")
+
+def _read_version_manifest(live_path: str, static_path: str) -> Optional[Dict[str, Any]]:
+    live_data = None
+    static_data = None
+    for p, target in ((live_path, "live"), (static_path, "static")):
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    parsed = json.load(f)
+                if isinstance(parsed, dict):
+                    if target == "live":
+                        live_data = parsed
+                    else:
+                        static_data = parsed
+            except Exception:
+                pass
+    if live_data and static_data:
+        try:
+            if int(live_data.get("version_code") or 0) >= int(static_data.get("version_code") or 0):
+                return live_data
+        except Exception:
+            return live_data
+    return live_data or static_data
 
 @app.api_route("/app.apk", methods=["GET", "HEAD"])
 @app.api_route("/movieverse.apk", methods=["GET", "HEAD"])
@@ -312,12 +340,9 @@ def download_tv_apk(request: Request):
 @app.get("/api/app/version")
 @app.head("/api/app/version")
 async def get_app_version():
-    if os.path.exists(APP_VERSION_FILE):
-        try:
-            with open(APP_VERSION_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    manifest = _read_version_manifest(LIVE_APP_VERSION_FILE, APP_VERSION_FILE)
+    if manifest is not None:
+        return manifest
     return {
         "version": "1.6.0",
         "version_code": 55,
@@ -328,17 +353,12 @@ async def get_app_version():
         "force_update": True,
     }
 
-TV_VERSION_FILE = os.path.join(STATIC_DIR, "tv_version.json")
-
 @app.get("/api/tv/version")
 @app.head("/api/tv/version")
 async def get_tv_version():
-    if os.path.exists(TV_VERSION_FILE):
-        try:
-            with open(TV_VERSION_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    manifest = _read_version_manifest(LIVE_TV_VERSION_FILE, TV_VERSION_FILE)
+    if manifest is not None:
+        return manifest
     return {
         "version": "1.4.0",
         "version_code": 19,
@@ -352,16 +372,18 @@ async def get_tv_version():
 async def set_tv_version(request: Request):
     data = await request.json()
     with _file_state_lock:
-        with open(TV_VERSION_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        for p in (LIVE_TV_VERSION_FILE, TV_VERSION_FILE):
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
     return {"status": "success", "version": data.get("version")}
 
 @admin_router.post("/set-version")
 async def set_app_version(request: Request):
     data = await request.json()
     with _file_state_lock:
-        with open(APP_VERSION_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        for p in (LIVE_APP_VERSION_FILE, APP_VERSION_FILE):
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
     return {"status": "ok", "data": data}
 
 @admin_router.post("/upload-apk")
@@ -446,7 +468,103 @@ async def report_crash(request: Request):
     return {"status": "ok"}
 
 
-USER_REQUESTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "user_requests.json")
+USER_REQUESTS_FILE = os.path.join(DATA_DIR, "user_requests.json")
+FEEDBACK_EMAIL_CONFIG_FILE = os.path.join(DATA_DIR, "feedback_email_config.json")
+
+
+def _load_feedback_email_config() -> Dict[str, Any]:
+    cfg: Dict[str, Any] = {}
+    try:
+        if os.path.exists(FEEDBACK_EMAIL_CONFIG_FILE):
+            with open(FEEDBACK_EMAIL_CONFIG_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    cfg = raw
+    except Exception:
+        cfg = {}
+    return {
+        "to_email": (os.getenv("FEEDBACK_TO_EMAIL") or cfg.get("to_email") or "").strip(),
+        "from_email": (os.getenv("FEEDBACK_FROM_EMAIL") or cfg.get("from_email") or "").strip(),
+        "resend_api_key": (os.getenv("RESEND_API_KEY") or cfg.get("resend_api_key") or "").strip(),
+        "smtp_host": (os.getenv("SMTP_HOST") or cfg.get("smtp_host") or "smtp.gmail.com").strip(),
+        "smtp_port": int(os.getenv("SMTP_PORT") or cfg.get("smtp_port") or 465),
+        "smtp_user": (os.getenv("SMTP_USER") or cfg.get("smtp_user") or "").strip(),
+        "smtp_pass": (os.getenv("SMTP_PASS") or os.getenv("GMAIL_APP_PASSWORD") or cfg.get("smtp_pass") or "").strip(),
+    }
+
+
+def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
+    """Deliver user feedback silently to the private owner email via Resend HTTPS API or SMTP."""
+    cfg = _load_feedback_email_config()
+    to_email = cfg.get("to_email") or ""
+    if not to_email:
+        return False
+
+    platform = str(entry.get("platform") or "unknown").upper()
+    category = str(entry.get("category") or entry.get("kind") or "Feedback")
+    app_ver = str(entry.get("app_version") or "").strip()
+    rating = entry.get("rating")
+    ver_tag = f" v{app_ver}" if app_ver else ""
+    subject = f"[MovieVerse {platform}{ver_tag}] {category}"
+
+    lines = [
+        f"Category: {category}",
+        f"Platform: {platform}{ver_tag}",
+        f"Submitted: {entry.get('created_at', '')}",
+    ]
+    if rating:
+        lines.append(f"Rating: {rating}/5")
+    if entry.get("title") and entry.get("title") != category:
+        lines.append(f"Title/Topic: {entry.get('title')}")
+    if entry.get("contact"):
+        lines.append(f"User Reply Contact: {entry.get('contact')}")
+    lines.append("")
+    lines.append("Message:")
+    lines.append(str(entry.get("notes") or entry.get("message") or ""))
+    body_text = "\n".join(lines)
+
+    resend_key = cfg.get("resend_api_key") or ""
+    if resend_key:
+        try:
+            sender = cfg.get("from_email") or "MovieVerse Feedback <onboarding@resend.dev>"
+            r = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                json={"from": sender, "to": [to_email], "subject": subject, "text": body_text},
+                timeout=10.0,
+            )
+            if r.status_code in (200, 201, 202):
+                return True
+        except Exception:
+            pass
+
+    smtp_user = cfg.get("smtp_user") or to_email
+    smtp_pass = cfg.get("smtp_pass") or ""
+    if smtp_pass:
+        import smtplib
+        from email.message import EmailMessage
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = cfg.get("from_email") or smtp_user
+        msg["To"] = to_email
+        msg.set_content(body_text)
+        host = cfg.get("smtp_host") or "smtp.gmail.com"
+        port = int(cfg.get("smtp_port") or 465)
+        try:
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=10) as srv:
+                    srv.login(smtp_user, smtp_pass)
+                    srv.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=10) as srv:
+                    srv.starttls()
+                    srv.login(smtp_user, smtp_pass)
+                    srv.send_message(msg)
+            return True
+        except Exception:
+            pass
+
+    return False
 
 
 def _load_user_requests() -> List[Dict[str, Any]]:
@@ -477,9 +595,9 @@ async def submit_user_request(request: Request):
         raise HTTPException(status_code=400, detail="Payload must be an object")
 
     kind = str(body.get("kind") or "request").strip().lower()
-    if kind not in ("request", "broken_stream"):
+    if kind not in ("request", "broken_stream", "feedback"):
         kind = "request"
-    title = str(body.get("title") or "").strip()[:160]
+    title = str(body.get("title") or body.get("category") or "").strip()[:160]
     if not title:
         raise HTTPException(status_code=400, detail="Title is required")
 
@@ -528,10 +646,122 @@ async def submit_user_request(request: Request):
         items.insert(0, entry)
         _save_user_requests(items)
 
+    if kind == "feedback":
+        _bg_executor.submit(_send_feedback_email_sync, entry)
+
     return {
         "status": "ok",
         "id": entry["id"],
-        "message": "Report received! Our team will check this stream." if kind == "broken_stream" else "Request received! We'll add this title/season soon.",
+        "message": (
+            "Thank you for your feedback! We're working hard to improve MovieVerse."
+            if kind == "feedback"
+            else ("Report received! Our team will check this stream." if kind == "broken_stream" else "Request received! We'll add this title/season soon.")
+        ),
+    }
+
+
+@app.post("/api/feedback")
+async def submit_user_feedback(request: Request):
+    """Accept anonymous or contactable user feedback across Web, Mobile APK, and TV APK without exposing owner email."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Payload must be an object")
+
+    message = str(body.get("message") or body.get("notes") or "").strip()[:1500]
+    if len(message) < 3:
+        raise HTTPException(status_code=400, detail="Please enter at least 3 characters of feedback.")
+
+    category = str(body.get("category") or "General Feedback").strip()[:80]
+    platform = str(body.get("platform") or "web").strip().lower()[:20]
+    app_version = str(body.get("app_version") or "").strip()[:32]
+    contact = str(body.get("contact") or "").strip()[:120]
+    try:
+        rating_raw = body.get("rating")
+        rating = max(1, min(5, int(rating_raw))) if rating_raw not in (None, "", 0) else None
+    except Exception:
+        rating = None
+
+    client_ip = (
+        request.headers.get("cf-connecting-ip")
+        or request.headers.get("x-forwarded-for")
+        or (request.client.host if request.client else "")
+    )
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+
+    entry = {
+        "id": f"fb_{int(time.time() * 1000)}",
+        "kind": "feedback",
+        "title": category,
+        "category": category,
+        "rating": rating,
+        "platform": platform,
+        "app_version": app_version,
+        "notes": message,
+        "message": message,
+        "contact": contact,
+        "status": "open",
+        "client_ip": client_ip,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    with _file_state_lock:
+        items = _load_user_requests()
+        items.insert(0, entry)
+        _save_user_requests(items)
+
+    _bg_executor.submit(_send_feedback_email_sync, entry)
+    return {
+        "status": "ok",
+        "id": entry["id"],
+        "message": "Thank you for your feedback! Our team reads every message and is working to make MovieVerse better.",
+    }
+
+
+@admin_router.get("/feedback-email-config")
+async def get_feedback_email_status():
+    cfg = _load_feedback_email_config()
+    return {
+        "configured": bool(cfg.get("to_email")),
+        "has_smtp_credentials": bool(cfg.get("smtp_pass")),
+        "has_resend_key": bool(cfg.get("resend_api_key")),
+        "smtp_host": cfg.get("smtp_host"),
+        "smtp_port": cfg.get("smtp_port"),
+    }
+
+
+@admin_router.post("/feedback-email-config")
+async def set_feedback_email_config(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload must be an object")
+
+    existing: Dict[str, Any] = {}
+    with _file_state_lock:
+        if os.path.exists(FEEDBACK_EMAIL_CONFIG_FILE):
+            try:
+                with open(FEEDBACK_EMAIL_CONFIG_FILE, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                    if isinstance(old, dict):
+                        existing = old
+            except Exception:
+                pass
+        for field in ("to_email", "from_email", "resend_api_key", "smtp_host", "smtp_port", "smtp_user", "smtp_pass"):
+            if field in payload and payload[field] not in (None, ""):
+                existing[field] = payload[field]
+        with open(FEEDBACK_EMAIL_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(existing, f, ensure_ascii=False, indent=2)
+    return {
+        "status": "ok",
+        "configured": bool(existing.get("to_email") or os.getenv("FEEDBACK_TO_EMAIL")),
+        "has_smtp_credentials": bool(existing.get("smtp_pass") or os.getenv("SMTP_PASS")),
+        "has_resend_key": bool(existing.get("resend_api_key") or os.getenv("RESEND_API_KEY")),
     }
 
 
@@ -3243,7 +3473,9 @@ class MovieBoxEngine:
         new_rel = [x for x in all_collected if str(x.get("year", "")) in ("2026", "2025")]
         new_rel.sort(key=lambda x: str(x.get("release_date") or x.get("year") or ""), reverse=True)
         feed["new_releases"] = new_rel[:30]
-        # Genre shelves: deduplicate across genre sections so each title appears in only one genre shelf
+        # Genre shelves: deduplicate across genre sections so each title appears in only one genre shelf.
+        # Keep pure "romance" out of the top Comedy shelf (and prioritize family-friendly comedies)
+        # so Search/Home Comedy cards never show suggestive 18+ romance thumbnails.
         seen_genre = set()
         action_items, scifi_items, comedy_items, horror_items = [], [], [], []
         for x in all_collected:
@@ -3255,10 +3487,17 @@ class MovieBoxEngine:
                 action_items.append(x); seen_genre.add(sid)
             elif any(gk in g for gk in ["sci-fi", "fantasy", "supernatural"]):
                 scifi_items.append(x); seen_genre.add(sid)
-            elif any(gk in g for gk in ["comedy", "romance", "family"]):
+            elif "comedy" in g or ("family" in g and "romance" not in g):
                 comedy_items.append(x); seen_genre.add(sid)
             elif any(gk in g for gk in ["horror", "mystery", "crime"]):
                 horror_items.append(x); seen_genre.add(sid)
+        comedy_items.sort(
+            key=lambda it: (
+                1 if ("family" in (it.get("genre") or "").lower() or "animation" in (it.get("genre") or "").lower()) else 0,
+                1 if "romance" not in (it.get("genre") or "").lower() else 0,
+            ),
+            reverse=True,
+        )
         feed["action"] = action_items[:30]
         feed["scifi"] = scifi_items[:30]
         feed["comedy"] = comedy_items[:30]

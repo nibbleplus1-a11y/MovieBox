@@ -7192,21 +7192,50 @@ function escapeAttr(str) {
     return String(str).replace(/'/g, "\\'").replace(/"/g, '\\"');
 }
 
-// ─── USER REQUEST & BROKEN STREAM REPORT MODAL ────────────────────────────────
+// ─── USER REQUEST, BROKEN STREAM REPORT & FEEDBACK MODAL ──────────────────────
 function setRequestModalKind(kind) {
-    const norm = kind === 'broken_stream' ? 'broken_stream' : 'request';
+    const norm = (kind === 'broken_stream' || kind === 'feedback') ? kind : 'request';
     const inp = document.getElementById('reqKindInput');
     if (inp) inp.value = norm;
     const bReq = document.getElementById('reqKindBtn-request');
     const bBrk = document.getElementById('reqKindBtn-broken_stream');
-    if (bReq && bBrk) {
-        if (norm === 'request') {
-            bReq.style.background = '#0284c7'; bReq.style.color = '#fff';
-            bBrk.style.background = 'rgba(255,255,255,0.05)'; bBrk.style.color = '#cbd5e1';
-        } else {
-            bBrk.style.background = '#dc2626'; bBrk.style.color = '#fff';
-            bReq.style.background = 'rgba(255,255,255,0.05)'; bReq.style.color = '#cbd5e1';
-        }
+    const bFb = document.getElementById('reqKindBtn-feedback');
+    const setBtn = (btn, active, bg) => {
+        if (!btn) return;
+        btn.style.background = active ? bg : 'rgba(255,255,255,0.05)';
+        btn.style.color = active ? '#fff' : '#cbd5e1';
+    };
+    setBtn(bFb, norm === 'feedback', '#e11d48');
+    setBtn(bReq, norm === 'request', '#0284c7');
+    setBtn(bBrk, norm === 'broken_stream', '#dc2626');
+
+    const isFb = norm === 'feedback';
+    const modalTitle = document.getElementById('reqModalTitle');
+    if (modalTitle) {
+        modalTitle.textContent = isFb
+            ? '💬 Send Private Feedback'
+            : (norm === 'broken_stream' ? '⚠️ Report Broken Stream' : '📩 Request Movie / Series');
+    }
+    const apNote = document.getElementById('feedbackApologyNote');
+    if (apNote) apNote.style.display = isFb ? 'block' : 'none';
+    const tGroup = document.getElementById('reqTitleGroup');
+    if (tGroup) tGroup.style.display = isFb ? 'none' : 'block';
+    const tInput = document.getElementById('reqTitleInput');
+    if (tInput) tInput.required = !isFb;
+    const cGroup = document.getElementById('reqCategoryGroup');
+    if (cGroup) cGroup.style.display = isFb ? 'block' : 'none';
+    const mRow = document.getElementById('reqMediaRow');
+    if (mRow) mRow.style.display = isFb ? 'none' : 'grid';
+    const contactGroup = document.getElementById('reqContactGroup');
+    if (contactGroup) contactGroup.style.display = isFb ? 'block' : 'none';
+    const nLabel = document.getElementById('reqNotesLabel');
+    if (nLabel) nLabel.textContent = isFb ? 'Your Feedback *' : 'Details / Issue (Optional)';
+    const nInput = document.getElementById('reqNotesInput');
+    if (nInput) {
+        nInput.required = isFb;
+        nInput.placeholder = isFb
+            ? 'Tell us what was slow, broken, or how we can make MovieVerse better...'
+            : 'e.g. Please add Season 3, or S1 Direct keeps buffering / no audio...';
     }
 }
 
@@ -7214,12 +7243,20 @@ function openRequestReportModal(kind = 'request', prefill = {}) {
     const modal = document.getElementById('requestReportModal');
     if (!modal) return;
     setRequestModalKind(kind);
-    document.getElementById('reqTitleInput').value = prefill.title || '';
-    document.getElementById('reqSubjectIdInput').value = prefill.subject_id || '';
-    document.getElementById('reqServerInput').value = prefill.server || '';
-    document.getElementById('reqSeasonInput').value = prefill.season || '';
-    document.getElementById('reqEpisodeInput').value = prefill.episode || '';
-    document.getElementById('reqNotesInput').value = prefill.notes || '';
+    const titleEl = document.getElementById('reqTitleInput');
+    const subEl = document.getElementById('reqSubjectIdInput');
+    const srvEl = document.getElementById('reqServerInput');
+    const seEl = document.getElementById('reqSeasonInput');
+    const epEl = document.getElementById('reqEpisodeInput');
+    const notesEl = document.getElementById('reqNotesInput');
+    const contactEl = document.getElementById('reqContactInput');
+    if (titleEl) titleEl.value = prefill.title || '';
+    if (subEl) subEl.value = prefill.subject_id || '';
+    if (srvEl) srvEl.value = prefill.server || '';
+    if (seEl) seEl.value = prefill.season || '';
+    if (epEl) epEl.value = prefill.episode || '';
+    if (notesEl) notesEl.value = prefill.notes || '';
+    if (contactEl) contactEl.value = '';
     const mt = document.getElementById('reqMediaTypeInput');
     if (mt && prefill.media_type) mt.value = prefill.media_type;
     modal.style.display = 'flex';
@@ -7248,17 +7285,46 @@ function reportCurrentPlayingStream() {
 async function submitUserRequestForm(e) {
     e.preventDefault();
     const btn = document.getElementById('reqSubmitBtn');
+    const kind = document.getElementById('reqKindInput')?.value || 'request';
+    const notes = (document.getElementById('reqNotesInput')?.value || '').trim();
     const title = (document.getElementById('reqTitleInput')?.value || '').trim();
+
+    if (kind === 'feedback') {
+        if (notes.length < 3) {
+            showToast('Please write a short feedback message first.', 'warning');
+            return;
+        }
+        const category = document.getElementById('reqFeedbackCategory')?.value || 'General Feedback';
+        const contact = (document.getElementById('reqContactInput')?.value || '').trim();
+        if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+        try {
+            const res = await fetch('/api/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category, message: notes, contact, platform: 'web' })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Submission failed');
+            showToast(data.message || 'Thank you for your feedback!', 'success');
+            closeRequestReportModal();
+        } catch (err) {
+            showToast(`Failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Submit'; }
+        }
+        return;
+    }
+
     if (!title) return;
     const payload = {
-        kind: document.getElementById('reqKindInput')?.value || 'request',
+        kind,
         title,
         media_type: document.getElementById('reqMediaTypeInput')?.value || 'Movie',
         season: parseInt(document.getElementById('reqSeasonInput')?.value || '0', 10) || 0,
         episode: parseInt(document.getElementById('reqEpisodeInput')?.value || '0', 10) || 0,
         subject_id: document.getElementById('reqSubjectIdInput')?.value || '',
         server: document.getElementById('reqServerInput')?.value || '',
-        notes: (document.getElementById('reqNotesInput')?.value || '').trim(),
+        notes,
         platform: 'web'
     };
     if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
