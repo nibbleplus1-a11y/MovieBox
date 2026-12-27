@@ -238,6 +238,15 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(subjectId, season, episode) {
+        viewModel.loadStream(
+            subjectId = subjectId,
+            title = title,
+            posterUrl = posterUrl,
+            type = type,
+            season = season,
+            episode = episode,
+            detailPath = detailPath,
+        )
         TvAdManager.resetViewingSessionAdState()
         val adCfg = TvAdManager.getConfig()
         prerollSmartlinkUrl = adCfg.monetag.directLink
@@ -265,15 +274,6 @@ fun PlayerScreen(
             prerollSecondsLeft = adCfg.videoPreroll.durationSeconds.coerceIn(3, 10)
             showPreroll = true
         }
-        viewModel.loadStream(
-            subjectId = subjectId,
-            title = title,
-            posterUrl = posterUrl,
-            type = type,
-            season = season,
-            episode = episode,
-            detailPath = detailPath,
-        )
     }
 
     LaunchedEffect(showPreroll) {

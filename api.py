@@ -570,6 +570,11 @@ import sqlite3
 _SHARED_CACHE_PREFIXES = (
     "streams:",
     "feed:",
+    "details:",
+    "episodes:",
+    "captions:",
+    "ep_thumbs:",
+    "imdb_id:",
     "t2magnet:",
     "t2dubs_v3:",
     "dub_parent_v2:",
@@ -579,6 +584,8 @@ _SHARED_CACHE_PREFIXES = (
     "detail_path:",
     "sibling_ids:",
     "preferred_sibling:",
+    "preferred_sibling_v2:",
+    "native_search_blocked",
 )
 
 class SimpleCache:
@@ -1811,7 +1818,7 @@ class MovieBoxEngine:
 
         main_id = str(subject_id)
         cached_dubs = app_cache.get(f"unified_dubs_v2:{main_id}")
-        if cached_dubs is not None and app_cache.get(f"unified_dubs_done_v2:{main_id}"):
+        if cached_dubs is not None and (not verify_streams or app_cache.get(f"unified_dubs_done_v2:{main_id}")):
             return cached_dubs
 
         if data is None:
@@ -1889,12 +1896,12 @@ class MovieBoxEngine:
             except Exception:
                 return []
 
-        web_sub, web_dubs = None, []
+        web_sub, web_dubs = None, list(data.get("_prefetched_web_dubs") or [])
         all_search_hits: List[Dict[str, Any]] = []
         pool = ThreadPoolExecutor(max_workers=2)
         try:
-            # Always scrape __NUXT_DATA__ when a valid hashed detail_path exists so every dub gets its own detail_path
-            web_fut = pool.submit(_fetch_web_details, d_path) if d_path else None
+            # Reuse prefetched __NUXT_DATA__ dubs when already scraped by get_details()
+            web_fut = pool.submit(_fetch_web_details, d_path) if (d_path and not web_dubs) else None
             search_futs = [pool.submit(_run_sibling_search, sq, 1) for sq in search_queries]
             if web_fut:
                 try:
@@ -2236,17 +2243,71 @@ class MovieBoxEngine:
         if cached is not None and cached.get("title"):
             return cached
 
-        url = f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}"
-        data = self.api_request("GET", url).get("data", {})
-        detail_url_str = data.get("detailUrl", "")
-        detail_path = detail_url_str.split("/")[-1] if "/" in detail_url_str else detail_url_str
+        # Resolve known valid hashed detail_path upfront so native mobile API + H5 web details run concurrently
+        # instead of wasting 8-10s sequentially when native hosts 406/timeout on Oracle Cloud IPs.
+        hint_dpath = app_cache.get(f"detail_path:{subject_id}")
+        if not _is_valid_mb_slug(hint_dpath):
+            card = app_cache.get(f"card:{subject_id}")
+            hint_dpath = (card.get("detail_path") if card else None)
+            if not _is_valid_mb_slug(hint_dpath):
+                hint_dpath = None
 
-        # Fallback to web scraping if native mobile API returned 406 or empty data on datacenter VPS IP
+        url = f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}"
+        data: Dict[str, Any] = {}
+        detail_path: Optional[str] = None
+        prefetched_web_dubs: List[Dict[str, Any]] = []
+
+        def _fetch_native_det():
+            if app_cache.get("native_search_blocked") and hint_dpath:
+                return {}
+            try:
+                resp = self.api_request("GET", url, timeout_s=2, _deadline=time.monotonic() + 4.0)
+                if resp.get("code") in (403, 406):
+                    app_cache.set("native_search_blocked", True, ttl=300)
+                    return {}
+                return resp.get("data", {}) or {}
+            except Exception:
+                return {}
+
+        if hint_dpath:
+            # Concurrently query native API and H5 __NUXT_DATA__ so valid hashed slugs resolve in ~1s
+            det_pool = ThreadPoolExecutor(max_workers=2)
+            try:
+                f_nat = det_pool.submit(_fetch_native_det)
+                f_web = det_pool.submit(_fetch_web_details, hint_dpath)
+                try:
+                    w_sub, w_dubs = f_web.result(timeout=4.5)
+                except Exception:
+                    w_sub, w_dubs = None, []
+                try:
+                    n_sub = f_nat.result(timeout=2.5 if (w_sub and w_sub.get("title")) else 4.5)
+                except Exception:
+                    n_sub = {}
+            finally:
+                det_pool.shutdown(wait=False, cancel_futures=True)
+            if w_sub and w_sub.get("title"):
+                prefetched_web_dubs = w_dubs or []
+                data = {**w_sub, **(n_sub or {})} if n_sub else w_sub
+                detail_path = hint_dpath
+            elif n_sub and n_sub.get("title"):
+                data = n_sub
+        else:
+            data = _fetch_native_det()
+
+        detail_url_str = data.get("detailUrl", "")
+        if not detail_path and detail_url_str:
+            cand_url_slug = detail_url_str.split("/")[-1] if "/" in detail_url_str else detail_url_str
+            if _is_valid_mb_slug(cand_url_slug):
+                detail_path = cand_url_slug
+
+        # Fallback to H5 web search/scraping if native mobile API returned 406 or empty data
         if not data or not data.get("title"):
             d_path = detail_path or _extract_detail_path(data) or app_cache.get(f"detail_path:{subject_id}")
+            if not _is_valid_mb_slug(d_path):
+                d_path = None
             if not d_path:
                 card = app_cache.get(f"card:{subject_id}")
-                if card and card.get("detail_path"):
+                if card and _is_valid_mb_slug(card.get("detail_path")):
                     d_path = card["detail_path"]
             if not d_path and subject_id:
                 try:
@@ -2258,11 +2319,16 @@ class MovieBoxEngine:
                             break
                 except Exception:
                     pass
-            if d_path:
-                web_sub, _ = _fetch_web_details(d_path)
+            if _is_valid_mb_slug(d_path):
+                web_sub, web_dubs_fb = _fetch_web_details(d_path)
                 if web_sub:
                     data = web_sub
                     detail_path = d_path
+                    if web_dubs_fb and not prefetched_web_dubs:
+                        prefetched_web_dubs = web_dubs_fb
+
+        if prefetched_web_dubs and not data.get("_prefetched_web_dubs"):
+            data = {**data, "_prefetched_web_dubs": prefetched_web_dubs}
 
         # Discover all available audio dubs and episodes concurrently (for series)
         ep_main_id = str(data.get("subjectId") or subject_id or "")
@@ -2285,6 +2351,7 @@ class MovieBoxEngine:
                 pool.shutdown(wait=False, cancel_futures=True)
         else:
             dubs = self.discover_all_audio_versions(subject_id, data=data, detail_path=detail_path, verify_streams=False)
+        data.pop("_prefetched_web_dubs", None)
         data["dubs"] = dubs
 
         if detail_path and not _is_valid_mb_slug(detail_path):
@@ -2386,15 +2453,19 @@ class MovieBoxEngine:
         if res.get("title"):
             app_cache.set(cache_key, res, ttl=1800)
             if dubs:
-                app_cache.set(f"unified_dubs_v2:{main_id}", dubs, ttl=7200)
+                dub_batch: Dict[str, Any] = {f"unified_dubs_v2:{main_id}": dubs}
+                parent_batch: Dict[str, str] = {}
                 if original_subject_id and original_subject_id != main_id:
-                    app_cache.set(f"unified_dubs_v2:{original_subject_id}", dubs, ttl=7200)
+                    dub_batch[f"unified_dubs_v2:{original_subject_id}"] = dubs
                 for d in dubs:
                     dsid = str(d.get("subject_id") or "")
                     if dsid:
-                        app_cache.set(f"unified_dubs_v2:{dsid}", dubs, ttl=7200)
+                        dub_batch[f"unified_dubs_v2:{dsid}"] = dubs
                         if dsid != original_subject_id:
-                            app_cache.set(f"dub_parent_v2:{dsid}", original_subject_id, ttl=7200)
+                            parent_batch[f"dub_parent_v2:{dsid}"] = original_subject_id
+                app_cache.set_many(dub_batch, ttl=7200)
+                if parent_batch:
+                    app_cache.set_many(parent_batch, ttl=7200)
         return res
 
     def get_episodes(self, subject_id: str) -> List[Dict[str, Any]]:
@@ -4247,7 +4318,7 @@ def _enrich_seasons_with_thumbs(season_list: List[Dict[str, Any]], title: Option
         thumb_map = app_cache.get(thumb_cache_key)
         if thumb_map is None:
             thumb_map = {}
-            cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+            cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5)
             if cr.status_code == 200:
                 for v in (cr.json().get("meta", {}).get("videos") or []):
                     se_n = int(v.get("season") or 0)

@@ -13,12 +13,12 @@ import com.cinematv.app.data.model.SeasonInfo
 import com.cinematv.app.data.model.StreamOption
 import com.cinematv.app.data.model.SubtitleOption
 import com.cinematv.app.data.remote.CinemaApiService
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +40,8 @@ class CinemaRepository(
     private var cachedFeed: FeedResponseDto? = null
     private var cachedFeedAt: Long = 0L
     private val cachedDubs = java.util.concurrent.ConcurrentHashMap<String, List<DubTrack>>()
+    private data class CachedDetailEntry(val pair: Pair<CinemaDetail, List<CinemaItem>>, val cachedAtMs: Long)
+    private val cachedDetails = java.util.concurrent.ConcurrentHashMap<String, CachedDetailEntry>()
 
     val watchlistFlow: Flow<List<CinemaItem>> = prefs.watchlistFlow
     val continueWatchingFlow: Flow<List<CinemaItem>> = prefs.continueWatchingFlow
@@ -215,6 +217,12 @@ class CinemaRepository(
     }
 
     suspend fun getDetail(subjectId: String): Pair<CinemaDetail, List<CinemaItem>> = coroutineScope {
+        val now = System.currentTimeMillis()
+        val mem = cachedDetails[subjectId]
+        if (mem != null && (now - mem.cachedAtMs) < 5 * 60 * 1000L) {
+            return@coroutineScope mem.pair
+        }
+
         val det = api.getDetail(subjectId)
         val seasonsRaw = if (det.seasons.isNotEmpty()) {
             det.seasons
@@ -283,7 +291,22 @@ class CinemaRepository(
             .take(10)
             .mapNotNull { it.toDomain() }
 
-        detail to similar
+        val pair = detail to similar
+        if (cachedDetails.size > 64) {
+            cachedDetails.clear()
+        }
+        cachedDetails[subjectId] = CachedDetailEntry(pair, System.currentTimeMillis())
+
+        // Pre-warm /api/stream in background so Watch Now starts immediately (matching Mobile)
+        if (!subjectId.startsWith("sport_")) {
+            val warmSe = if (detail.isSeries) (seasons.firstOrNull()?.season ?: 1) else 0
+            val warmEp = if (detail.isSeries) (seasons.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 1) else 0
+            persistScope.launch {
+                runCatching { api.getStreams(subjectId, warmSe, warmEp, detail.detailPath?.takeIf { isValidMbSlug(it) }) }
+            }
+        }
+
+        pair
     }
 
     suspend fun getSportsChannels(): List<com.cinematv.app.data.model.SportChannelDto> {
@@ -321,17 +344,6 @@ class CinemaRepository(
         }
 
         val validDetailPath = detailPath?.takeIf { isValidMbSlug(it) }
-        val streamDef = async {
-            withTimeoutOrNull(60_000L) {
-                runCatching { api.getStreams(subjectId, season, episode, validDetailPath) }.getOrNull()
-            }
-        }
-        val directDef = async {
-            delay(1_200L)
-            fetchDirectWebStreamsFallback(subjectId, season, episode, validDetailPath)
-        }
-        val capDef = async { runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull() }
-
         fun mapStreams(resp: com.cinematv.app.data.model.StreamResponseDto?): List<StreamOption> {
             return resp?.streams.orEmpty().mapNotNull { s ->
                 val u = s.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -354,27 +366,52 @@ class CinemaRepository(
             }
         }
 
-        // Wait up to 3.5s for backend first (returns streams + dubs + captions when fast/cached).
-        // If backend is still resolving >3.5s and direct h5 fallback succeeded, return immediately!
-        var stResp = withTimeoutOrNull(3_500L) { streamDef.await() }
-        var streams = mapStreams(stResp)
-        if (streams.isNotEmpty()) {
-            directDef.cancel()
-        } else {
-            val directStreams = withTimeoutOrNull(9_000L) { directDef.await() }.orEmpty()
-            if (directStreams.isNotEmpty()) {
-                streams = directStreams
-                streamDef.cancel()
-            } else {
-                stResp = streamDef.await()
-                streams = mapStreams(stResp)
+        val firstWinner = CompletableDeferred<Pair<com.cinematv.app.data.model.StreamResponseDto?, List<StreamOption>>>()
+        val finishedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val stRespRef = java.util.concurrent.atomic.AtomicReference<com.cinematv.app.data.model.StreamResponseDto?>(null)
+
+        val streamJob = async {
+            val resp = withTimeoutOrNull(60_000L) {
+                runCatching { api.getStreams(subjectId, season, episode, validDetailPath) }.getOrNull()
+            }
+            if (resp != null) stRespRef.set(resp)
+            val mapped = mapStreams(resp)
+            val doneNow = finishedCount.incrementAndGet()
+            if (mapped.isNotEmpty() || doneNow >= 2) {
+                firstWinner.complete(resp to mapped)
+            }
+            resp
+        }
+        val directJob = async {
+            val direct = withTimeoutOrNull(9_000L) {
+                fetchDirectWebStreamsFallback(subjectId, season, episode, validDetailPath)
+            }.orEmpty()
+            val doneNow = finishedCount.incrementAndGet()
+            if (direct.isNotEmpty() || doneNow >= 2) {
+                firstWinner.complete(stRespRef.get() to direct)
+            }
+            direct
+        }
+        val capDef = async {
+            withTimeoutOrNull(6_000L) {
+                runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull()
             }
         }
 
-        var rawCaptions = capDef.await()?.captions.orEmpty()
+        // Race backend and direct CDN from 0ms — play whichever resolves playable streams first (matching Mobile)
+        val (winnerResp, streams) = firstWinner.await()
+        val stResp = winnerResp ?: stRespRef.get()
+        if (streams.isNotEmpty()) {
+            streamJob.cancel()
+            directJob.cancel()
+        }
+
+        var rawCaptions = withTimeoutOrNull(1_500L) { capDef.await()?.captions }.orEmpty()
         val resolvedSid = stResp?.resolvedSubjectId
         if (rawCaptions.isEmpty() && !resolvedSid.isNullOrBlank() && resolvedSid != subjectId) {
-            rawCaptions = runCatching { api.getCaptions(resolvedSid, season, episode).captions }.getOrDefault(emptyList())
+            rawCaptions = withTimeoutOrNull(1_500L) {
+                runCatching { api.getCaptions(resolvedSid, season, episode).captions }.getOrDefault(emptyList())
+            }.orEmpty()
         }
 
         val subs = rawCaptions.mapNotNull { c ->
