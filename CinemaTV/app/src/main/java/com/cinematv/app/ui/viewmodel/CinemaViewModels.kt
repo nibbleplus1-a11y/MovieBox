@@ -262,6 +262,8 @@ data class PlayerUiState(
 class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+    private val failedDirectUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private var prewarmedNextKey: String? = null
 
     fun loadStream(
         subjectId: String,
@@ -272,6 +274,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         episode: Int,
         detailPath: String?
     ) {
+        failedDirectUrls.clear()
+        prewarmedNextKey = null
         viewModelScope.launch {
             _uiState.value = PlayerUiState(
                 loading = true,
@@ -285,7 +289,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
             try {
                 var bundle: PlaybackBundle = repository.getPlayback(subjectId, season, episode, detailPath)
                 if (bundle.streams.isEmpty()) {
-                    kotlinx.coroutines.delay(600L)
+                    kotlinx.coroutines.delay(350L)
                     bundle = repository.getPlayback(subjectId, season, episode, detailPath)
                 }
                 val best = pickBestStream(bundle.streams)
@@ -344,6 +348,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
 
     fun selectDub(dub: DubTrack, season: Int, episode: Int) {
         if (dub.subjectId == _uiState.value.activeDubId) return
+        failedDirectUrls.clear()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, error = null)
             try {
@@ -390,10 +395,31 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         }
     }
 
+    fun prewarmNextEpisode(subjectId: String) {
+        val cur = _uiState.value
+        val nx = cur.nextEpisode ?: return
+        val key = "$subjectId:${nx.season}:${nx.episode}"
+        if (prewarmedNextKey == key) return
+        prewarmedNextKey = key
+        repository.prewarmPlayback(subjectId, nx.season, nx.episode, cur.detailPath)
+    }
+
     fun switchToProxyFallback(): Boolean {
         val cur = _uiState.value
         val active = cur.activeStream ?: return false
-        if (!cur.useProxy && !active.url.contains("/api/torrent/stream/") && !active.url.contains("/api/sports/")) {
+        if (!cur.useProxy) {
+            failedDirectUrls.add(active.url)
+        }
+        // Try another direct lower-bitrate / alternate direct stream BEFORE touching slower VPS proxy
+        val nextDirect = cur.streams.firstOrNull {
+            it.url != active.url && it.url !in failedDirectUrls
+        }
+        if (nextDirect != null) {
+            _uiState.value = cur.copy(activeStream = nextDirect, useProxy = false)
+            return true
+        }
+        val canProxy = !active.url.contains("/api/torrent/stream/") && !active.url.contains("/api/sports/")
+        if (!cur.useProxy && canProxy) {
             _uiState.value = cur.copy(useProxy = true)
             return true
         }
@@ -452,12 +478,14 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         val isH264 = { s: StreamOption ->
             s.codec.contains("h264", ignoreCase = true) || s.codec.contains("avc", ignoreCase = true)
         }
-        val fitsBudget = { s: StreamOption -> s.sizeMb <= 0.0 || s.sizeMb <= 1500.0 }
-        return streams.firstOrNull { it.quality == "1080p" && isH264(it) && fitsBudget(it) }
-            ?: streams.firstOrNull { it.quality == "720p" && isH264(it) && fitsBudget(it) }
-            ?: streams.firstOrNull { it.quality == "480p" && isH264(it) && fitsBudget(it) }
-            ?: streams.firstOrNull { it.quality == "1080p" }
+        val fitsFastBudget = { s: StreamOption -> s.sizeMb <= 0.0 || s.sizeMb <= 1250.0 }
+        val fitsMedBudget = { s: StreamOption -> s.sizeMb <= 0.0 || s.sizeMb <= 1800.0 }
+        return streams.firstOrNull { it.quality == "1080p" && isH264(it) && fitsFastBudget(it) }
+            ?: streams.firstOrNull { it.quality == "720p" && isH264(it) && fitsFastBudget(it) }
+            ?: streams.firstOrNull { it.quality == "1080p" && isH264(it) && fitsMedBudget(it) }
             ?: streams.firstOrNull { it.quality == "720p" && isH264(it) }
+            ?: streams.firstOrNull { it.quality == "480p" && isH264(it) }
+            ?: streams.firstOrNull { it.quality == "1080p" }
             ?: streams.firstOrNull { it.quality == "720p" }
             ?: streams.firstOrNull()
     }

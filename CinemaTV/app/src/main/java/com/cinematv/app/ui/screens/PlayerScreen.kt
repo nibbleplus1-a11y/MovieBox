@@ -121,9 +121,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -283,22 +281,12 @@ fun PlayerScreen(
                 delay(1000L)
                 prerollSecondsLeft--
             }
-            delay(1500L)
             showPreroll = false
         }
     }
 
-    val okHttpClient = remember {
-        OkHttpClient.Builder()
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-    }
-
     val dataSourceFactory = remember(context) {
-        OkHttpDataSource.Factory(okHttpClient).setDefaultRequestProperties(
+        OkHttpDataSource.Factory(CinemaApiService.sharedHttpClient).setDefaultRequestProperties(
             mapOf(
                 "Referer" to "https://sflix.film/",
                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -313,11 +301,13 @@ fun PlayerScreen(
             .build()
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                45_000, // maxBufferMs
-                2_000,  // bufferForPlaybackMs (fast live startup)
-                4_000,  // bufferForPlaybackAfterRebufferMs
+                30_000, // minBufferMs: maintain 30s cushion during playback
+                75_000, // maxBufferMs: read ahead aggressively up to 75s
+                750,    // bufferForPlaybackMs: start video frames fast (<1s)
+                2_000,  // bufferForPlaybackAfterRebufferMs: recover fast from dips
             )
+            .setBackBuffer(15_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
@@ -545,10 +535,11 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-failover live sports if buffering stalls for >12s on a dead/slow feed
-    LaunchedEffect(isBuffering, activeStream?.url, state.loading) {
-        if (subjectId.startsWith("sport_") && isBuffering && !state.loading && activeStream != null) {
-            delay(12_000L)
+    // Auto-failover or step down bitrate if buffering stalls (>9s VOD, >11s Live)
+    LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.loading) {
+        if (isBuffering && !state.loading && activeStream != null) {
+            val stallBudgetMs = if (subjectId.startsWith("sport_")) 11_000L else 9_000L
+            delay(stallBudgetMs)
             if (isBuffering && !state.loading) {
                 viewModel.switchToProxyFallback()
             }
@@ -565,7 +556,7 @@ fun PlayerScreen(
             )
         )
         val targetUrl = if (state.useProxy) {
-            CinemaApiService.buildProxyStreamUrl(activeStream.url)
+            CinemaApiService.buildProxyStreamUrl(activeStream.url, streamRef)
         } else {
             activeStream.url
         }
@@ -574,6 +565,7 @@ fun PlayerScreen(
         val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
         val subConfigs = state.subtitles
             .filter { it.url.isNotBlank() }
+            .distinctBy { it.url }
             .map { sub ->
                 MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                     .setId(sub.id)
@@ -632,6 +624,9 @@ fun PlayerScreen(
             tick++
             if (tick % 6 == 0 && exoPlayer.isPlaying && currentPositionMs >= 1_000L) {
                 viewModel.saveProgress(subjectId, currentPositionMs, durationMs)
+                if (durationMs > 60_000L && currentPositionMs >= (durationMs * 0.78).toLong()) {
+                    viewModel.prewarmNextEpisode(subjectId)
+                }
             }
             delay(500L)
         }

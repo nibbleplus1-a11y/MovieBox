@@ -1,8 +1,8 @@
 {
-  "version": "1.5.0",
-  "version_code": 27,
+  "version": "1.5.1",
+  "version_code": 28,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "🙏 We're Truly Sorry & Striving to Make TV Streaming Better!\nWe sincerely apologize for all the recent loading delays and stream errors you faced on Android TV. Thank you for your patience while we continuously improve MovieVerse.\n\nWhat's New in CinemaTV v1.5.0:\n• ⚡ Much Faster Loading & Startup — Parallel direct CDN stream racing, in-memory detail cache & instant poster caching\n• 🎙️ Better Audio & Playback — Fixed \"No direct stream available\" errors, preview-clip filtering & clean dub switching\n• 💬 Send Feedback on TV — Added a Feedback option in the top bar so you can report issues or share ideas directly with us!",
+  "changelog": "⚡ CinemaTV v1.5.1 — Instant Stream Start & Smooth Buffering Fix:\n• 🚀 Faster Stream Resolving — True parallel CDN racing, IPv4-first DNS, pooled sockets & 0ms Watch Now pre-warm cache\n• 🎬 Smooth Buffering & Fast Startup — Tuned ExoPlayer buffers (0.75s startup, 75s read-ahead), deduplicated subtitle loading & automatic quality downshift on slow networks\n• 💬 Keeps all v1.5.0 improvements including Feedback in the top bar!",
   "force_update": true
 }

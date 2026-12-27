@@ -25,11 +25,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 class CinemaRepository(
     private val api: CinemaApiService,
@@ -42,6 +40,8 @@ class CinemaRepository(
     private val cachedDubs = java.util.concurrent.ConcurrentHashMap<String, List<DubTrack>>()
     private data class CachedDetailEntry(val pair: Pair<CinemaDetail, List<CinemaItem>>, val cachedAtMs: Long)
     private val cachedDetails = java.util.concurrent.ConcurrentHashMap<String, CachedDetailEntry>()
+    private data class CachedPlaybackEntry(val bundle: PlaybackBundle, val cachedAtMs: Long)
+    private val cachedPlayback = java.util.concurrent.ConcurrentHashMap<String, CachedPlaybackEntry>()
 
     val watchlistFlow: Flow<List<CinemaItem>> = prefs.watchlistFlow
     val continueWatchingFlow: Flow<List<CinemaItem>> = prefs.continueWatchingFlow
@@ -149,7 +149,7 @@ class CinemaRepository(
         category: String,
         message: String,
         contact: String = "",
-        appVersion: String = "1.5.0",
+        appVersion: String = "1.5.1",
     ): Pair<Boolean, String> {
         val cleanMessage = message.trim()
         if (cleanMessage.isEmpty()) {
@@ -324,16 +324,26 @@ class CinemaRepository(
         }
         cachedDetails[subjectId] = CachedDetailEntry(pair, System.currentTimeMillis())
 
-        // Pre-warm /api/stream in background so Watch Now starts immediately (matching Mobile)
+        // Pre-warm full PlaybackBundle in background so Watch Now starts in 0ms
         if (!subjectId.startsWith("sport_")) {
             val warmSe = if (detail.isSeries) (seasons.firstOrNull()?.season ?: 1) else 0
             val warmEp = if (detail.isSeries) (seasons.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 1) else 0
-            persistScope.launch {
-                runCatching { api.getStreams(subjectId, warmSe, warmEp, detail.detailPath?.takeIf { isValidMbSlug(it) }) }
-            }
+            prewarmPlayback(subjectId, warmSe, warmEp, detail.detailPath)
         }
 
         pair
+    }
+
+    fun prewarmPlayback(subjectId: String, season: Int = 0, episode: Int = 0, detailPath: String? = null) {
+        if (subjectId.isBlank() || subjectId.startsWith("sport_")) return
+        val key = "$subjectId:$season:$episode"
+        val existing = cachedPlayback[key]
+        if (existing != null && (System.currentTimeMillis() - existing.cachedAtMs) < 5 * 60 * 1000L) {
+            return
+        }
+        persistScope.launch {
+            runCatching { getPlayback(subjectId, season, episode, detailPath) }
+        }
     }
 
     suspend fun getSportsChannels(): List<com.cinematv.app.data.model.SportChannelDto> {
@@ -370,6 +380,13 @@ class CinemaRepository(
             )
         }
 
+        val cacheKey = "$subjectId:$season:$episode"
+        val memPlayback = cachedPlayback[cacheKey]
+        if (memPlayback != null && (System.currentTimeMillis() - memPlayback.cachedAtMs) < 5 * 60 * 1000L && memPlayback.bundle.streams.isNotEmpty()) {
+            return@coroutineScope memPlayback.bundle
+        }
+
+        val resolveStartMs = System.currentTimeMillis()
         val validDetailPath = detailPath?.takeIf { isValidMbSlug(it) }
         fun mapStreams(resp: com.cinematv.app.data.model.StreamResponseDto?): List<StreamOption> {
             return resp?.streams.orEmpty().mapNotNull { s ->
@@ -398,7 +415,7 @@ class CinemaRepository(
         val stRespRef = java.util.concurrent.atomic.AtomicReference<com.cinematv.app.data.model.StreamResponseDto?>(null)
 
         val streamJob = async {
-            val resp = withTimeoutOrNull(60_000L) {
+            val resp = withTimeoutOrNull(45_000L) {
                 runCatching { api.getStreams(subjectId, season, episode, validDetailPath) }.getOrNull()
             }
             if (resp != null) stRespRef.set(resp)
@@ -410,7 +427,7 @@ class CinemaRepository(
             resp
         }
         val directJob = async {
-            val direct = withTimeoutOrNull(9_000L) {
+            val direct = withTimeoutOrNull(7_000L) {
                 fetchDirectWebStreamsFallback(subjectId, season, episode, validDetailPath)
             }.orEmpty()
             val doneNow = finishedCount.incrementAndGet()
@@ -420,7 +437,7 @@ class CinemaRepository(
             direct
         }
         val capDef = async {
-            withTimeoutOrNull(6_000L) {
+            withTimeoutOrNull(3_000L) {
                 runCatching { api.getCaptions(subjectId, season, episode) }.getOrNull()
             }
         }
@@ -433,10 +450,12 @@ class CinemaRepository(
             directJob.cancel()
         }
 
-        var rawCaptions = withTimeoutOrNull(1_500L) { capDef.await()?.captions }.orEmpty()
+        val elapsedMs = (System.currentTimeMillis() - resolveStartMs).coerceAtLeast(0L)
+        val capWaitBudget = (750L - elapsedMs).coerceIn(120L, 450L)
+        var rawCaptions = withTimeoutOrNull(capWaitBudget) { capDef.await()?.captions }.orEmpty()
         val resolvedSid = stResp?.resolvedSubjectId
         if (rawCaptions.isEmpty() && !resolvedSid.isNullOrBlank() && resolvedSid != subjectId) {
-            rawCaptions = withTimeoutOrNull(1_500L) {
+            rawCaptions = withTimeoutOrNull(450L) {
                 runCatching { api.getCaptions(resolvedSid, season, episode).captions }.getOrDefault(emptyList())
             }.orEmpty()
         }
@@ -461,13 +480,20 @@ class CinemaRepository(
             cachedDubs[subjectId] = dubs
         }
 
-        PlaybackBundle(
+        val bundle = PlaybackBundle(
             title = stResp?.title ?: "Now Playing",
             streams = streams,
             subtitles = subs,
             resolvedLanguage = stResp?.resolvedLanguage,
             dubs = dubs
         )
+        if (streams.isNotEmpty()) {
+            if (cachedPlayback.size > 48) {
+                cachedPlayback.clear()
+            }
+            cachedPlayback[cacheKey] = CachedPlaybackEntry(bundle, System.currentTimeMillis())
+        }
+        bundle
     }
 
     private fun isValidMbSlug(slug: String?): Boolean {
@@ -486,68 +512,77 @@ class CinemaRepository(
     ): List<StreamOption> = coroutineScope {
         var dp = detailPath?.takeIf { isValidMbSlug(it) }
         if (dp == null) {
-            dp = withContext(Dispatchers.IO) {
-                runCatching { api.getDetail(subjectId).detailPath }.getOrNull()
-            }?.takeIf { isValidMbSlug(it) }
+            dp = cachedDetails[subjectId]?.pair?.first?.detailPath?.takeIf { isValidMbSlug(it) }
+                ?: withContext(Dispatchers.IO) {
+                    runCatching { api.getDetail(subjectId).detailPath }.getOrNull()
+                }?.takeIf { isValidMbSlug(it) }
         }
         if (dp == null) return@coroutineScope emptyList()
-        val client = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .build()
+
+        val client = CinemaApiService.directProbeClient
         val endpoints = listOf(
-            "https://h5-api.aoneroom.com" to "https://h5-api.aoneroom.com/wefeed-h5api-bff/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}&streamSignType=1&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1",
             "https://h5.aoneroom.com" to "https://h5.aoneroom.com/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}",
             "https://movie-box.co" to "https://movie-box.co/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}",
-            "https://movieboxonline.net" to "https://movieboxonline.net/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}"
+            "https://movieboxhd.net" to "https://movieboxhd.net/wefeed-h5-bff/web/subject/play?subjectId=${URLEncoder.encode(subjectId, "UTF-8")}&se=$season&ep=$episode&detailPath=${URLEncoder.encode(dp, "UTF-8")}",
         )
-        val attempts = endpoints.map { (dom, url) ->
+        // True concurrent race: resolve on whichever mirror returns playable non-promo MP4s first
+        val firstDirect = CompletableDeferred<List<StreamOption>>()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(endpoints.size)
+        val jobs = endpoints.map { (dom, url) ->
             async(Dispatchers.IO) {
-                runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json")
-                    .header("X-Client-Info", "{\"timezone\":\"Asia/Calcutta\"}")
-                    .header("X-Request-Lang", "en")
-                    .header("X-Source", if (dom.contains("h5-api.")) "moviebox" else "")
-                    .header("Referer", "$dom/movies/$dp?id=$subjectId")
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching emptyList<StreamOption>()
-                    val body = resp.body?.string().orEmpty()
-                    val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
-                    val arr = data.optJSONArray("streams") ?: return@runCatching emptyList()
-                    val list = mutableListOf<StreamOption>()
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val u = obj.optString("url")
-                        if (u.isBlank() ||
-                            u.contains("80da52722ee7de7a4303290af6783424") ||
-                            u.contains("b164fbfb4347792950bdfbfb563d39d9") ||
-                            u.contains("/other/") ||
-                            u.contains("movieboxdownload")
-                        ) continue
-                        val dur = obj.optInt("duration", 0)
-                        val sizeBytes = obj.optDouble("size", 0.0)
-                        if ((dur in 1..45) || (sizeBytes > 0.0 && sizeBytes <= 3.0 * 1024.0 * 1024.0)) continue
-                        val res = obj.optString("resolutions", "1080")
-                        val q = listOf("2160", "1440", "1080", "720", "480", "360").firstOrNull { res.contains(it) } ?: "1080"
-                        list += StreamOption(
-                            url = u,
-                            quality = "${q}p",
-                            format = obj.optString("format", "MP4"),
-                            sizeMb = obj.optDouble("size", 0.0) / (1024.0 * 1024.0),
-                            codec = obj.optString("codecName", "h264"),
-                            referer = "https://sflix.film/"
-                        )
+                val found = runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("Accept", "application/json")
+                        .header("X-Client-Info", "{\"timezone\":\"Asia/Calcutta\"}")
+                        .header("X-Request-Lang", "en")
+                        .header("X-Source", "")
+                        .header("Referer", "$dom/movies/$dp?id=$subjectId")
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList<StreamOption>()
+                        val body = resp.body?.string().orEmpty()
+                        val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
+                        val arr = data.optJSONArray("streams") ?: return@runCatching emptyList()
+                        val safeReferer = if (dom.contains("aoneroom.com") || dom.contains("movie-box.co")) "https://sflix.film/" else "$dom/"
+                        val list = mutableListOf<StreamOption>()
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val u = obj.optString("url")
+                            if (u.isBlank() ||
+                                u.contains("80da52722ee7de7a4303290af6783424") ||
+                                u.contains("b164fbfb4347792950bdfbfb563d39d9") ||
+                                u.contains("/other/") ||
+                                u.contains("movieboxdownload")
+                            ) continue
+                            val dur = obj.optInt("duration", 0)
+                            val sizeBytes = obj.optDouble("size", 0.0)
+                            if ((dur in 1..45) || (sizeBytes > 0.0 && sizeBytes <= 3.0 * 1024.0 * 1024.0)) continue
+                            val res = obj.optString("resolutions", "1080")
+                            val q = listOf("2160", "1440", "1080", "720", "480", "360").firstOrNull { res.contains(it) } ?: "1080"
+                            list += StreamOption(
+                                url = u,
+                                quality = "${q}p",
+                                format = obj.optString("format", "MP4"),
+                                sizeMb = sizeBytes / (1024.0 * 1024.0),
+                                codec = obj.optString("codecName", "h264"),
+                                referer = safeReferer
+                            )
+                        }
+                        list
                     }
-                    list
-                }
                 }.getOrDefault(emptyList())
+
+                val left = remaining.decrementAndGet()
+                if (found.isNotEmpty() || left <= 0) {
+                    firstDirect.complete(found)
+                }
             }
         }
-        attempts.map { it.await() }.firstOrNull { it.isNotEmpty() } ?: emptyList()
+        val winner = firstDirect.await()
+        jobs.forEach { it.cancel() }
+        winner
     }
 
     private fun shelf(id: String, title: String, cards: List<CardDto>): CinemaShelf? {

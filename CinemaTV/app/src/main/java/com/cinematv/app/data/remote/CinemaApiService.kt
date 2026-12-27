@@ -10,6 +10,8 @@ import com.cinematv.app.data.model.SearchResponseDto
 import com.cinematv.app.data.model.SportChannelsResponseDto
 import com.cinematv.app.data.model.SportResolveResponseDto
 import com.cinematv.app.data.model.StreamResponseDto
+import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -18,6 +20,8 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -73,9 +77,39 @@ interface CinemaApiService {
     companion object {
         const val BASE_URL = "https://movieverse.click/"
 
+        private val ipv4PreferredDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val all = Dns.SYSTEM.lookup(hostname)
+                val v4 = all.filterIsInstance<Inet4Address>()
+                if (v4.isEmpty()) return all
+                val v6 = all.filterNot { it is Inet4Address }
+                return v4 + v6
+            }
+        }
+
+        val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .dns(ipv4PreferredDns)
+                .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+                .retryOnConnectionFailure(true)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+
+        val directProbeClient: OkHttpClient by lazy {
+            sharedHttpClient.newBuilder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(7, TimeUnit.SECONDS)
+                .build()
+        }
+
         fun create(): CinemaApiService {
-            val client = OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
+            val client = sharedHttpClient.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(65, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
                 .build()

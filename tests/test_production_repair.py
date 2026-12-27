@@ -521,7 +521,7 @@ def test_y_feedback_and_comedy_safety():
         assert "vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg" in search_tsx
         assert "lockPoster: true" in search_tsx
         assert '"1.7.0"' in open(os.path.join(repo_root, "cinescope/app.json"), encoding="utf-8").read()
-        assert 'versionName = "1.5.0"' in open(os.path.join(repo_root, "CinemaTV/app/build.gradle.kts"), encoding="utf-8").read()
+        assert 'versionName = "1.5.1"' in open(os.path.join(repo_root, "CinemaTV/app/build.gradle.kts"), encoding="utf-8").read()
         print("PASS Test Y: Feedback endpoint, private email dispatch, comedy family-friendly filter, and leak checks verified!")
     finally:
         api.FEEDBACK_EMAIL_CONFIG_FILE = orig_cfg

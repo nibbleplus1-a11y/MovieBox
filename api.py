@@ -339,7 +339,8 @@ def download_tv_apk(request: Request):
 
 @app.get("/api/app/version")
 @app.head("/api/app/version")
-async def get_app_version():
+async def get_app_version(response: Response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     manifest = _read_version_manifest(LIVE_APP_VERSION_FILE, APP_VERSION_FILE)
     if manifest is not None:
         return manifest
@@ -355,7 +356,8 @@ async def get_app_version():
 
 @app.get("/api/tv/version")
 @app.head("/api/tv/version")
-async def get_tv_version():
+async def get_tv_version(response: Response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     manifest = _read_version_manifest(LIVE_TV_VERSION_FILE, TV_VERSION_FILE)
     if manifest is not None:
         return manifest
@@ -2819,7 +2821,7 @@ class MovieBoxEngine:
         def _fetch_native():
             try:
                 native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={subject_id}&se={season}&ep={episode}"
-                return self.api_request("GET", native_url, timeout_s=6).get("data", {})
+                return self.api_request("GET", native_url, timeout_s=4).get("data", {})
             except Exception:
                 return {}
 
@@ -2879,23 +2881,48 @@ class MovieBoxEngine:
                 pass
             return web_streams
 
-        # Query Mobile Native CDN and Web CDNs concurrently for maximum speed and 100% coverage
+        # Query Mobile Native CDN and Web CDNs concurrently — don't stall on the slower one once streams arrive
         native_data = {}
         web_results = []
         cached_or_arg_dp = detail_path or app_cache.get(f"detail_path:{subject_id}") or ""
         d_path = cached_or_arg_dp if _is_valid_mb_slug(cached_or_arg_dp) else ""
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        pool = ThreadPoolExecutor(max_workers=3)
+        try:
             fut_native = pool.submit(_fetch_native)
             fut_web = pool.submit(_fetch_web, d_path)
-            try:
-                native_data = fut_native.result()
-            except Exception:
-                native_data = {}
-            try:
-                web_results = fut_web.result()
-            except Exception:
-                web_results = []
+            pending = {fut_native: "native", fut_web: "web"}
+            got_usable = False
+            for fut in as_completed(pending.keys(), timeout=8.5):
+                kind = pending[fut]
+                try:
+                    res = fut.result()
+                except Exception:
+                    res = {} if kind == "native" else []
+                if kind == "native":
+                    native_data = res if isinstance(res, dict) else {}
+                    if native_data.get("streams") or native_data.get("dash"):
+                        got_usable = True
+                else:
+                    web_results = res if isinstance(res, list) else []
+                    if any((d_data or {}).get("streams") for _, d_data in web_results):
+                        got_usable = True
+                if got_usable:
+                    other = fut_web if kind == "native" else fut_native
+                    if not other.done():
+                        try:
+                            other_res = other.result(timeout=0.55)
+                            if kind == "native" and isinstance(other_res, list):
+                                web_results = other_res
+                            elif kind == "web" and isinstance(other_res, dict):
+                                native_data = other_res
+                        except Exception:
+                            pass
+                    break
+        except Exception:
+            pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         has_native_streams = bool(native_data and (native_data.get("streams") or native_data.get("dash")))
 
@@ -6227,7 +6254,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             # Do not hold playable media behind slow metadata/dub discovery on a cold cache.
             # The executor task continues and warms the shared detail cache after this response.
             try:
-                details_res = await asyncio.wait_for(asyncio.shield(details_fut), timeout=1.25)
+                details_res = await asyncio.wait_for(asyncio.shield(details_fut), timeout=0.65)
             except Exception:
                 details_res = None
         else:

@@ -1,9 +1,9 @@
 {
-  "version": "1.6.9",
-  "version_code": 64,
+  "version": "1.7.0",
+  "version_code": 67,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.6.9/MovieVerse.apk",
-  "changelog": "🚀 Must-Have Update! What's New in v1.6.9:\n• ⚽ Smoother Live Sports — Faster match loading, automatic backup switching & no more black screens or frozen streams\n• 💬 Auto English Subtitles — Crisp subtitles now appear automatically on your favorite shows & movies\n• 🔔 New Release Alerts — Get notified the moment hot 2026 blockbusters & new episodes drop\n• ✨ Polished Sports Hub & Player — Cleaner UI, YouTube-style loading animation & custom MovieVerse launch screen!",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.0/MovieVerse.apk",
+  "changelog": "🙏 We're Truly Sorry & Thank You for Sticking With Us!\nWe sincerely apologize for all the recent playback errors, buffering, and loading delays you experienced. We are working nonstop to make MovieVerse smoother and more reliable every day.\n\nWhat's Fixed in v1.7.0:\n• ⚡ Faster, Reliable Playback — Resolved stuck \"Retry\" / 22s clip issues, improved direct CDN racing & fixed audio dub switching\n• 💬 Cleaner Subtitles & Search — Fixed duplicate subtitles, trailing-space search & replaced Search Comedy poster with a family-friendly cover\n• 💌 Direct In-App Feedback — Added a Feedback form inside Settings so your bug reports and suggestions reach our team right away!",
   "force_update": true
 }
