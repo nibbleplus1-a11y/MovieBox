@@ -108,7 +108,7 @@ _deploy_lock = threading.Lock()
 _last_deploy_time = 0
 
 @app.get("/health")
-def health():
+async def health():
     return {
         "status": "healthy",
         "service": "MovieVerse 1080p Cinema API",
@@ -332,7 +332,7 @@ TV_VERSION_FILE = os.path.join(STATIC_DIR, "tv_version.json")
 
 @app.get("/api/tv/version")
 @app.head("/api/tv/version")
-def get_tv_version():
+async def get_tv_version():
     if os.path.exists(TV_VERSION_FILE):
         try:
             with open(TV_VERSION_FILE, "r", encoding="utf-8") as f:
@@ -5753,7 +5753,10 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     dubs = parent_dubs
                 elif not parent_dubs:
                     try:
-                        p_det = engine.get_details(parent_id)
+                        p_det = await asyncio.wait_for(
+                            loop.run_in_executor(_bg_executor, lambda: engine.get_details(parent_id)),
+                            timeout=4.0,
+                        )
                         if p_det and p_det.get("dubs") and len(p_det["dubs"]) > len(dubs):
                             dubs = p_det["dubs"]
                     except Exception:
@@ -6087,7 +6090,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
 
         token_str = ""
         try:
-            token_str = engine.bootstrap_web_token() or DEFAULT_WEB_TOKEN
+            token_str = (await asyncio.wait_for(loop.run_in_executor(_bg_executor, engine.bootstrap_web_token), timeout=2.0)) or DEFAULT_WEB_TOKEN
         except Exception:
             token_str = DEFAULT_WEB_TOKEN
 
@@ -6155,7 +6158,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         traceback.print_exc()
         token_str = ""
         try:
-            token_str = engine.bootstrap_web_token() or DEFAULT_WEB_TOKEN
+            token_str = (await asyncio.wait_for(loop.run_in_executor(_bg_executor, engine.bootstrap_web_token), timeout=2.0)) or DEFAULT_WEB_TOKEN
         except Exception:
             token_str = DEFAULT_WEB_TOKEN
 
