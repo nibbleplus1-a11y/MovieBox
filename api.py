@@ -493,12 +493,12 @@ def _load_feedback_email_config() -> Dict[str, Any]:
     }
 
 
-def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
-    """Deliver user feedback silently to the private owner email via Resend HTTPS API or SMTP."""
+def _deliver_feedback_email_with_diag(entry: Dict[str, Any]) -> Tuple[bool, str]:
+    """Deliver user feedback silently to the private owner email via Resend HTTPS API or SMTP, returning (ok, diag)."""
     cfg = _load_feedback_email_config()
     to_email = cfg.get("to_email") or ""
     if not to_email:
-        return False
+        return False, "Missing owner to_email"
 
     platform = str(entry.get("platform") or "unknown").upper()
     category = str(entry.get("category") or entry.get("kind") or "Feedback")
@@ -523,6 +523,7 @@ def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
     lines.append(str(entry.get("notes") or entry.get("message") or ""))
     body_text = "\n".join(lines)
 
+    errors: List[str] = []
     resend_key = cfg.get("resend_api_key") or ""
     if resend_key:
         try:
@@ -534,12 +535,15 @@ def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
                 timeout=10.0,
             )
             if r.status_code in (200, 201, 202):
-                return True
-        except Exception:
-            pass
+                return True, "Sent via Resend"
+            errors.append(f"Resend HTTP {r.status_code}")
+        except Exception as exc:
+            errors.append(f"Resend error: {type(exc).__name__}")
 
     smtp_user = cfg.get("smtp_user") or to_email
-    smtp_pass = cfg.get("smtp_pass") or ""
+    raw_pass = cfg.get("smtp_pass") or ""
+    host = cfg.get("smtp_host") or "smtp.gmail.com"
+    smtp_pass = raw_pass.replace(" ", "") if ("gmail.com" in host.lower() or (len(raw_pass.replace(" ", "")) == 16 and " " in raw_pass)) else raw_pass
     if smtp_pass:
         import smtplib
         from email.message import EmailMessage
@@ -548,23 +552,32 @@ def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
         msg["From"] = cfg.get("from_email") or smtp_user
         msg["To"] = to_email
         msg.set_content(body_text)
-        host = cfg.get("smtp_host") or "smtp.gmail.com"
-        port = int(cfg.get("smtp_port") or 465)
-        try:
-            if port == 465:
-                with smtplib.SMTP_SSL(host, port, timeout=10) as srv:
-                    srv.login(smtp_user, smtp_pass)
-                    srv.send_message(msg)
-            else:
-                with smtplib.SMTP(host, port, timeout=10) as srv:
-                    srv.starttls()
-                    srv.login(smtp_user, smtp_pass)
-                    srv.send_message(msg)
-            return True
-        except Exception:
-            pass
+        primary_port = int(cfg.get("smtp_port") or 465)
+        ports_to_try = [primary_port] + ([587] if primary_port == 465 else [465])
+        for port in ports_to_try:
+            try:
+                if port == 465:
+                    with smtplib.SMTP_SSL(host, port, timeout=10) as srv:
+                        srv.login(smtp_user, smtp_pass)
+                        srv.send_message(msg)
+                else:
+                    with smtplib.SMTP(host, port, timeout=10) as srv:
+                        srv.starttls()
+                        srv.login(smtp_user, smtp_pass)
+                        srv.send_message(msg)
+                return True, f"Sent via SMTP ({host}:{port})"
+            except Exception as exc:
+                errors.append(f"SMTP:{port} {type(exc).__name__}: {str(exc)[:120]}")
+    elif not resend_key:
+        errors.append("No SMTP or Resend credentials configured")
 
-    return False
+    return False, "; ".join(errors) if errors else "Delivery failed"
+
+
+def _send_feedback_email_sync(entry: Dict[str, Any]) -> bool:
+    """Deliver user feedback silently to the private owner email via Resend HTTPS API or SMTP."""
+    ok, _ = _deliver_feedback_email_with_diag(entry)
+    return ok
 
 
 def _load_user_requests() -> List[Dict[str, Any]]:
@@ -754,7 +767,10 @@ async def set_feedback_email_config(request: Request):
                 pass
         for field in ("to_email", "from_email", "resend_api_key", "smtp_host", "smtp_port", "smtp_user", "smtp_pass"):
             if field in payload and payload[field] not in (None, ""):
-                existing[field] = payload[field]
+                val = payload[field]
+                if field == "smtp_pass" and isinstance(val, str):
+                    val = val.replace(" ", "").strip()
+                existing[field] = val
         with open(FEEDBACK_EMAIL_CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(existing, f, ensure_ascii=False, indent=2)
     return {
@@ -763,6 +779,21 @@ async def set_feedback_email_config(request: Request):
         "has_smtp_credentials": bool(existing.get("smtp_pass") or os.getenv("SMTP_PASS")),
         "has_resend_key": bool(existing.get("resend_api_key") or os.getenv("RESEND_API_KEY")),
     }
+
+
+@admin_router.post("/feedback-email-test")
+async def test_feedback_email_delivery():
+    """Admin-only end-to-end feedback email test without exposing private destination or credentials."""
+    sample = {
+        "platform": "web",
+        "category": "Delivery Test",
+        "app_version": "server",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "notes": "Test email from MovieVerse server verifying private feedback inbox delivery.",
+    }
+    loop = asyncio.get_event_loop()
+    ok, detail = await loop.run_in_executor(_bg_executor, _deliver_feedback_email_with_diag, sample)
+    return {"sent": ok, "detail": detail}
 
 
 @admin_router.get("/requests")
