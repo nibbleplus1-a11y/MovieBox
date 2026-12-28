@@ -3,6 +3,6 @@
   "version_code": 28,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "⚡ CinemaTV v1.5.1 — Instant Stream Start & Smooth Buffering Fix:\n• 🚀 Faster Stream Resolving — True parallel CDN racing, IPv4-first DNS, pooled sockets & 0ms Watch Now pre-warm cache\n• 🎬 Smooth Buffering & Fast Startup — Tuned ExoPlayer buffers (0.75s startup, 75s read-ahead), deduplicated subtitle loading & automatic quality downshift on slow networks\n• 💬 Keeps all v1.5.0 improvements including Feedback in the top bar!",
+  "changelog": "⚡ CinemaTV v1.5.1 — Instant Stream Start, Subtitles Fixed & Smooth Buffering:\n• 🚀 Much Faster Stream Resolving — True parallel CDN racing, IPv4-first DNS, pooled sockets & Watch Now pre-warming\n• 💬 Subtitles Fixed on TV — Async caption loading, built-in WebVTT/SRT subtitle renderer with instant CC switching & style controls (Color/Background/Size)\n• 🎬 Smoother Playback — Fast ExoPlayer startup (0.75s), 30s–75s read-ahead cushion & automatic quality downshift if your connection slows down",
   "force_update": true
 }

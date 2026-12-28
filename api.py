@@ -141,6 +141,10 @@ ALLOWED_PROXY_DOMAINS = {
     "githubusercontent.com"
 }
 
+_SAFE_HOST_DNS_CACHE: Dict[str, Tuple[bool, float]] = {}
+_SAFE_HOST_DNS_LOCK = threading.Lock()
+
+
 def is_safe_proxy_url(url: str) -> bool:
     if not url or not (url.startswith("http://") or url.startswith("https://")):
         return False
@@ -155,15 +159,51 @@ def is_safe_proxy_url(url: str) -> bool:
         )
         if not domain_match:
             return False
+        now = time.monotonic()
+        with _SAFE_HOST_DNS_LOCK:
+            cached = _SAFE_HOST_DNS_CACHE.get(hostname)
+            if cached is not None and cached[1] > now:
+                return cached[0]
         addr_info = socket.getaddrinfo(hostname, None)
+        safe = True
         for entry in addr_info:
             ip_str = entry[4][0]
             ip = ipaddress.ip_address(ip_str)
             if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                return False
-        return True
+                safe = False
+                break
+        with _SAFE_HOST_DNS_LOCK:
+            if len(_SAFE_HOST_DNS_CACHE) > 512:
+                _SAFE_HOST_DNS_CACHE.clear()
+            _SAFE_HOST_DNS_CACHE[hostname] = (safe, now + 600.0)
+        return safe
     except Exception:
         return False
+
+
+async def _is_safe_proxy_url_async(url: str) -> bool:
+    """Fast-path cached DNS check so proxy endpoints never block the uvicorn event loop."""
+    if not url or not (url.startswith("http://") or url.startswith("https://")):
+        return False
+    try:
+        hostname = (urllib.parse.urlsplit(url).hostname or "").lower().strip()
+    except Exception:
+        return False
+    if not hostname:
+        return False
+    domain_match = any(
+        hostname == d or hostname.endswith("." + d)
+        for d in ALLOWED_PROXY_DOMAINS
+    )
+    if not domain_match:
+        return False
+    now = time.monotonic()
+    with _SAFE_HOST_DNS_LOCK:
+        cached = _SAFE_HOST_DNS_CACHE.get(hostname)
+        if cached is not None and cached[1] > now:
+            return cached[0]
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(_stream_executor, is_safe_proxy_url, url)
 
 def verify_admin_access(
     request: Request,
@@ -964,7 +1004,8 @@ class SimpleCache:
                 except Exception:
                     pass
 
-app_cache = SimpleCache()
+app_cache = SimpleCache(maxsize=3000, default_ttl=600)
+_stream_executor = ThreadPoolExecutor(max_workers=24, thread_name_prefix="fg_stream")
 _bg_executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="bg_imdb")
 
 SECRET_KEY_DEFAULT_B64 = "NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw=="
@@ -1669,15 +1710,16 @@ def _fetch_web_details(detail_path: str) -> Tuple[Optional[Dict[str, Any]], List
         "User-Agent": WEB_USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     }
-    for domain in ["https://movie-box.co", "https://movieboxonline.net", "https://sflix.film"]:
+
+    def _probe_domain(domain: str):
         url = f"{domain}/detail/{detail_path}"
         try:
-            r = httpx.get(url, headers=headers, follow_redirects=True, timeout=4)
+            r = engine.session.get(url, headers=headers, follow_redirects=True, timeout=3.5)
             if r.status_code != 200:
-                continue
+                return None, []
             m = re.search(r'<script[^>]*id="__NUXT_DATA__"[^>]*>(.*?)</script>', r.text)
             if not m:
-                continue
+                return None, []
             nuxt_data = json.loads(m.group(1))
 
             def _deref_nuxt(val: Any, depth: int = 0) -> Any:
@@ -1686,7 +1728,6 @@ def _fetch_web_details(detail_path: str) -> Tuple[Optional[Dict[str, Any]], List
                 if isinstance(val, int) and 0 <= val < len(nuxt_data):
                     return _deref_nuxt(nuxt_data[val], depth + 1)
                 if isinstance(val, dict):
-                    # Do not recurse into Nuxt internal reactive state / SSR descriptors
                     if any(k in val for k in ("$sresData", "ShallowReactive", "$sseoTdkMeta", "serverRendered")):
                         return None
                     return {k: _deref_nuxt(v, depth + 1) for k, v in val.items()}
@@ -1712,6 +1753,23 @@ def _fetch_web_details(detail_path: str) -> Tuple[Optional[Dict[str, Any]], List
                 return subject, resolved_dubs
         except Exception:
             pass
+        return None, []
+
+    domains = ["https://movie-box.co", "https://movieboxonline.net", "https://sflix.film"]
+    pool = ThreadPoolExecutor(max_workers=len(domains))
+    try:
+        futures = [pool.submit(_probe_domain, dom) for dom in domains]
+        for fut in as_completed(futures, timeout=4.2):
+            try:
+                subj, rdubs = fut.result()
+                if subj:
+                    return subj, rdubs
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return None, []
 
 class MovieBoxEngine:
@@ -2821,7 +2879,7 @@ class MovieBoxEngine:
         def _fetch_native():
             try:
                 native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={subject_id}&se={season}&ep={episode}"
-                return self.api_request("GET", native_url, timeout_s=4).get("data", {})
+                return self.api_request("GET", native_url, timeout_s=2, _deadline=time.monotonic() + 3.5).get("data", {})
             except Exception:
                 return {}
 
@@ -2881,7 +2939,51 @@ class MovieBoxEngine:
                 pass
             return web_streams
 
-        # Query Mobile Native CDN and Web CDNs concurrently — don't stall on the slower one once streams arrive
+        def _discover_and_fetch_web() -> Tuple[str, List[Tuple[str, Dict[str, Any]]]]:
+            discovered_path = ""
+            cached_det = app_cache.get(f"details:{subject_id}")
+            if cached_det and _is_valid_mb_slug(cached_det.get("detail_path")):
+                discovered_path = cached_det["detail_path"]
+            if not discovered_path:
+                try:
+                    s_title = (cached_det.get("title") if cached_det else "") or ((app_cache.get(f"card:{subject_id}") or {}).get("title") or "")
+                    if not s_title:
+                        info_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}", timeout_s=2, _deadline=time.monotonic() + 3.0)
+                        s_title = ((info_resp or {}).get("data") or {}).get("title") or ""
+                    clean_q = _clean_base_title(s_title) or s_title
+                    if clean_q:
+                        h5_hits = self.search_h5(clean_q) or []
+                        sib_dp = ""
+                        dp_updates: Dict[str, str] = {}
+                        for hit in h5_hits:
+                            h_sid = str(hit.get("subjectId") or "")
+                            h_dp = _extract_detail_path(hit)
+                            if h_sid and h_dp:
+                                dp_updates[f"detail_path:{h_sid}"] = h_dp
+                                if h_sid == str(subject_id):
+                                    discovered_path = h_dp
+                                    break
+                                if not sib_dp and _is_sibling_title_match(clean_q, hit.get("title") or ""):
+                                    sib_dp = h_dp
+                        if not discovered_path and sib_dp:
+                            _, sib_dubs = _fetch_web_details(sib_dp)
+                            for wd in (sib_dubs or []):
+                                w_sid = str(wd.get("subjectId") or wd.get("subject_id") or "")
+                                w_dp = wd.get("detailPath") or wd.get("detail_path")
+                                if w_sid and _is_valid_mb_slug(w_dp):
+                                    dp_updates[f"detail_path:{w_sid}"] = w_dp
+                                    if w_sid == str(subject_id):
+                                        discovered_path = w_dp
+                        if dp_updates:
+                            app_cache.set_many(dp_updates, ttl=86400)
+                except Exception:
+                    pass
+            if _is_valid_mb_slug(discovered_path):
+                app_cache.set(f"detail_path:{subject_id}", discovered_path, ttl=86400)
+                return discovered_path, _fetch_web(discovered_path)
+            return "", []
+
+        # Query Mobile Native CDN and Web CDNs (or concurrent slug discovery) at t=0
         native_data = {}
         web_results = []
         cached_or_arg_dp = detail_path or app_cache.get(f"detail_path:{subject_id}") or ""
@@ -2890,7 +2992,7 @@ class MovieBoxEngine:
         pool = ThreadPoolExecutor(max_workers=3)
         try:
             fut_native = pool.submit(_fetch_native)
-            fut_web = pool.submit(_fetch_web, d_path)
+            fut_web = pool.submit(_fetch_web, d_path) if d_path else pool.submit(lambda: _discover_and_fetch_web()[1])
             pending = {fut_native: "native", fut_web: "web"}
             got_usable = False
             for fut in as_completed(pending.keys(), timeout=8.5):
@@ -2911,7 +3013,7 @@ class MovieBoxEngine:
                     other = fut_web if kind == "native" else fut_native
                     if not other.done():
                         try:
-                            other_res = other.result(timeout=0.55)
+                            other_res = other.result(timeout=0.35)
                             if kind == "native" and isinstance(other_res, list):
                                 web_results = other_res
                             elif kind == "web" and isinstance(other_res, dict):
@@ -2926,58 +3028,15 @@ class MovieBoxEngine:
 
         has_native_streams = bool(native_data and (native_data.get("streams") or native_data.get("dash")))
 
-        # If web returned 0 and d_path wasn't known, resolve detailPath rapidly via search_h5 + sibling __NUXT_DATA__ scrape
-        if not web_results and not d_path:
+        # Final details fallback only if both concurrent native and web paths yielded no streams
+        if not web_results and not has_native_streams and allow_details_fallback:
             try:
-                discovered_path = ""
-                cached_det = app_cache.get(f"details:{subject_id}")
-                if cached_det and _is_valid_mb_slug(cached_det.get("detail_path")):
-                    discovered_path = cached_det["detail_path"]
-                if not discovered_path:
-                    try:
-                        s_title = (cached_det.get("title") if cached_det else "") or ((app_cache.get(f"card:{subject_id}") or {}).get("title") or "")
-                        if not s_title:
-                            info_resp = self.api_request("GET", f"/wefeed-mobile-bff/subject-api/get?subjectId={subject_id}", timeout_s=3)
-                            s_title = ((info_resp or {}).get("data") or {}).get("title") or ""
-                        clean_q = _clean_base_title(s_title) or s_title
-                        if clean_q:
-                            h5_hits = self.search_h5(clean_q) or []
-                            sib_dp = ""
-                            dp_updates: Dict[str, str] = {}
-                            for hit in h5_hits:
-                                h_sid = str(hit.get("subjectId") or "")
-                                h_dp = _extract_detail_path(hit)
-                                if h_sid and h_dp:
-                                    dp_updates[f"detail_path:{h_sid}"] = h_dp
-                                    if h_sid == str(subject_id):
-                                        discovered_path = h_dp
-                                        break
-                                    if not sib_dp and _is_sibling_title_match(clean_q, hit.get("title") or ""):
-                                        sib_dp = h_dp
-                            # If target dub isn't on page 1 (e.g. EN Harry Potter when HI is first),
-                            # scrape the sibling web page's __NUXT_DATA__ dubs array for exact per-dub detailPaths.
-                            if not discovered_path and sib_dp:
-                                _, sib_dubs = _fetch_web_details(sib_dp)
-                                for wd in (sib_dubs or []):
-                                    w_sid = str(wd.get("subjectId") or wd.get("subject_id") or "")
-                                    w_dp = wd.get("detailPath") or wd.get("detail_path")
-                                    if w_sid and _is_valid_mb_slug(w_dp):
-                                        dp_updates[f"detail_path:{w_sid}"] = w_dp
-                                        if w_sid == str(subject_id):
-                                            discovered_path = w_dp
-                            if dp_updates:
-                                app_cache.set_many(dp_updates, ttl=86400)
-                    except Exception:
-                        pass
-                if not discovered_path and allow_details_fallback and not has_native_streams:
-                    details = self.get_details(subject_id)
-                    cand_dp = (details.get("detail_path", "") or "") if details else ""
-                    if _is_valid_mb_slug(cand_dp):
-                        discovered_path = cand_dp
-                if discovered_path and _is_valid_mb_slug(discovered_path):
-                    d_path = discovered_path
-                    app_cache.set(f"detail_path:{subject_id}", discovered_path, ttl=86400)
-                    web_results = _fetch_web(discovered_path)
+                details = self.get_details(subject_id)
+                cand_dp = (details.get("detail_path", "") or "") if details else ""
+                if _is_valid_mb_slug(cand_dp) and cand_dp != d_path:
+                    d_path = cand_dp
+                    app_cache.set(f"detail_path:{subject_id}", cand_dp, ttl=86400)
+                    web_results = _fetch_web(cand_dp)
             except Exception:
                 pass
 
@@ -3581,8 +3640,80 @@ class MovieBoxEngine:
         if total_items >= 20:
             app_cache.set_many({cache_key: feed}, ttl=1800)  # 30-min fresh cache
             app_cache.set_many({f"{cache_key}:stale": feed}, ttl=86400)  # 24h stale-while-revalidate backup
+            # Warm missing detail_paths (e.g. Bollywood native ranking-list) in background without blocking /api/feed
+            _bg_executor.submit(self._enrich_feed_detail_paths, cache_key)
         return feed
 
+    def _enrich_feed_detail_paths(self, cache_key: str = "feed:home_curated") -> None:
+        lock_key = f"feed:dp_enriching:{cache_key}"
+        if app_cache.get(lock_key):
+            return
+        app_cache.set(lock_key, True, ttl=300)
+        try:
+            feed = app_cache.get(cache_key)
+            if not isinstance(feed, dict):
+                return
+            missing_items: List[Dict[str, Any]] = []
+            seen_sids = set()
+            for k in ("trending", "bollywood", "south_indian", "hollywood", "cinema", "series"):
+                for it in (feed.get(k) or []):
+                    sid = str(it.get("subject_id") or "")
+                    if not sid or sid in seen_sids or _is_valid_mb_slug(it.get("detail_path")):
+                        continue
+                    seen_sids.add(sid)
+                    missing_items.append(it)
+            if not missing_items:
+                return
+            updates: Dict[str, str] = {}
+            to_query: List[Tuple[str, str]] = []
+            for it in missing_items[:16]:
+                sid = str(it.get("subject_id") or "")
+                cached_dp = app_cache.get(f"detail_path:{sid}")
+                if _is_valid_mb_slug(cached_dp):
+                    updates[sid] = cached_dp
+                    continue
+                q = _clean_base_title(it.get("title") or "") or (it.get("title") or "")
+                if q:
+                    to_query.append((sid, q))
+
+            def _lookup_slug(item_pair: Tuple[str, str]) -> Dict[str, str]:
+                sid, q = item_pair
+                found: Dict[str, str] = {}
+                try:
+                    for hit in (self.search_h5(q, per_page=6) or []):
+                        h_sid = str(hit.get("subjectId") or "")
+                        h_dp = _extract_detail_path(hit)
+                        if h_sid and _is_valid_mb_slug(h_dp):
+                            found[h_sid] = h_dp
+                            if h_sid == sid:
+                                break
+                except Exception:
+                    pass
+                return found
+
+            if to_query:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    for res_map in pool.map(_lookup_slug, to_query):
+                        if res_map:
+                            updates.update(res_map)
+
+            if not updates:
+                return
+            app_cache.set_many({f"detail_path:{k}": v for k, v in updates.items()}, ttl=86400)
+            changed = False
+            for shelf_items in feed.values():
+                if not isinstance(shelf_items, list):
+                    continue
+                for it in shelf_items:
+                    sid = str(it.get("subject_id") or "")
+                    if sid in updates and not _is_valid_mb_slug(it.get("detail_path")):
+                        it["detail_path"] = updates[sid]
+                        changed = True
+            if changed:
+                app_cache.set_many({cache_key: feed}, ttl=1800)
+                app_cache.set_many({f"{cache_key}:stale": feed}, ttl=86400)
+        except Exception:
+            pass
 
     def get_subtitles(self, subject_id: str, stream_id: Optional[str] = None, season: int = 0, episode: int = 0) -> List[Dict[str, Any]]:
         cache_key = f"subs:{subject_id}:{season}:{episode}"
@@ -3596,7 +3727,7 @@ class MovieBoxEngine:
         if not stream_id:
             try:
                 native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={subject_id}&se={season}&ep={episode}"
-                raw_streams = self.api_request("GET", native_url).get("data", {}).get("streams", [])
+                raw_streams = self.api_request("GET", native_url, timeout_s=2, _deadline=time.monotonic() + 3.5).get("data", {}).get("streams", [])
                 if raw_streams and raw_streams[0].get("id"):
                     stream_id = str(raw_streams[0]["id"])
             except Exception:
@@ -3617,7 +3748,7 @@ class MovieBoxEngine:
         if stream_id:
             try:
                 url = f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={subject_id}&streamId={stream_id}"
-                data = self.api_request("GET", url).get("data", {})
+                data = self.api_request("GET", url, timeout_s=2, _deadline=time.monotonic() + 3.5).get("data", {})
                 captions = data if isinstance(data, list) else data.get("extCaptions") or data.get("captions") or []
                 for s in captions:
                     if isinstance(s, dict):
@@ -3628,7 +3759,7 @@ class MovieBoxEngine:
         if stream_id and str(stream_id) != "0":
             try:
                 url = f"/wefeed-mobile-bff/subject-api/get-ext-captions?subjectId={subject_id}&resourceId={stream_id}&episode={episode}"
-                data = self.api_request("GET", url).get("data", {})
+                data = self.api_request("GET", url, timeout_s=2, _deadline=time.monotonic() + 3.5).get("data", {})
                 ext = data if isinstance(data, list) else data.get("extCaptions") or data.get("captions") or []
                 for s in ext:
                     if isinstance(s, dict):
@@ -3636,22 +3767,26 @@ class MovieBoxEngine:
             except Exception:
                 pass
 
-        # Sibling Dub Fallback: If no subtitles were found for this subject, check sibling dubs
+        # Sibling Dub Fallback: check up to 2 sibling dubs with tight deadline so workers never stall
         if not subs:
             try:
-                details = self.get_details(subject_id)
-                dubs = details.get("dubs", [])
+                details = app_cache.get(f"details:{subject_id}") or self.get_details(subject_id)
+                dubs = details.get("dubs", []) if details else []
+                checked = 0
                 for d in dubs:
                     dub_sid = str(d.get("subject_id") or "")
-                    if not dub_sid or dub_sid == subject_id:
+                    if not dub_sid or dub_sid == subject_id or dub_sid.startswith("t2m:"):
                         continue
+                    checked += 1
+                    if checked > 2:
+                        break
                     try:
                         s_native_url = f"/wefeed-mobile-bff/subject-api/play-info?subjectId={dub_sid}&se={season}&ep={episode}"
-                        s_raw = self.api_request("GET", s_native_url).get("data", {}).get("streams", [])
+                        s_raw = self.api_request("GET", s_native_url, timeout_s=2, _deadline=time.monotonic() + 3.0).get("data", {}).get("streams", [])
                         if s_raw and s_raw[0].get("id"):
                             s_stream_id = str(s_raw[0]["id"])
                             s_cap_url = f"/wefeed-mobile-bff/subject-api/get-stream-captions?subjectId={dub_sid}&streamId={s_stream_id}"
-                            s_data = self.api_request("GET", s_cap_url).get("data", {})
+                            s_data = self.api_request("GET", s_cap_url, timeout_s=2, _deadline=time.monotonic() + 3.0).get("data", {})
                             s_caps = s_data if isinstance(s_data, list) else s_data.get("extCaptions") or s_data.get("captions") or []
                             for sc in s_caps:
                                 if isinstance(sc, dict):
@@ -3742,7 +3877,7 @@ async def proxy_stream(request: Request, url: str = Query(...), referer: Optiona
     if m_t2:
         return await proxy_torrent_stream(request, m_t2.group(1), int(m_t2.group(2)), remux=1 if "remux=1" in url else 0)
 
-    if not is_safe_proxy_url(url):
+    if not await _is_safe_proxy_url_async(url):
         raise HTTPException(status_code=400, detail="Stream host not permitted or untrusted")
 
     url_domain = urlparse(url).netloc
@@ -3867,42 +4002,70 @@ def clean_to_webvtt(content: str) -> str:
     content = content.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
     # Convert literal ASS/SSA newline markers (\N, \n) into real line breaks
     content = content.replace("\\N", "\n").replace("\\n", "\n")
-    if content.strip().startswith("WEBVTT"):
-        return content.strip() + "\n"
     def _fix_ts(m):
-        hhmmss = m.group(1)
+        parts = m.group(1).split(":")
+        parts[0] = parts[0].zfill(2)
         ms = m.group(2).ljust(3, '0')[:3]
-        return f"{hhmmss}.{ms}"
-    converted = re.sub(r"(\d{1,2}:\d{2}:\d{2}),(\d{1,3})", _fix_ts, content)
-    return "WEBVTT\n\n" + converted.strip() + "\n"
+        return f"{':'.join(parts)}.{ms}"
+    converted = re.sub(r"(\d{1,2}:\d{2}:\d{2})[,.](\d{1,3})", _fix_ts, content)
+    stripped = converted.strip()
+    if stripped.startswith("WEBVTT"):
+        return stripped + "\n"
+    return "WEBVTT\n\n" + stripped + "\n"
 
 @app.get("/api/proxy/caption")
 async def proxy_caption(url: str = Query(...), referer: Optional[str] = None):
+    if not await _is_safe_proxy_url_async(url):
+        raise HTTPException(status_code=400, detail="Subtitle host not permitted or untrusted")
+    vtt_key = f"vtt:{hashlib.md5(url.encode()).hexdigest()}"
+    cached_vtt = _get_image_cache(vtt_key)
+    if cached_vtt:
+        return Response(
+            content=cached_vtt["data"],
+            media_type="text/vtt; charset=utf-8",
+            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"},
+        )
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
         "Referer": referer or "https://123moviesfree.club/",
     }
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            r = await client.get(url, headers=headers)
-            if r.status_code != 200:
-                raise HTTPException(status_code=r.status_code, detail="Failed to fetch subtitle")
-            content = r.text
+        client = get_image_proxy_client()
+        r = await client.get(url, headers=headers)
+        if r.status_code != 200:
+            raise HTTPException(status_code=r.status_code, detail="Failed to fetch subtitle")
+        content = r.text
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch subtitle: {str(e)}")
 
     content = clean_to_webvtt(content)
-    return Response(content=content, media_type="text/vtt; charset=utf-8", headers={"Access-Control-Allow-Origin": "*"})
+    raw = content.encode("utf-8", errors="replace")
+    _set_image_cache(vtt_key, raw, "text/vtt; charset=utf-8", ttl=21600)
+    return Response(content=raw, media_type="text/vtt; charset=utf-8", headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"})
 
 @app.get("/api/proxy/online-caption")
 async def proxy_online_caption(url: str = Query(...)):
+    if not await _is_safe_proxy_url_async(url):
+        raise HTTPException(status_code=400, detail="Subtitle host not permitted or untrusted")
+    vtt_key = f"vtt_onl:{hashlib.md5(url.encode()).hexdigest()}"
+    cached_vtt = _get_image_cache(vtt_key)
+    if cached_vtt:
+        return Response(
+            content=cached_vtt["data"],
+            media_type="text/vtt; charset=utf-8",
+            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"},
+        )
     headers = {"User-Agent": "TemporaryUserAgent"}
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            r = await client.get(url, headers=headers)
-            if r.status_code != 200:
-                raise HTTPException(status_code=r.status_code, detail="Failed to fetch online subtitle")
-            raw_bytes = r.content
+        client = get_image_proxy_client()
+        r = await client.get(url, headers=headers)
+        if r.status_code != 200:
+            raise HTTPException(status_code=r.status_code, detail="Failed to fetch online subtitle")
+        raw_bytes = r.content
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Failed to fetch online subtitle: {str(e)}")
 
@@ -3915,7 +4078,9 @@ async def proxy_online_caption(url: str = Query(...)):
             content = raw_bytes.decode("latin-1", errors="replace")
 
     content = clean_to_webvtt(content)
-    return Response(content=content, media_type="text/vtt; charset=utf-8", headers={"Access-Control-Allow-Origin": "*"})
+    raw = content.encode("utf-8", errors="replace")
+    _set_image_cache(vtt_key, raw, "text/vtt; charset=utf-8", ttl=21600)
+    return Response(content=raw, media_type="text/vtt; charset=utf-8", headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=86400"})
 
 def _unwrap_proxy_url(cover: str) -> str:
     """Recursively unwrap nested /api/image?url= or /api/proxy/image?url= to get the real raw image URL."""
@@ -3970,11 +4135,47 @@ def get_image_proxy_client() -> httpx.AsyncClient:
         _IMAGE_PROXY_CLIENT = httpx.AsyncClient(timeout=timeout, limits=limits, follow_redirects=True)
     return _IMAGE_PROXY_CLIENT
 
+_IMAGE_MEM_CACHE: "OrderedDict[str, Tuple[Dict[str, Any], float]]" = OrderedDict()
+_IMAGE_MEM_BYTES = 0
+_IMAGE_MEM_LOCK = threading.Lock()
+_IMAGE_MEM_MAX_ITEMS = 256
+_IMAGE_MEM_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _get_image_cache(cache_key: str) -> Optional[Dict[str, Any]]:
+    now = time.monotonic()
+    with _IMAGE_MEM_LOCK:
+        hit = _IMAGE_MEM_CACHE.get(cache_key)
+        if hit is not None:
+            payload, exp = hit
+            if now < exp:
+                _IMAGE_MEM_CACHE.move_to_end(cache_key)
+                return payload
+            _IMAGE_MEM_CACHE.pop(cache_key, None)
+    return None
+
+
+def _set_image_cache(cache_key: str, data: bytes, media_type: str, ttl: int = 86400) -> None:
+    global _IMAGE_MEM_BYTES
+    if len(data) >= 1024 * 1024:
+        return
+    exp = time.monotonic() + ttl
+    with _IMAGE_MEM_LOCK:
+        old = _IMAGE_MEM_CACHE.pop(cache_key, None)
+        if old is not None:
+            _IMAGE_MEM_BYTES = max(0, _IMAGE_MEM_BYTES - len(old[0].get("data", b"")))
+        _IMAGE_MEM_CACHE[cache_key] = ({"data": data, "media_type": media_type}, exp)
+        _IMAGE_MEM_BYTES += len(data)
+        while len(_IMAGE_MEM_CACHE) > _IMAGE_MEM_MAX_ITEMS or _IMAGE_MEM_BYTES > _IMAGE_MEM_MAX_BYTES:
+            _, (evicted, _) = _IMAGE_MEM_CACHE.popitem(last=False)
+            _IMAGE_MEM_BYTES = max(0, _IMAGE_MEM_BYTES - len(evicted.get("data", b"")))
+
+
 @app.get("/api/image")
 @app.get("/api/proxy/image")
 async def proxy_image(url: str = Query(...)):
     """High-speed image proxy with CDN thumbnail resizing and 30-day immutable browser caching."""
-    if not is_safe_proxy_url(url):
+    if not await _is_safe_proxy_url_async(url):
         raise HTTPException(status_code=400, detail="Image host not permitted or untrusted")
 
     # Request compact ~340px WebP/JPEG from upstream CDNs for fast scrolling
@@ -3986,7 +4187,7 @@ async def proxy_image(url: str = Query(...)):
         fetch_url = f"{fetch_url}{sep}x-oss-process=image/resize,w_340,m_lfit/format,webp/quality,q_80"
 
     cache_key = f"img_v2:{hashlib.md5(fetch_url.encode()).hexdigest()}"
-    cached_img = app_cache.get(cache_key)
+    cached_img = _get_image_cache(cache_key)
     if cached_img:
         return Response(
             content=cached_img["data"],
@@ -4018,8 +4219,7 @@ async def proxy_image(url: str = Query(...)):
         elif raw_bytes.startswith(b"GIF8"):
             media_type = "image/gif"
 
-        if len(raw_bytes) < 2 * 1024 * 1024:
-            app_cache.set(cache_key, {"data": raw_bytes, "media_type": media_type}, ttl=259200)
+        _set_image_cache(cache_key, raw_bytes, media_type)
 
         return Response(
             content=raw_bytes,
@@ -6238,8 +6438,8 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             if known_meta and (known_meta.get("subject_type") == 2 or known_meta.get("type") in ("Series", "TV Series")):
                 init_se, init_ep = 1, 1
 
-        streams_fut = loop.run_in_executor(_bg_executor, lambda: engine.get_streams(subject_id, season=init_se, episode=init_ep, detail_path=detail_path, client_ip=client_ip))
-        details_fut = loop.run_in_executor(_bg_executor, lambda: _get_details_with_card_fallback(subject_id))
+        streams_fut = loop.run_in_executor(_stream_executor, lambda: engine.get_streams(subject_id, season=init_se, episode=init_ep, detail_path=detail_path, client_ip=client_ip))
+        details_fut = loop.run_in_executor(_stream_executor, lambda: _get_details_with_card_fallback(subject_id))
         def _consume_late_detail_error(task):
             if not task.cancelled():
                 task.exception()

@@ -84,7 +84,14 @@ data class StreamOption(
 data class SubtitleOption(
     val id: String,
     val language: String,
-    val url: String
+    val url: String,
+    val code: String = ""
+)
+
+data class SubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
 )
 
 data class PlaybackBundle(
@@ -92,7 +99,8 @@ data class PlaybackBundle(
     val streams: List<StreamOption>,
     val subtitles: List<SubtitleOption>,
     val resolvedLanguage: String? = null,
-    val dubs: List<DubTrack> = emptyList()
+    val dubs: List<DubTrack> = emptyList(),
+    val resolvedSubjectId: String? = null
 )
 
 // ── Retrofit API DTOs ─────────────────────────────────────────────────────────
@@ -199,6 +207,7 @@ data class StreamResponseDto(
 data class CaptionDto(
     val id: String? = null,
     val language: String? = null,
+    val code: String? = null,
     val url: String? = null
 )
 

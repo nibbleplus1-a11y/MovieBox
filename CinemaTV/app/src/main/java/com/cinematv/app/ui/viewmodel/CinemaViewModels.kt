@@ -10,6 +10,7 @@ import com.cinematv.app.data.model.DubTrack
 import com.cinematv.app.data.model.EpisodeInfo
 import com.cinematv.app.data.model.PlaybackBundle
 import com.cinematv.app.data.model.StreamOption
+import com.cinematv.app.data.model.SubtitleCue
 import com.cinematv.app.data.model.SubtitleOption
 import com.cinematv.app.data.repository.CinemaRepository
 import kotlinx.coroutines.Job
@@ -104,6 +105,12 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
             try {
                 val (hero, shelves) = repository.getHomeShelves(forceRefresh)
                 _baseState.value = HomeUiState(loading = false, heroItems = hero, shelves = shelves)
+                // Warm first hero item streams in background so Watch Now starts immediately
+                hero.firstOrNull()?.let { firstHero ->
+                    val warmSe = if (firstHero.resumeSeason > 0) firstHero.resumeSeason else if (firstHero.isSeries) 1 else 0
+                    val warmEp = if (firstHero.resumeEpisode > 0) firstHero.resumeEpisode else if (firstHero.isSeries) 1 else 0
+                    repository.prewarmPlayback(firstHero.id, warmSe, warmEp, firstHero.detailPath)
+                }
             } catch (e: Exception) {
                 _baseState.value = _baseState.value.copy(
                     loading = false,
@@ -248,6 +255,7 @@ data class PlayerUiState(
     val activeStream: StreamOption? = null,
     val subtitles: List<SubtitleOption> = emptyList(),
     val activeSubtitle: SubtitleOption? = null,
+    val subtitleCues: List<SubtitleCue> = emptyList(),
     val useProxy: Boolean = false,
     val resolvedLanguage: String? = null,
     val dubs: List<DubTrack> = emptyList(),
@@ -264,6 +272,53 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
     private val failedDirectUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var prewarmedNextKey: String? = null
+    private var subtitleFetchJob: Job? = null
+    private var cueLoadJob: Job? = null
+
+    private fun pickDefaultSubtitle(subs: List<SubtitleOption>): SubtitleOption? {
+        if (subs.isEmpty()) return null
+        return subs.firstOrNull {
+            it.code.equals("en", ignoreCase = true) ||
+                it.language.contains("eng", ignoreCase = true) ||
+                it.language.equals("en", ignoreCase = true)
+        }
+    }
+
+    private fun loadCuesForSubtitle(sub: SubtitleOption?) {
+        cueLoadJob?.cancel()
+        if (sub == null) {
+            _uiState.value = _uiState.value.copy(subtitleCues = emptyList())
+            return
+        }
+        cueLoadJob = viewModelScope.launch {
+            val cues = repository.loadSubtitleCues(sub.url)
+            if (_uiState.value.activeSubtitle?.url == sub.url) {
+                _uiState.value = _uiState.value.copy(subtitleCues = cues)
+            }
+        }
+    }
+
+    private fun fetchSubtitlesAsync(
+        subjectId: String,
+        season: Int,
+        episode: Int,
+        resolvedSubjectId: String? = null
+    ) {
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = viewModelScope.launch {
+            val fetched = repository.fetchSubtitles(subjectId, season, episode, resolvedSubjectId)
+            if (fetched.isEmpty()) return@launch
+            val cur = _uiState.value
+            val nextActive = cur.activeSubtitle ?: pickDefaultSubtitle(fetched)
+            _uiState.value = cur.copy(
+                subtitles = fetched,
+                activeSubtitle = nextActive
+            )
+            if (nextActive != null && (cur.subtitleCues.isEmpty() || cur.activeSubtitle == null)) {
+                loadCuesForSubtitle(nextActive)
+            }
+        }
+    }
 
     fun loadStream(
         subjectId: String,
@@ -276,6 +331,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     ) {
         failedDirectUrls.clear()
         prewarmedNextKey = null
+        subtitleFetchJob?.cancel()
+        cueLoadJob?.cancel()
         viewModelScope.launch {
             _uiState.value = PlayerUiState(
                 loading = true,
@@ -300,9 +357,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     )
                     return@launch
                 }
-                val defaultSub = bundle.subtitles.firstOrNull {
-                    it.language.contains("eng", ignoreCase = true)
-                }
+                val defaultSub = pickDefaultSubtitle(bundle.subtitles)
                 _uiState.value = _uiState.value.copy(
                     loading = false,
                     title = title.ifBlank { bundle.title },
@@ -310,11 +365,17 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     activeStream = best,
                     subtitles = bundle.subtitles,
                     activeSubtitle = defaultSub,
+                    subtitleCues = emptyList(),
                     useProxy = false,
                     resolvedLanguage = bundle.resolvedLanguage,
                     dubs = bundle.dubs,
                     activeDubId = subjectId
                 )
+                if (defaultSub != null) {
+                    loadCuesForSubtitle(defaultSub)
+                } else if (bundle.subtitles.isEmpty()) {
+                    fetchSubtitlesAsync(subjectId, season, episode, bundle.resolvedSubjectId)
+                }
                 viewModelScope.launch {
                     val isSeries = type.equals("series", ignoreCase = true) || type.equals("tv series", ignoreCase = true) || season > 0
                     val meta = repository.getPlayerMetadata(
@@ -322,11 +383,16 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                         if (isSeries) season.coerceAtLeast(1) else 0,
                         if (isSeries) episode.coerceAtLeast(1) else 0,
                     )
+                    var resolvedDubs = _uiState.value.dubs
+                    if (resolvedDubs.isEmpty() && !subjectId.startsWith("sport_")) {
+                        resolvedDubs = runCatching { repository.getDetail(subjectId).first.dubs }.getOrDefault(emptyList())
+                    }
                     _uiState.value = _uiState.value.copy(
                         nextEpisode = meta.nextEpisode,
                         previousEpisode = meta.previousEpisode,
                         contentRating = meta.contentRating,
                         contentReasons = meta.contentReasons,
+                        dubs = resolvedDubs,
                     )
                 }
             } catch (e: Exception) {
@@ -343,12 +409,18 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     }
 
     fun selectSubtitle(sub: SubtitleOption?) {
-        _uiState.value = _uiState.value.copy(activeSubtitle = sub)
+        _uiState.value = _uiState.value.copy(activeSubtitle = sub, subtitleCues = emptyList())
+        if (sub != null) {
+            loadCuesForSubtitle(sub)
+        } else {
+            cueLoadJob?.cancel()
+        }
     }
 
     fun selectDub(dub: DubTrack, season: Int, episode: Int) {
         if (dub.subjectId == _uiState.value.activeDubId) return
         failedDirectUrls.clear()
+        subtitleFetchJob?.cancel()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, error = null)
             try {
@@ -362,16 +434,24 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     )
                     return@launch
                 }
+                val newSubs = if (bundle.subtitles.isNotEmpty()) bundle.subtitles else _uiState.value.subtitles
+                val keepSub = _uiState.value.activeSubtitle ?: pickDefaultSubtitle(newSubs)
                 _uiState.value = _uiState.value.copy(
                     loading = false,
                     streams = bundle.streams,
                     activeStream = best,
-                    subtitles = if (bundle.subtitles.isNotEmpty()) bundle.subtitles else _uiState.value.subtitles,
+                    subtitles = newSubs,
+                    activeSubtitle = keepSub,
                     useProxy = false,
                     resolvedLanguage = dub.label,
                     activeDubId = dub.subjectId,
                     dubs = if (bundle.dubs.isNotEmpty()) bundle.dubs else _uiState.value.dubs
                 )
+                if (keepSub != null) {
+                    loadCuesForSubtitle(keepSub)
+                } else if (newSubs.isEmpty()) {
+                    fetchSubtitlesAsync(dub.subjectId, season, episode, bundle.resolvedSubjectId)
+                }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     loading = false,
@@ -410,10 +490,19 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         if (!cur.useProxy) {
             failedDirectUrls.add(active.url)
         }
-        // Try another direct lower-bitrate / alternate direct stream BEFORE touching slower VPS proxy
-        val nextDirect = cur.streams.firstOrNull {
-            it.url != active.url && it.url !in failedDirectUrls
-        }
+        // Try another lower-bitrate / alternate direct stream BEFORE touching slower VPS proxy
+        val qualityRank = { q: String -> q.removeSuffix("p").toIntOrNull() ?: 720 }
+        val activeRank = qualityRank(active.quality)
+        val candidates = cur.streams.filter { it.url != active.url && it.url !in failedDirectUrls }
+        val nextDirect = candidates
+            .sortedWith(
+                compareBy<StreamOption> {
+                    if (qualityRank(it.quality) <= activeRank) 0 else 1
+                }.thenByDescending {
+                    qualityRank(it.quality)
+                }
+            )
+            .firstOrNull()
         if (nextDirect != null) {
             _uiState.value = cur.copy(activeStream = nextDirect, useProxy = false)
             return true

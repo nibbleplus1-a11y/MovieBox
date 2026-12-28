@@ -498,6 +498,12 @@ def test_y_feedback_and_comedy_safety():
         assert "8001" not in comedy_ids, f"Standalone Romance leaked into comedy: {feed.get('comedy')}"
         assert comedy_ids and comedy_ids[0] == "8002", f"Family comedy should be first: {feed.get('comedy')}"
 
+        # Verify WebVTT normalization fixes 1-digit SRT timestamps & ASS linebreaks for TV/ExoPlayer
+        vtt = api.clean_to_webvtt("\ufeff1\r\n0:01:02,500 --> 0:01:05,5\r\nHello\\NWorld\r\n")
+        assert vtt.startswith("WEBVTT\n\n")
+        assert "00:01:02.500 --> 00:01:05.500" in vtt, f"Bad normalized WebVTT: {vtt}"
+        assert "Hello\nWorld" in vtt
+
         # Static safety checks: no hardcoded gmail address & expected versions/poster
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for rel in (

@@ -1502,11 +1502,20 @@ function _waitForMediaPlayback(video, resumeTime, wasPaused, token, timeoutMs = 
         let startTime = Number(video.currentTime || 0);
         let sawCanPlay = false;
 
+        const restoreSeekIfNeeded = () => {
+            if (resumeTime > 0.5 && Math.abs((video.currentTime || 0) - resumeTime) > 1.5) {
+                try { video.currentTime = resumeTime; } catch { }
+                return false;
+            }
+            return true;
+        };
+
         const cleanup = () => {
             clearTimeout(timer);
             video.removeEventListener('canplay', onCanPlay);
             video.removeEventListener('playing', onPlaying);
             video.removeEventListener('timeupdate', onTimeUpdate);
+            video.removeEventListener('seeked', onSeeked);
             video.removeEventListener('error', onError);
         };
         const finish = (ok) => {
@@ -1522,20 +1531,27 @@ function _waitForMediaPlayback(video, resumeTime, wasPaused, token, timeoutMs = 
             finish(false);
         }, timeoutMs);
 
+        const onSeeked = () => {
+            if (token !== window._audioSwitchToken) return finish(false);
+            if (video.readyState >= 2 && (wasPaused || !video.paused)) {
+                finish(true);
+            }
+        };
         const onCanPlay = () => {
             if (token !== window._audioSwitchToken) return finish(false);
             sawCanPlay = true;
-            if (resumeTime > 0 && Math.abs((video.currentTime || 0) - resumeTime) > 1.5) {
-                try { video.currentTime = resumeTime; } catch { }
-            }
+            const seekReady = restoreSeekIfNeeded();
             if (wasPaused) {
-                return finish(true);
+                if (seekReady) return finish(true);
+                return;
             }
             try {
                 const p = video.play();
                 if (p && typeof p.then === 'function') {
                     p.then(() => {
-                        if (token === window._audioSwitchToken && video.readyState >= 2) finish(true);
+                        if (token === window._audioSwitchToken && video.readyState >= 2 && restoreSeekIfNeeded()) {
+                            finish(true);
+                        }
                     }).catch(() => { });
                 }
             } catch { }
@@ -1543,6 +1559,7 @@ function _waitForMediaPlayback(video, resumeTime, wasPaused, token, timeoutMs = 
         const onPlaying = () => {
             if (token !== window._audioSwitchToken) return finish(false);
             sawCanPlay = true;
+            if (!restoreSeekIfNeeded()) return;
             startTime = Number(video.currentTime || 0);
             if (video.readyState >= 2 && !video.paused) {
                 finish(true);
@@ -1550,6 +1567,7 @@ function _waitForMediaPlayback(video, resumeTime, wasPaused, token, timeoutMs = 
         };
         const onTimeUpdate = () => {
             if (token !== window._audioSwitchToken) return finish(false);
+            if (!restoreSeekIfNeeded()) return;
             if (video.readyState >= 2 && (Math.abs((video.currentTime || 0) - startTime) > 0.05 || !video.paused)) {
                 finish(true);
             }
@@ -1559,6 +1577,7 @@ function _waitForMediaPlayback(video, resumeTime, wasPaused, token, timeoutMs = 
         video.addEventListener('canplay', onCanPlay);
         video.addEventListener('playing', onPlaying);
         video.addEventListener('timeupdate', onTimeUpdate);
+        video.addEventListener('seeked', onSeeked);
         video.addEventListener('error', onError);
     });
 }

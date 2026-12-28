@@ -11,6 +11,7 @@ import com.cinematv.app.data.model.FeedResponseDto
 import com.cinematv.app.data.model.PlaybackBundle
 import com.cinematv.app.data.model.SeasonInfo
 import com.cinematv.app.data.model.StreamOption
+import com.cinematv.app.data.model.SubtitleCue
 import com.cinematv.app.data.model.SubtitleOption
 import com.cinematv.app.data.remote.CinemaApiService
 import kotlinx.coroutines.CompletableDeferred
@@ -42,6 +43,7 @@ class CinemaRepository(
     private val cachedDetails = java.util.concurrent.ConcurrentHashMap<String, CachedDetailEntry>()
     private data class CachedPlaybackEntry(val bundle: PlaybackBundle, val cachedAtMs: Long)
     private val cachedPlayback = java.util.concurrent.ConcurrentHashMap<String, CachedPlaybackEntry>()
+    private val cachedCues = java.util.concurrent.ConcurrentHashMap<String, List<SubtitleCue>>()
 
     val watchlistFlow: Flow<List<CinemaItem>> = prefs.watchlistFlow
     val continueWatchingFlow: Flow<List<CinemaItem>> = prefs.continueWatchingFlow
@@ -465,7 +467,8 @@ class CinemaRepository(
             SubtitleOption(
                 id = c.id ?: resolved,
                 language = c.language ?: "English",
-                url = resolved
+                url = resolved,
+                code = c.code.orEmpty()
             )
         }
 
@@ -485,7 +488,8 @@ class CinemaRepository(
             streams = streams,
             subtitles = subs,
             resolvedLanguage = stResp?.resolvedLanguage,
-            dubs = dubs
+            dubs = dubs,
+            resolvedSubjectId = resolvedSid
         )
         if (streams.isNotEmpty()) {
             if (cachedPlayback.size > 48) {
@@ -494,6 +498,148 @@ class CinemaRepository(
             cachedPlayback[cacheKey] = CachedPlaybackEntry(bundle, System.currentTimeMillis())
         }
         bundle
+    }
+
+    suspend fun fetchSubtitles(
+        subjectId: String,
+        season: Int = 0,
+        episode: Int = 0,
+        resolvedSubjectId: String? = null,
+    ): List<SubtitleOption> = withContext(Dispatchers.IO) {
+        if (subjectId.startsWith("sport_")) return@withContext emptyList()
+        var raw = withTimeoutOrNull(9_000L) {
+            runCatching { api.getCaptions(subjectId, season, episode).captions }.getOrDefault(emptyList())
+        }.orEmpty()
+        if (raw.isEmpty() && !resolvedSubjectId.isNullOrBlank() && resolvedSubjectId != subjectId) {
+            raw = withTimeoutOrNull(6_000L) {
+                runCatching { api.getCaptions(resolvedSubjectId, season, episode).captions }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val mapped = raw.mapNotNull { c ->
+            val resolved = CinemaApiService.resolveCaptionUrl(c.url) ?: return@mapNotNull null
+            SubtitleOption(
+                id = c.id ?: resolved,
+                language = c.language ?: "English",
+                url = resolved,
+                code = c.code.orEmpty()
+            )
+        }
+        if (mapped.isNotEmpty()) {
+            val cacheKey = "$subjectId:$season:$episode"
+            cachedPlayback[cacheKey]?.let { entry ->
+                if (entry.bundle.subtitles.isEmpty()) {
+                    cachedPlayback[cacheKey] = entry.copy(bundle = entry.bundle.copy(subtitles = mapped))
+                }
+            }
+        }
+        mapped
+    }
+
+    suspend fun loadSubtitleCues(url: String): List<SubtitleCue> = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext emptyList()
+        cachedCues[url]?.let { return@withContext it }
+
+        val client = CinemaApiService.sharedHttpClient
+        var rawText: String? = null
+        for (attempt in 1..2) {
+            val text = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "text/vtt, text/plain, */*")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    resp.body?.string()
+                }
+            }.getOrNull()
+            if (!text.isNullOrBlank()) {
+                rawText = text
+                break
+            }
+            if (attempt == 1) kotlinx.coroutines.delay(350L)
+        }
+        val parsed = parseWebVttOrSrt(rawText.orEmpty())
+        if (parsed.isNotEmpty()) {
+            if (cachedCues.size > 32) cachedCues.clear()
+            cachedCues[url] = parsed
+        }
+        parsed
+    }
+
+    private fun parseWebVttOrSrt(raw: String): List<SubtitleCue> {
+        if (raw.isBlank()) return emptyList()
+        val normalized = raw
+            .replace("\uFEFF", "")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\\N", "\n")
+            .replace("\\n", "\n")
+        val blocks = normalized.split(Regex("\n\\s*\n"))
+        val tsRegex = Regex(
+            """((?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3})"""
+        )
+        val assOverrideRegex = Regex("""\{\\[^}]*\}""")
+        val htmlTagRegex = Regex("""<[^>]+>""")
+        val cues = ArrayList<SubtitleCue>(blocks.size)
+
+        for (block in blocks) {
+            val lines = block.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
+            if (lines.isEmpty()) continue
+            var tsLineIdx = -1
+            var match: MatchResult? = null
+            for (idx in lines.indices) {
+                val m = tsRegex.find(lines[idx])
+                if (m != null) {
+                    tsLineIdx = idx
+                    match = m
+                    break
+                }
+            }
+            if (match == null || tsLineIdx + 1 > lines.size) continue
+            val startMs = parseTimestampMs(match.groupValues[1]) ?: continue
+            val endMs = parseTimestampMs(match.groupValues[2]) ?: continue
+            if (endMs <= startMs) continue
+
+            val textLines = lines.drop(tsLineIdx + 1)
+                .joinToString("\n")
+                .replace(assOverrideRegex, "")
+                .replace(htmlTagRegex, "")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"")
+                .trim()
+            if (textLines.isNotBlank()) {
+                cues += SubtitleCue(startMs = startMs, endMs = endMs, text = textLines)
+            }
+        }
+        return cues.sortedBy { it.startMs }
+    }
+
+    private fun parseTimestampMs(ts: String): Long? {
+        val clean = ts.trim().replace(',', '.')
+        val dotParts = clean.split('.')
+        val hmsParts = dotParts[0].split(':')
+        val ms = if (dotParts.size > 1) {
+            dotParts[1].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+        } else 0L
+        return when (hmsParts.size) {
+            3 -> {
+                val h = hmsParts[0].toLongOrNull() ?: return null
+                val m = hmsParts[1].toLongOrNull() ?: return null
+                val s = hmsParts[2].toLongOrNull() ?: return null
+                ((h * 3600L) + (m * 60L) + s) * 1000L + ms
+            }
+            2 -> {
+                val m = hmsParts[0].toLongOrNull() ?: return null
+                val s = hmsParts[1].toLongOrNull() ?: return null
+                ((m * 60L) + s) * 1000L + ms
+            }
+            else -> null
+        }
     }
 
     private fun isValidMbSlug(slug: String?): Boolean {
@@ -570,7 +716,9 @@ class CinemaRepository(
                                 referer = safeReferer
                             )
                         }
-                        list
+                        list.sortedByDescending {
+                            it.quality.removeSuffix("p").toIntOrNull() ?: 0
+                        }
                     }
                 }.getOrDefault(emptyList())
 

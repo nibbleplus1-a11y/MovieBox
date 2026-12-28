@@ -83,7 +83,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -91,9 +93,9 @@ import coil.compose.AsyncImage
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -176,6 +178,7 @@ fun PlayerScreen(
     var isBuffering by remember { mutableStateOf(false) }
     var currentPositionMs by remember { mutableLongStateOf(resumePositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var embeddedSubtitleText by remember { mutableStateOf("") }
     var interactionTick by remember { mutableLongStateOf(0L) }
     val playPauseFocus = remember { FocusRequester() }
 
@@ -419,16 +422,20 @@ fun PlayerScreen(
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val sub = latestActiveSub
-                if (sub != null) {
+                if (sub == null) {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                } else {
                     val builder = exoPlayer.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .setPreferredTextLanguage(sub.language)
+                        .setPreferredTextLanguage(sub.code.ifBlank { sub.language })
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                     val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                     for (group in textGroups) {
                         for (i in 0 until group.length) {
                             val fmt = group.getTrackFormat(i)
-                            if (fmt.id == sub.id || fmt.label.equals(sub.language, ignoreCase = true) || fmt.language.equals(sub.language, ignoreCase = true)) {
+                            if (fmt.id == sub.id || fmt.label.equals(sub.language, ignoreCase = true) || fmt.language.equals(sub.code.ifBlank { sub.language }, ignoreCase = true)) {
                                 builder.setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
                                 break
                             }
@@ -436,6 +443,12 @@ fun PlayerScreen(
                     }
                     exoPlayer.trackSelectionParameters = builder.build()
                 }
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                embeddedSubtitleText = cueGroup.cues
+                    .mapNotNull { it.text?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                    .joinToString("\n")
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -535,12 +548,12 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-failover or step down bitrate if buffering stalls (>9s VOD, >11s Live)
-    LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.loading) {
-        if (isBuffering && !state.loading && activeStream != null) {
-            val stallBudgetMs = if (subjectId.startsWith("sport_")) 11_000L else 9_000L
+    // Auto-failover or step down bitrate if buffering stalls (>7.5s VOD, >10s Live)
+    LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.loading, showPreroll, showPauseAd) {
+        if (isBuffering && !state.loading && !showPreroll && !showPauseAd && activeStream != null) {
+            val stallBudgetMs = if (subjectId.startsWith("sport_")) 10_000L else 7_500L
             delay(stallBudgetMs)
-            if (isBuffering && !state.loading) {
+            if (isBuffering && !state.loading && !showPreroll && !showPauseAd) {
                 viewModel.switchToProxyFallback()
             }
         }
@@ -563,21 +576,6 @@ fun PlayerScreen(
 
         val restorePos = if (exoPlayer.currentPosition > 1000L) exoPlayer.currentPosition else resumePositionMs
         val mediaBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
-        val subConfigs = state.subtitles
-            .filter { it.url.isNotBlank() }
-            .distinctBy { it.url }
-            .map { sub ->
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setId(sub.id)
-                    .setMimeType(MimeTypes.TEXT_VTT)
-                    .setLanguage(sub.language)
-                    .setLabel(sub.language)
-                    .setSelectionFlags(if (sub.url == activeSub?.url) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
-        if (subConfigs.isNotEmpty()) {
-            mediaBuilder.setSubtitleConfigurations(subConfigs)
-        }
         if (restorePos > 0L) {
             exoPlayer.setMediaItem(mediaBuilder.build(), restorePos)
         } else {
@@ -587,24 +585,13 @@ fun PlayerScreen(
         exoPlayer.playWhenReady = !showPreroll
     }
 
-    LaunchedEffect(activeSub?.url) {
+    LaunchedEffect(activeSub?.url, state.subtitleCues.isNotEmpty()) {
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
-        if (activeSub == null) {
+        if (activeSub == null || state.subtitleCues.isNotEmpty()) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         } else {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            builder.setPreferredTextLanguage(activeSub.language)
-            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-            for (group in textGroups) {
-                for (i in 0 until group.length) {
-                    val fmt = group.getTrackFormat(i)
-                    if (fmt.id == activeSub.id || fmt.label.equals(activeSub.language, ignoreCase = true) || fmt.language.equals(activeSub.language, ignoreCase = true)) {
-                        builder.setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
-                        break
-                    }
-                }
-            }
+            builder.setPreferredTextLanguage(activeSub.code.ifBlank { activeSub.language })
         }
         exoPlayer.trackSelectionParameters = builder.build()
     }
@@ -622,13 +609,13 @@ fun PlayerScreen(
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
             tick++
-            if (tick % 6 == 0 && exoPlayer.isPlaying && currentPositionMs >= 1_000L) {
+            if (tick % 20 == 0 && exoPlayer.isPlaying && currentPositionMs >= 1_000L) {
                 viewModel.saveProgress(subjectId, currentPositionMs, durationMs)
                 if (durationMs > 60_000L && currentPositionMs >= (durationMs * 0.78).toLong()) {
                     viewModel.prewarmNextEpisode(subjectId)
                 }
             }
-            delay(500L)
+            delay(160L)
         }
     }
 
@@ -835,6 +822,7 @@ fun PlayerScreen(
                     pv.requestLayout()
                 }
                 pv.subtitleView?.let { sv ->
+                    sv.visibility = if (activeSub != null && state.subtitleCues.isEmpty()) android.view.View.VISIBLE else android.view.View.GONE
                     val fg = when (subColorIndex) {
                         1 -> AndroidColor.parseColor("#FACC15")
                         2 -> AndroidColor.parseColor("#38BDF8")
@@ -1653,6 +1641,80 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Synchronized external WebVTT/SRT subtitle overlay (fallback to embedded cues when external empty)
+        val activeCueLines = remember(activeSub?.url, state.subtitleCues, currentPositionMs, embeddedSubtitleText) {
+            if (activeSub == null) {
+                ""
+            } else if (state.subtitleCues.isNotEmpty()) {
+                val pos = currentPositionMs
+                val cues = state.subtitleCues
+                var lo = 0
+                var hi = cues.lastIndex
+                var idx = 0
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (cues[mid].startMs <= pos) {
+                        idx = mid
+                        lo = mid + 1
+                    } else {
+                        hi = mid - 1
+                    }
+                }
+                val startScan = (idx - 4).coerceAtLeast(0)
+                val endScan = (idx + 2).coerceAtMost(cues.lastIndex)
+                val activeTexts = ArrayList<String>(2)
+                for (i in startScan..endScan) {
+                    val c = cues[i]
+                    if (pos in c.startMs..c.endMs) {
+                        activeTexts += c.text
+                    }
+                }
+                activeTexts.joinToString("\n")
+            } else {
+                embeddedSubtitleText
+            }
+        }
+
+        if (activeCueLines.isNotBlank() && !state.loading && state.error == null && !showPreroll && !showPostroll) {
+            val fgColor = when (subColorIndex) {
+                1 -> Color(0xFFFACC15)
+                2 -> Color(0xFF38BDF8)
+                3 -> Color(0xFF4ADE80)
+                else -> Color.White
+            }
+            val bgColor = when (subBgIndex) {
+                1 -> Color(0x99000000)
+                2 -> Color(0xEA000000)
+                else -> Color(0x52000000)
+            }
+            val fontSp = when (subSizeIndex) {
+                0 -> 18.sp
+                2 -> 30.sp
+                else -> 24.sp
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 64.dp,
+                        end = 64.dp,
+                        bottom = if (showControls) 168.dp else 44.dp,
+                    )
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = activeCueLines,
+                    color = fgColor,
+                    fontSize = fontSp,
+                    lineHeight = (fontSp.value * 1.28f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
 
