@@ -137,15 +137,52 @@ const API_ENDPOINTS = [
 // 2. Frequency-capped to max once every 15 minutes (localStorage)
 // 3. Always skippable after 5 seconds — user is never trapped
 const AdEngine = {
-    // ── Config ──────────────────────────────────────────────────────────────
+    // ── Config (hydrated dynamically from /api/ads/config) ──────────────────
     AD_COOLDOWN_MS: 3 * 60 * 1000,     // 3 minutes between ads
-    PREROLL_DURATION: 4,               // seconds before skip enabled
+    PREROLL_DURATION: 5,               // seconds before skip enabled
     INTERSTITIAL_COOLDOWN_MS: 5 * 60 * 1000, // 5 min between exit ads
+    remoteConfig: null,
 
     prerollTimer: null,
     prerollSecondsLeft: 0,
     playbackStartTime: 0,
     onPrerollCompleteCallback: null,
+
+    _logEvent(event, placement) {
+        try {
+            fetch('/api/ads/events', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ platform: 'web', event, placement }),
+                keepalive: true,
+            }).catch(() => { });
+        } catch { }
+    },
+
+    _getSponsorLink(kind = 'primary') {
+        const cfg = this.remoteConfig || {};
+        const adsterraLink = (cfg.adsterra && cfg.adsterra.direct_link) || '';
+        const monetagLink = (cfg.monetag && cfg.monetag.direct_link) || '';
+        if (kind === 'secondary') {
+            return adsterraLink || monetagLink || 'https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41';
+        }
+        return monetagLink || adsterraLink || 'https://uplcm.com/4/12213398';
+    },
+
+    _loadSocialBarScript() {
+        const cfg = this.remoteConfig || {};
+        if (!cfg.enabled || !cfg.adsterra || !cfg.adsterra.enabled || !cfg.adsterra.social_bar_enabled) return;
+        if (sessionStorage.getItem('movieverse_social_bar_dismissed')) return;
+        const scriptUrl = String(cfg.adsterra.social_bar_script_url || '').trim();
+        if (!/^https:\/\//i.test(scriptUrl)) return;
+        if (document.getElementById('mvAdsterraSocialScript')) return;
+        const s = document.createElement('script');
+        s.id = 'mvAdsterraSocialScript';
+        s.async = true;
+        s.setAttribute('data-cfasync', 'false');
+        s.src = scriptUrl;
+        document.body.appendChild(s);
+    },
 
     // ── Frequency cap helpers ───────────────────────────────────────────────
     _getLastTime(key) {
@@ -157,8 +194,26 @@ const AdEngine = {
 
     // ── Init (called once on page load) ────────────────────────────────────
     async init() {
+        try {
+            const res = await fetch('/api/ads/config');
+            if (res.ok) {
+                const cfg = await res.json();
+                this.remoteConfig = cfg;
+                if (cfg.monetag) {
+                    if (cfg.monetag.preroll_duration_seconds) this.PREROLL_DURATION = Math.max(3, Number(cfg.monetag.preroll_duration_seconds) || 5);
+                    if (cfg.monetag.preroll_cooldown_seconds) this.AD_COOLDOWN_MS = Math.max(60, Number(cfg.monetag.preroll_cooldown_seconds) || 180) * 1000;
+                    if (cfg.monetag.exit_cooldown_seconds) this.INTERSTITIAL_COOLDOWN_MS = Math.max(60, Number(cfg.monetag.exit_cooldown_seconds) || 300) * 1000;
+                }
+            }
+        } catch { }
+
+        if (this.remoteConfig && this.remoteConfig.enabled === false) return;
+
         // Defer in-feed Adsterra iframe until after initial page load so browser spinner finishes immediately
-        setTimeout(() => this._mountAdSlot('inFeedAdContainer'), 1200);
+        setTimeout(() => {
+            this._mountAdSlot('inFeedAdContainer');
+            this._loadSocialBarScript();
+        }, 1200);
         // Run lightweight DOM bait check after page settles to detect adblockers
         setTimeout(() => {
             try {
@@ -169,7 +224,10 @@ const AdEngine = {
                 requestAnimationFrame(() => {
                     const blocked = bait.offsetHeight === 0 || getComputedStyle(bait).display === 'none';
                     bait.remove();
-                    if (blocked) this.onAdBlocked();
+                    if (blocked) {
+                        this._logEvent('ad_no_fill', 'web_adblock');
+                        this.onAdBlocked();
+                    }
                 });
             } catch { }
         }, 3500);
@@ -181,98 +239,553 @@ const AdEngine = {
         banner.id = 'mvAdblockNotice';
         banner.style.cssText = 'position:fixed;bottom:74px;left:50%;transform:translateX(-50%);z-index:9990;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.4);color:#f8fafc;padding:10px 16px;border-radius:12px;display:flex;align-items:center;gap:12px;max-width:92vw;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.5);';
         banner.innerHTML = '<span>🛡️ AdBlocker detected — disable it or tap a sponsor to keep 1080p streaming free!</span>' +
-            '<a href="https://uplcm.com/4/12213398" target="_blank" rel="noopener" style="background:#38BDF8;color:#06080D;font-weight:700;padding:5px 10px;border-radius:8px;text-decoration:none;white-space:nowrap;">Support</a>' +
+            '<a href="' + this._getSponsorLink('primary') + '" target="_blank" rel="noopener" style="background:#38BDF8;color:#06080D;font-weight:700;padding:5px 10px;border-radius:8px;text-decoration:none;white-space:nowrap;">Support</a>' +
             '<button type="button" onclick="sessionStorage.setItem(\'mv_adblock_dismissed\',\'1\');this.parentElement.remove();" style="background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>';
         document.body.appendChild(banner);
     },
 
     // ── Preroll ─────────────────────────────────────────────────────────────
     canShowPreroll() {
+        if (this.remoteConfig && this.remoteConfig.enabled === false) return false;
+        if (this.remoteConfig && this.remoteConfig.monetag && this.remoteConfig.monetag.preroll_enabled === false) return false;
         const last = this._getLastTime('mv_last_preroll');
         return (Date.now() - last) >= this.AD_COOLDOWN_MS;
     },
 
     /**
-     * Shows a 5-second skippable preroll overlay, then calls onComplete.
+     * Shows a skippable preroll overlay, then calls onComplete.
      * IMPORTANT: onComplete is ALWAYS called — either immediately (if capped)
      * or after the user skips / countdown expires. The stream should start
      * buffering in the background as soon as this function is called.
      */
+    _bannerObservers: {},
+    _activeVast: { preroll: null, exit: null },
+    _pausedMainForVast: false,
+    _vastResolvedCache: {},
+
+    _parseVastTime(val, fallback = 0) {
+        const s = String(val || '').trim();
+        if (!s || s.endsWith('%')) return fallback;
+        const parts = s.split(':');
+        if (parts.length === 3) {
+            const n = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+            return Number.isFinite(n) ? n : fallback;
+        }
+        const n = Number(s);
+        return Number.isFinite(n) ? n : fallback;
+    },
+
+    _isHttpUrl(u) {
+        const s = String(u || '').trim();
+        return s.startsWith('https://') || s.startsWith('http://');
+    },
+
+    _firePixels(urls) {
+        if (!Array.isArray(urls)) return;
+        urls.forEach((u) => {
+            if (!this._isHttpUrl(u)) return;
+            try {
+                const img = new Image();
+                img.referrerPolicy = 'no-referrer-when-downgrade';
+                img.src = u;
+            } catch { }
+        });
+    },
+
+    _parseVastXml(xmlText) {
+        const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+        if (!doc || doc.querySelector('parsererror')) return { ok: false, reason: 'xml_parse_error' };
+        const byLocal = (root, name) => {
+            const out = [];
+            const all = root.getElementsByTagName('*');
+            for (let i = 0; i < all.length; i++) {
+                if (all[i].localName === name) out.push(all[i]);
+            }
+            return out;
+        };
+        const adEl = byLocal(doc, 'Ad')[0];
+        if (!adEl) return { ok: false, reason: 'empty_vast' };
+        const collectCommon = (node, bucket) => {
+            byLocal(node, 'Impression').forEach((el) => {
+                const u = (el.textContent || '').trim();
+                if (this._isHttpUrl(u)) bucket.impressions.push(u);
+            });
+            byLocal(node, 'Error').forEach((el) => {
+                const u = (el.textContent || '').trim();
+                if (this._isHttpUrl(u)) bucket.errors.push(u);
+            });
+            byLocal(node, 'ClickTracking').forEach((el) => {
+                const u = (el.textContent || '').trim();
+                if (this._isHttpUrl(u)) bucket.click_tracking.push(u);
+            });
+            byLocal(node, 'Tracking').forEach((el) => {
+                const ev = (el.getAttribute('event') || '').trim();
+                const u = (el.textContent || '').trim();
+                if (ev && this._isHttpUrl(u)) {
+                    bucket.tracking[ev] = bucket.tracking[ev] || [];
+                    bucket.tracking[ev].push(u);
+                }
+            });
+        };
+        const bucket = { impressions: [], errors: [], click_tracking: [], tracking: {} };
+        const wrapper = byLocal(adEl, 'Wrapper')[0];
+        if (wrapper) {
+            collectCommon(wrapper, bucket);
+            const uriEl = byLocal(wrapper, 'VASTAdTagURI')[0];
+            const nextUrl = uriEl ? (uriEl.textContent || '').trim() : '';
+            if (!this._isHttpUrl(nextUrl)) return { ok: false, reason: 'empty_wrapper_uri' };
+            return { ok: false, wrapperUrl: nextUrl, bucket };
+        }
+        const inline = byLocal(adEl, 'InLine')[0];
+        if (!inline) return { ok: false, reason: 'no_inline' };
+        collectCommon(inline, bucket);
+
+        const media = byLocal(inline, 'MediaFile').map((el) => {
+            const fw = String(el.getAttribute('apiFramework') || '').toUpperCase();
+            if (fw.includes('VPAID') || fw.includes('SIMID')) return null;
+            const mime = String(el.getAttribute('type') || '').toLowerCase();
+            if (!['video/mp4', 'video/webm', 'video/x-mp4'].includes(mime)) return null;
+            const url = (el.textContent || '').trim();
+            if (!this._isHttpUrl(url)) return null;
+            const w = Number(el.getAttribute('width') || 0);
+            const br = Number(el.getAttribute('bitrate') || 0);
+            const score = (mime.includes('mp4') ? 10 : 0) + (w >= 360 && w <= 854 ? 5 : 1) - Math.abs(br - 600) / 10000;
+            return { score, url };
+        }).filter(Boolean).sort((a, b) => b.score - a.score);
+        if (!media.length) return { ok: false, reason: 'no_mp4_media' };
+
+        const linear = byLocal(inline, 'Linear')[0];
+        const rawSkip = linear ? this._parseVastTime(linear.getAttribute('skipoffset'), 5) : 5;
+        const skip_offset = Math.round(Math.max(5, Math.min(15, rawSkip > 0 ? rawSkip : 5)));
+        const durEl = byLocal(inline, 'Duration')[0];
+        const duration = Math.round(Math.max(1, durEl ? this._parseVastTime(durEl.textContent, 15) : 15));
+        const ctEl = byLocal(inline, 'ClickThrough')[0];
+        const click_url = ctEl && this._isHttpUrl((ctEl.textContent || '').trim()) ? (ctEl.textContent || '').trim() : '';
+        const titleEl = byLocal(inline, 'AdTitle')[0];
+        const ad_title = titleEl ? (titleEl.textContent || 'Sponsored').trim().slice(0, 80) : 'Sponsored';
+
+        return { ok: true, video_url: media[0].url, click_url, skip_offset, duration, ad_title, ...bucket };
+    },
+
+    _getVastTags(kind = 'preroll') {
+        const vp = (this.remoteConfig && this.remoteConfig.video_preroll) || {};
+        const out = [];
+        if (kind === 'exit' && this._isHttpUrl(vp.vast_exit_tag_url)) out.push(vp.vast_exit_tag_url.trim());
+        if (this._isHttpUrl(vp.vast_tag_url) && !out.includes(vp.vast_tag_url.trim())) out.push(vp.vast_tag_url.trim());
+        if (Array.isArray(vp.vast_fallback_urls)) {
+            vp.vast_fallback_urls.forEach((u) => {
+                const s = String(u || '').trim();
+                if (this._isHttpUrl(s) && !out.includes(s)) out.push(s);
+            });
+        }
+        return out;
+    },
+
+    _hasVastConfigured(kind = 'preroll') {
+        const cfg = this.remoteConfig || {};
+        if (cfg.enabled === false) return false;
+        const vp = cfg.video_preroll || {};
+        if (vp.enabled === false) return false;
+        if (kind === 'exit' && vp.exit_vast_enabled === false) return false;
+        return this._getVastTags(kind).length > 0;
+    },
+
+    async _resolveVastTag(kind = 'preroll') {
+        const vp = (this.remoteConfig && this.remoteConfig.video_preroll) || {};
+        const timeoutMs = Math.max(1500, Math.min(4500, Number(vp.preroll_vast_timeout_ms) || 3500));
+        const tags = this._getVastTags(kind);
+        if (!tags.length) return { ok: false, reason: 'no_vast_tag' };
+
+        const fetchWithTimeout = async (url) => {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), timeoutMs);
+            try {
+                const res = await fetch(url, { signal: ctrl.signal, credentials: 'omit' });
+                if (!res.ok) return null;
+                return await res.text();
+            } catch {
+                return null;
+            } finally {
+                clearTimeout(t);
+            }
+        };
+
+        // 1) Try browser-direct first so demand networks see real visitor IP/geo/UA.
+        let url = tags[0];
+        const merged = { impressions: [], errors: [], click_tracking: [], tracking: {} };
+        const mergeBucket = (b) => {
+            if (!b) return;
+            merged.impressions.push(...(b.impressions || []));
+            merged.errors.push(...(b.errors || []));
+            merged.click_tracking.push(...(b.click_tracking || []));
+            Object.entries(b.tracking || {}).forEach(([k, arr]) => {
+                merged.tracking[k] = (merged.tracking[k] || []).concat(arr || []);
+            });
+        };
+        for (let hop = 0; hop < 3; hop++) {
+            const xml = await fetchWithTimeout(url);
+            if (!xml) break;
+            const parsed = this._parseVastXml(xml);
+            if (parsed.ok) {
+                mergeBucket(parsed);
+                return { ...parsed, ...merged };
+            }
+            if (parsed.wrapperUrl) {
+                mergeBucket(parsed.bucket);
+                url = parsed.wrapperUrl;
+                continue;
+            }
+            break;
+        }
+
+        // 2) Fallback: server-side SSRF-safe XML resolver (handles non-CORS VAST tags).
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const res = await fetch(`/api/ads/vast/resolve?kind=${encodeURIComponent(kind)}&index=0`, { signal: ctrl.signal });
+            if (res.ok) {
+                const j = await res.json();
+                if (j && j.ok && this._isHttpUrl(j.video_url)) return j;
+            }
+        } catch { } finally {
+            clearTimeout(t);
+        }
+        return { ok: false, reason: 'vast_unavailable' };
+    },
+
+    _stopVastVideo(kind = 'preroll') {
+        const state = this._activeVast[kind];
+        if (!state) return;
+        this._activeVast[kind] = null;
+        if (state.skipTimer) clearInterval(state.skipTimer);
+        if (state.stallTimer) clearTimeout(state.stallTimer);
+        const video = state.video;
+        if (video) {
+            try { video.pause(); } catch { }
+            try { video.removeAttribute('src'); video.load(); } catch { }
+            video.onplay = null;
+            video.ontimeupdate = null;
+            video.onended = null;
+            video.onerror = null;
+            video.onclick = null;
+        }
+        if (state.wrap) state.wrap.style.display = 'none';
+        if (state.clickBtn) state.clickBtn.style.display = 'none';
+        if (kind === 'preroll' && this._pausedMainForVast) {
+            this._pausedMainForVast = false;
+        }
+    },
+
+    _playVastVideo(kind, ad, { onSkipState, onFinished }) {
+        const isExit = kind === 'exit';
+        const wrap = document.getElementById(isExit ? 'exitVastWrap' : 'prerollVastWrap');
+        const video = document.getElementById(isExit ? 'exitVastVideo' : 'prerollVastVideo');
+        const muteBtn = document.getElementById(isExit ? 'exitVastMuteBtn' : 'prerollVastMuteBtn');
+        const clickBtn = document.getElementById(isExit ? 'exitVastClickBtn' : 'prerollVastClickBtn');
+        const timerBadge = isExit ? document.getElementById('exitVastTimer') : null;
+        if (!wrap || !video || !ad || !ad.ok) return false;
+
+        this._stopVastVideo(kind);
+        if (!isExit) {
+            try {
+                const mainV = getCinemaVideoElement();
+                if (mainV && !mainV.paused) {
+                    mainV.pause();
+                    this._pausedMainForVast = true;
+                }
+            } catch { }
+        }
+
+        const fired = new Set();
+        const fireOnce = (key, urls) => {
+            if (fired.has(key)) return;
+            fired.add(key);
+            this._firePixels(urls);
+        };
+        const openClick = () => {
+            if (!this._isHttpUrl(ad.click_url)) return;
+            this._firePixels(ad.click_tracking || []);
+            this._logEvent('ad_show', isExit ? 'web_exit_vast_click' : 'web_preroll_vast_click');
+            try { window.open(ad.click_url, '_blank', 'noopener'); } catch { }
+        };
+
+        wrap.style.display = 'block';
+        video.muted = true;
+        video.playsInline = true;
+        video.src = ad.video_url;
+        if (muteBtn) {
+            muteBtn.textContent = '🔇 Unmute';
+            muteBtn.onclick = (e) => {
+                e.stopPropagation();
+                video.muted = !video.muted;
+                muteBtn.textContent = video.muted ? '🔇 Unmute' : '🔊 Sound';
+            };
+        }
+        if (clickBtn) {
+            if (this._isHttpUrl(ad.click_url)) {
+                clickBtn.href = ad.click_url;
+                clickBtn.style.display = 'inline-block';
+                clickBtn.onclick = () => {
+                    this._firePixels(ad.click_tracking || []);
+                    this._logEvent('ad_show', isExit ? 'web_exit_vast_click' : 'web_preroll_vast_click');
+                };
+            } else {
+                clickBtn.style.display = 'none';
+            }
+        }
+        video.onclick = openClick;
+
+        const skipAfter = Math.max(5, Number(ad.skip_offset) || 5);
+        let secsLeft = skipAfter;
+        const state = { video, wrap, clickBtn, skipTimer: null, stallTimer: null, ad, fired };
+        this._activeVast[kind] = state;
+
+        if (onSkipState) onSkipState(secsLeft, false);
+        if (timerBadge) timerBadge.textContent = `Ad · ${secsLeft}s`;
+
+        state.skipTimer = setInterval(() => {
+            secsLeft = Math.max(0, secsLeft - 1);
+            if (secsLeft <= 0) {
+                clearInterval(state.skipTimer);
+                state.skipTimer = null;
+                if (timerBadge) timerBadge.textContent = 'Ad · Ready to close';
+                if (onSkipState) onSkipState(0, true);
+            } else {
+                if (timerBadge) timerBadge.textContent = `Ad · ${secsLeft}s`;
+                if (onSkipState) onSkipState(secsLeft, false);
+            }
+        }, 1000);
+
+        // Fail open cleanly if MP4 doesn't start within 4s (never freeze user).
+        state.stallTimer = setTimeout(() => {
+            if (video.readyState < 2 || video.currentTime < 0.05) {
+                this._logEvent('ad_no_fill', isExit ? 'web_exit_vast_stall' : 'web_preroll_vast_stall');
+                this._stopVastVideo(kind);
+                if (onFinished) onFinished(false);
+            }
+        }, 4000);
+
+        video.onplay = () => {
+            if (state.stallTimer) { clearTimeout(state.stallTimer); state.stallTimer = null; }
+            fireOnce('imp', ad.impressions || []);
+            fireOnce('start', (ad.tracking && ad.tracking.start) || []);
+            this._logEvent('ad_impression', isExit ? 'web_exit_vast' : 'web_preroll_vast');
+        };
+        video.ontimeupdate = () => {
+            const d = video.duration || ad.duration || 0;
+            if (d <= 0) return;
+            const r = video.currentTime / d;
+            if (r >= 0.25) fireOnce('q1', (ad.tracking && ad.tracking.firstQuartile) || []);
+            if (r >= 0.5) fireOnce('q2', (ad.tracking && ad.tracking.midpoint) || []);
+            if (r >= 0.75) fireOnce('q3', (ad.tracking && ad.tracking.thirdQuartile) || []);
+        };
+        video.onended = () => {
+            fireOnce('complete', (ad.tracking && ad.tracking.complete) || []);
+            this._stopVastVideo(kind);
+            if (onFinished) onFinished(true);
+        };
+        video.onerror = () => {
+            this._firePixels((ad.errors || []).map(u => u.replace('[ERRORCODE]', '400')));
+            this._logEvent('ad_no_fill', isExit ? 'web_exit_vast_error' : 'web_preroll_vast_error');
+            this._stopVastVideo(kind);
+            if (onFinished) onFinished(false);
+        };
+
+        video.play().catch(() => {
+            this._stopVastVideo(kind);
+            if (onFinished) onFinished(false);
+        });
+        return true;
+    },
+
+    _observeLazyBanner(slotId, placement) {
+        this._disconnectLazyBanner(slotId);
+        const el = document.getElementById(slotId);
+        if (!el) return;
+        const mountOnce = () => {
+            if (el.dataset.mvMounted === '1') return;
+            el.dataset.mvMounted = '1';
+            this._mountAdSlot(slotId);
+            this._logEvent('ad_impression', placement);
+        };
+        if (typeof IntersectionObserver === 'undefined') {
+            setTimeout(mountOnce, 250);
+            return;
+        }
+        const obs = new IntersectionObserver((entries) => {
+            if (entries.some(e => e.isIntersecting)) {
+                mountOnce();
+                this._disconnectLazyBanner(slotId);
+            }
+        }, { rootMargin: '120px 0px' });
+        obs.observe(el);
+        this._bannerObservers[slotId] = obs;
+    },
+
+    _disconnectLazyBanner(slotId) {
+        const obs = this._bannerObservers[slotId];
+        if (obs) {
+            try { obs.disconnect(); } catch { }
+            delete this._bannerObservers[slotId];
+        }
+        const el = document.getElementById(slotId);
+        if (el) delete el.dataset.mvMounted;
+    },
+
     _mountAdSlot(slotId) {
         const el = document.getElementById(slotId);
         if (!el) return;
+        const cfg = this.remoteConfig || {};
+        if (cfg.enabled === false) return;
+        const adsterra = cfg.adsterra || {};
+        if (adsterra.enabled === false || adsterra.native_banner_enabled === false) return;
         const ts = Date.now();
+        const rawList = Array.isArray(adsterra.banner_keys) && adsterra.banner_keys.length > 0
+            ? adsterra.banner_keys
+            : [adsterra.banner_key || 'f3918f5d4e57ad6e121654525d08f492'];
+        const normalized = rawList.map((entry) => {
+            if (entry && typeof entry === 'object') {
+                const k = String(entry.key || '').trim();
+                const w = Number(entry.w || 320);
+                const h = Number(entry.h || 50);
+                return /^[a-fA-F0-9]{16,64}$/.test(k) ? { key: k, w, h } : null;
+            }
+            const k = String(entry || '').trim();
+            return /^[a-fA-F0-9]{16,64}$/.test(k) ? { key: k, w: 320, h: 50 } : null;
+        }).filter(Boolean);
+        const active = normalized.length > 0 ? normalized : [{ key: 'f3918f5d4e57ad6e121654525d08f492', w: 320, h: 50 }];
+        const buildIframe = (item, slotIdx, fbKind) => {
+            const fb = encodeURIComponent(this._getSponsorLink(fbKind));
+            return `<iframe title="Sponsored Banner ${slotIdx}" src="/static/ad_banner.html?slot=${slotIdx}&key=${item.key}&w=${item.w}&h=${item.h}&fallback=${fb}&t=${ts}" width="${item.w}" height="${item.h}" loading="lazy" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;max-width:100%;"></iframe>`;
+        };
+
         if (slotId === 'inFeedAdContainer') {
-            el.innerHTML = [1, 2, 3].map((s) =>
-                `<iframe title="Sponsored Banner ${s}" src="/static/ad_banner.html?slot=${s}&t=${ts}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`
-            ).join('');
+            const seen = new Set();
+            const unique = active.filter((item) => {
+                if (seen.has(item.key)) return false;
+                seen.add(item.key);
+                return true;
+            });
+            el.innerHTML = unique.map((item, idx) => buildIframe(item, idx + 1, idx % 2 === 1 ? 'secondary' : 'primary')).join('');
+            this._logEvent('ad_impression', 'web_infeed_banner');
             return;
         }
-        el.innerHTML = `<iframe title="Sponsored Banner" src="/static/ad_banner.html?slot=1&t=${ts}" width="320" height="50" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;"></iframe>`;
+        // Prefer 300x250 rectangle zone for detail/player-bottom/modal if configured.
+        const rectItem = active.find(i => i.w === 300 && i.h === 250);
+        const pick = (rectItem && (slotId === 'detailAdSlot' || slotId === 'playerBottomAdSlot' || slotId === 'interstitialAdSlot'))
+            ? rectItem
+            : active[0];
+        el.innerHTML = buildIframe(pick, 1, slotId === 'detailAdSlot' ? 'secondary' : 'primary');
     },
 
     _unmountAdSlot(slotId) {
         const el = document.getElementById(slotId);
-        if (el) el.innerHTML = '';
+        if (el) {
+            el.innerHTML = '';
+            delete el.dataset.mvMounted;
+        }
     },
 
-    runPrerollIfEligible(onComplete) {
+    runPrerollIfEligible(onComplete, opts = {}) {
+        const allowVast = opts.allowVast !== false;
         if (!this.canShowPreroll()) {
             if (typeof onComplete === 'function') onComplete();
             return;
         }
 
+        const vp = (this.remoteConfig && this.remoteConfig.video_preroll) || {};
+        const vastCooldownMs = Math.max(60, Number(vp.preroll_vast_cooldown_seconds) || 600) * 1000;
+        const canRunVast = allowVast && this._hasVastConfigured('preroll') && (Date.now() - this._getLastTime('mv_last_preroll_vast')) >= vastCooldownMs;
+
         this._setLastTime('mv_last_preroll');
         this.onPrerollCompleteCallback = onComplete;
-        this.prerollSecondsLeft = this.PREROLL_DURATION;
-        this._mountAdSlot('prerollAdSlot');
 
         const overlay = document.getElementById('cinemaPrerollOverlay');
         const timerText = document.getElementById('prerollTimerText');
         const skipBtn = document.getElementById('prerollSkipBtn');
         const progressBar = document.getElementById('prerollProgressBar');
+        const bannerSlot = document.getElementById('prerollAdSlot');
+        const bannerLink = document.getElementById('prerollAdLink');
 
         if (!overlay) {
-            // Overlay HTML missing — just call through
             if (typeof onComplete === 'function') onComplete();
             return;
         }
 
-        // Show overlay
-        overlay.style.display = 'flex';
-        if (timerText) timerText.textContent = `Movie starts in ${this.prerollSecondsLeft}s`;
-        if (skipBtn) { skipBtn.disabled = true; skipBtn.classList.remove('can-skip'); skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`; }
-        if (progressBar) { progressBar.style.transition = 'none'; progressBar.style.width = '100%'; }
-
-        // Animate progress bar smoothly over the full duration
-        requestAnimationFrame(() => {
-            if (progressBar) {
-                progressBar.style.transition = `width ${this.PREROLL_DURATION}s linear`;
-                progressBar.style.width = '0%';
-            }
-        });
-
-        // Tick countdown every second
-        this.prerollTimer = setInterval(() => {
-            this.prerollSecondsLeft--;
-            if (this.prerollSecondsLeft <= 0) {
-                clearInterval(this.prerollTimer);
-                this.prerollTimer = null;
-                if (timerText) timerText.textContent = 'Continue →';
-                if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Continue →'; }
-                // Auto-close after 2 more seconds if user does nothing
-                setTimeout(() => this.dismissPreroll(), 2000);
-            } else {
-                if (timerText) timerText.textContent = `Movie starts in ${this.prerollSecondsLeft}s`;
-                if (this.prerollSecondsLeft <= 2 && skipBtn) {
-                    skipBtn.disabled = false;
-                    skipBtn.classList.add('can-skip');
-                    skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`;
-                } else if (skipBtn) {
-                    skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`;
+        const runBannerFallback = () => {
+            this._stopVastVideo('preroll');
+            if (bannerSlot) bannerSlot.style.display = 'flex';
+            if (bannerLink) bannerLink.style.display = '';
+            this._logEvent('ad_impression', 'web_preroll');
+            this.prerollSecondsLeft = this.PREROLL_DURATION;
+            this._mountAdSlot('prerollAdSlot');
+            overlay.style.display = 'flex';
+            if (timerText) timerText.textContent = `Movie starts in ${this.prerollSecondsLeft}s`;
+            if (skipBtn) { skipBtn.disabled = true; skipBtn.classList.remove('can-skip'); skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`; }
+            if (progressBar) { progressBar.style.transition = 'none'; progressBar.style.width = '100%'; }
+            requestAnimationFrame(() => {
+                if (progressBar) {
+                    progressBar.style.transition = `width ${this.PREROLL_DURATION}s linear`;
+                    progressBar.style.width = '0%';
                 }
+            });
+            if (this.prerollTimer) clearInterval(this.prerollTimer);
+            this.prerollTimer = setInterval(() => {
+                this.prerollSecondsLeft--;
+                if (this.prerollSecondsLeft <= 0) {
+                    clearInterval(this.prerollTimer);
+                    this.prerollTimer = null;
+                    if (timerText) timerText.textContent = 'Continue →';
+                    if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Continue →'; }
+                    setTimeout(() => this.dismissPreroll(false), 2000);
+                } else {
+                    if (timerText) timerText.textContent = `Movie starts in ${this.prerollSecondsLeft}s`;
+                    if (this.prerollSecondsLeft <= 2 && skipBtn) {
+                        skipBtn.disabled = false;
+                        skipBtn.classList.add('can-skip');
+                        skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`;
+                    } else if (skipBtn) {
+                        skipBtn.textContent = `Skip in ${this.prerollSecondsLeft}s`;
+                    }
+                }
+            }, 1000);
+        };
+
+        if (!canRunVast) {
+            runBannerFallback();
+            return;
+        }
+
+        // Show overlay immediately while resolving VAST (3.5s hard cap -> fail open to movie/banner).
+        if (bannerSlot) bannerSlot.style.display = 'none';
+        if (bannerLink) bannerLink.style.display = 'none';
+        overlay.style.display = 'flex';
+        if (timerText) timerText.textContent = 'Loading sponsor video…';
+        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad →'; }
+
+        this._resolveVastTag('preroll').then((ad) => {
+            if (!this.onPrerollCompleteCallback) return; // already dismissed
+            if (!ad || !ad.ok) {
+                this._logEvent('ad_no_fill', 'web_preroll_vast');
+                // Fail open directly to the movie so slow/empty VAST never hurts start time.
+                this.dismissPreroll(false);
+                return;
             }
-        }, 1000);
+            this._setLastTime('mv_last_preroll_vast');
+            const started = this._playVastVideo('preroll', ad, {
+                onSkipState: (left, canSkip) => {
+                    if (canSkip) {
+                        if (timerText) timerText.textContent = 'You can skip now';
+                        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad →'; }
+                    } else {
+                        if (timerText) timerText.textContent = `Ad · ${left}s`;
+                        if (skipBtn) { skipBtn.disabled = true; skipBtn.classList.remove('can-skip'); skipBtn.textContent = `Skip in ${left}s`; }
+                    }
+                },
+                onFinished: () => this.dismissPreroll(false),
+            });
+            if (!started) this.dismissPreroll(false);
+        }).catch(() => this.dismissPreroll(false));
     },
 
     dismissPreroll(fromUserClick = false) {
@@ -280,12 +793,22 @@ const AdEngine = {
             clearInterval(this.prerollTimer);
             this.prerollTimer = null;
         }
+        const active = this._activeVast.preroll;
+        if (active && active.ad && active.ad.tracking && active.ad.tracking.skip) {
+            this._firePixels(active.ad.tracking.skip);
+        }
+        this._stopVastVideo('preroll');
+        const bannerSlot = document.getElementById('prerollAdSlot');
+        const bannerLink = document.getElementById('prerollAdLink');
+        if (bannerSlot) bannerSlot.style.display = 'flex';
+        if (bannerLink) bannerLink.style.display = '';
         const overlay = document.getElementById('cinemaPrerollOverlay');
         if (overlay) overlay.style.display = 'none';
         this._unmountAdSlot('prerollAdSlot');
 
         if (fromUserClick) {
-            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch { }
+            this._logEvent('ad_show', 'web_preroll_cta');
+            try { window.open(this._getSponsorLink('primary'), '_blank', 'noopener'); } catch { }
         }
 
         if (typeof this.onPrerollCompleteCallback === 'function') {
@@ -295,24 +818,88 @@ const AdEngine = {
         }
     },
 
-    // ── Exit Interstitial ───────────────────────────────────────────────────
+    // ── Exit Interstitial (plays VAST video on movie close when configured) ─
     canShowExitInterstitial() {
+        if (this.remoteConfig && this.remoteConfig.enabled === false) return false;
+        if (this.remoteConfig && this.remoteConfig.monetag && this.remoteConfig.monetag.exit_interstitial_enabled === false) return false;
         const last = this._getLastTime('mv_last_exit_ad');
         return (Date.now() - last) >= this.INTERSTITIAL_COOLDOWN_MS;
     },
 
-    showExitInterstitial() {
-        if (!this.canShowExitInterstitial()) return;
-        this._setLastTime('mv_last_exit_ad');
+    showExitInterstitial(opts = {}) {
+        const trigger = opts.trigger || 'detail_close';
+        const vp = (this.remoteConfig && this.remoteConfig.video_preroll) || {};
+        const exitVastCooldownMs = Math.max(60, Number(vp.exit_vast_cooldown_seconds) || 300) * 1000;
+        const tryVast = trigger === 'movie_close' && this._hasVastConfigured('exit') && (Date.now() - this._getLastTime('mv_last_exit_vast')) >= exitVastCooldownMs;
+
         const modal = document.getElementById('exitInterstitialModal');
-        if (modal) {
-            this._mountAdSlot('interstitialAdSlot');
+        const closeBtn = document.getElementById('exitInterstitialCloseBtn');
+        const slotEl = document.getElementById('interstitialAdSlot');
+
+        if (!tryVast) {
+            if (!this.canShowExitInterstitial()) return;
+            this._setLastTime('mv_last_exit_ad');
+            this._logEvent('ad_impression', 'web_exit');
+            if (modal) {
+                this._stopVastVideo('exit');
+                if (slotEl) slotEl.style.display = 'flex';
+                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
+                this._mountAdSlot('interstitialAdSlot');
+                modal.style.display = 'flex';
+                modal.classList.add('active');
+            }
+            return;
+        }
+
+        if (!modal) return;
+        this._resolveVastTag('exit').then((ad) => {
+            if (!ad || !ad.ok) {
+                this._logEvent('ad_no_fill', 'web_exit_vast');
+                if (!this.canShowExitInterstitial()) return;
+                this._setLastTime('mv_last_exit_ad');
+                if (slotEl) slotEl.style.display = 'flex';
+                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
+                this._mountAdSlot('interstitialAdSlot');
+                modal.style.display = 'flex';
+                modal.classList.add('active');
+                return;
+            }
+            this._setLastTime('mv_last_exit_vast');
+            this._setLastTime('mv_last_exit_ad');
+            if (slotEl) slotEl.style.display = 'none';
             modal.style.display = 'flex';
             modal.classList.add('active');
-        }
+            const started = this._playVastVideo('exit', ad, {
+                onSkipState: (left, canSkip) => {
+                    if (!closeBtn) return;
+                    if (canSkip) {
+                        closeBtn.disabled = false;
+                        closeBtn.textContent = 'Skip & Back to Movies';
+                    } else {
+                        closeBtn.disabled = true;
+                        closeBtn.textContent = `Skip in ${left}s`;
+                    }
+                },
+                onFinished: () => this.closeExitInterstitial(false),
+            });
+            if (!started) {
+                if (slotEl) slotEl.style.display = 'flex';
+                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
+                this._mountAdSlot('interstitialAdSlot');
+            }
+        }).catch(() => { });
     },
 
     closeExitInterstitial(fromUserClick = false) {
+        const active = this._activeVast.exit;
+        if (active && active.ad && active.ad.tracking && active.ad.tracking.skip) {
+            this._firePixels(active.ad.tracking.skip);
+        }
+        this._stopVastVideo('exit');
+        const closeBtn = document.getElementById('exitInterstitialCloseBtn');
+        if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
+        const slotEl = document.getElementById('interstitialAdSlot');
+        if (slotEl) slotEl.style.display = 'flex';
         const modal = document.getElementById('exitInterstitialModal');
         if (modal) {
             modal.classList.remove('active');
@@ -320,17 +907,20 @@ const AdEngine = {
         }
         this._unmountAdSlot('interstitialAdSlot');
         if (fromUserClick) {
-            try { window.open('https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41', '_blank', 'noopener'); } catch { }
+            this._logEvent('ad_show', 'web_exit_cta');
+            try { window.open(this._getSponsorLink('secondary'), '_blank', 'noopener'); } catch { }
         }
     },
 
     // ── Pause Smartlink Overlay ─────────────────────────────────────────────
     showPauseSmartlink() {
+        if (this.remoteConfig && this.remoteConfig.enabled === false) return;
         const last = this._getLastTime('mv_last_pause_ad');
         if ((Date.now() - last) < 60000) return;
         const overlay = document.getElementById('pauseSmartlinkOverlay');
         if (!overlay) return;
         this._setLastTime('mv_last_pause_ad');
+        this._logEvent('ad_impression', 'web_pause');
         this._mountAdSlot('pauseAdSlot');
         overlay.style.display = 'flex';
     },
@@ -340,7 +930,8 @@ const AdEngine = {
         if (overlay) overlay.style.display = 'none';
         this._unmountAdSlot('pauseAdSlot');
         if (openSmartlink) {
-            try { window.open('https://uplcm.com/4/12213398', '_blank', 'noopener'); } catch { }
+            this._logEvent('ad_show', 'web_pause_cta');
+            try { window.open(this._getSponsorLink('primary'), '_blank', 'noopener'); } catch { }
         }
     },
 
@@ -358,10 +949,11 @@ const AdEngine = {
     }
 };
 
-window.skipPrerollAd = () => AdEngine.dismissPreroll(true);
-window.closeExitInterstitial = () => AdEngine.closeExitInterstitial(true);
+// Never pop unwanted direct-link tabs on Skip / Close / Resume (protects UX & traffic quality score).
+window.skipPrerollAd = () => AdEngine.dismissPreroll(false);
+window.closeExitInterstitial = () => AdEngine.closeExitInterstitial(false);
 window.resumeFromPauseAd = () => {
-    AdEngine.hidePauseSmartlink(true);
+    AdEngine.hidePauseSmartlink(false);
     const v = document.getElementById('videoPlayer');
     if (v && v.paused) v.play().catch(() => { });
 };
@@ -3582,7 +4174,8 @@ async function quickPlay(subjectId, title, startTime = 0) {
     let adDoneResolve;
     const adDonePromise = new Promise(res => { adDoneResolve = res; });
     if (typeof AdEngine !== 'undefined') {
-        AdEngine.runPrerollIfEligible(() => adDoneResolve());
+        AdEngine.runPrerollIfEligible(() => adDoneResolve(), { allowVast: true });
+        AdEngine._observeLazyBanner('playerBottomAdSlot', 'web_player_banner');
     } else {
         adDoneResolve(); // No ad engine — resolve instantly
     }
@@ -5693,8 +6286,8 @@ function downloadCurrentStream() {
     };
 
     if (typeof AdEngine !== 'undefined' && AdEngine.canShowPreroll()) {
-        // Reuse preroll overlay — it auto-resolves after 5s and calls startDownload
-        AdEngine.runPrerollIfEligible(startDownload);
+        // Download gate uses short banner only (never blocks file download with VAST video).
+        AdEngine.runPrerollIfEligible(startDownload, { allowVast: false });
     } else {
         startDownload();
     }
@@ -5781,9 +6374,11 @@ function closePlayerModal() {
     currentEpisode = 0;
     activeMediaMeta = null;
 
-    // Show exit interstitial if eligible
+    // Unmount lazy player-bottom banner and show exit ad (VAST video when configured)
     if (typeof AdEngine !== 'undefined') {
-        AdEngine.showExitInterstitial();
+        AdEngine._disconnectLazyBanner('playerBottomAdSlot');
+        AdEngine._unmountAdSlot('playerBottomAdSlot');
+        AdEngine.showExitInterstitial({ trigger: 'movie_close' });
     }
 }
 
@@ -6480,6 +7075,9 @@ async function openDetailsModal(subjectId) {
         modal.classList.add('active');
     }
     document.body.style.overflow = 'hidden';
+    if (typeof AdEngine !== 'undefined') {
+        AdEngine._observeLazyBanner('detailAdSlot', 'web_detail_banner');
+    }
 
     document.getElementById('detailTitleText').textContent = 'Loading…';
     document.getElementById('detailPlotText').textContent = '';
@@ -6895,7 +7493,8 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
     let adDoneResolve;
     const adDonePromise = new Promise(res => { adDoneResolve = res; });
     if (typeof AdEngine !== 'undefined') {
-        AdEngine.runPrerollIfEligible(() => adDoneResolve());
+        AdEngine.runPrerollIfEligible(() => adDoneResolve(), { allowVast: true });
+        AdEngine._observeLazyBanner('playerBottomAdSlot', 'web_player_banner');
     } else {
         adDoneResolve();
     }
@@ -7039,8 +7638,12 @@ function closeDetailModal(isTransitionToPlay = false) {
         modal.style.display = 'none';
     }
     document.body.style.overflow = '';
+    if (typeof AdEngine !== 'undefined') {
+        AdEngine._disconnectLazyBanner('detailAdSlot');
+        AdEngine._unmountAdSlot('detailAdSlot');
+    }
     if (!isTransitionToPlay && typeof AdEngine !== 'undefined') {
-        AdEngine.showExitInterstitial();
+        AdEngine.showExitInterstitial({ trigger: 'detail_close' });
     }
 }
 

@@ -1,6 +1,7 @@
 {
   "enabled": true,
   "test_mode": false,
+  "web_ads_txt": [],
   "monetag": {
     "enabled": true,
     "zone_id": "306845",
@@ -18,15 +19,23 @@
     "social_bar_script_url": "https://bancadeltempoidea.org/14/864b2583dd6f8b32bbfd87b7b4af65c8",
     "direct_link": "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41",
     "native_banner_enabled": true,
-    "banner_key": ""
+    "banner_key": "f3918f5d4e57ad6e121654525d08f492",
+    "banner_keys": []
   },
   "video_preroll": {
     "enabled": true,
     "duration_seconds": 5,
     "skip_delay_seconds": 5,
+    "preroll_vast_timeout_ms": 3500,
+    "preroll_vast_cooldown_seconds": 600,
+    "exit_vast_enabled": true,
+    "exit_vast_cooldown_seconds": 300,
     "sponsor_name": "Cinema Cloud Partner",
     "sponsor_url": "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41",
-    "video_ad_url": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+    "video_ad_url": "",
+    "vast_tag_url": "",
+    "vast_exit_tag_url": "",
+    "vast_fallback_urls": []
   },
   "download_gate": {
     "enabled": true,

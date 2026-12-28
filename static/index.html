@@ -19,6 +19,7 @@
     <link rel="icon" type="image/png" href="/static/favicon.png">
     <link rel="apple-touch-icon" href="/static/favicon.png">
     <meta name="google-site-verification" content="google1959fa4af283edbd">
+    <meta name="c622637e6de81a3a7be32f27ea8028bda0ea8b27" content="c622637e6de81a3a7be32f27ea8028bda0ea8b27" />
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
@@ -1296,6 +1297,15 @@
                         </div>
                         <div class="preroll-ad-body" id="prerollAdBody"
                             style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+                            <div id="prerollVastWrap"
+                                style="display:none;position:relative;width:100%;max-width:560px;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.14);">
+                                <video id="prerollVastVideo" playsinline muted preload="auto"
+                                    style="width:100%;height:100%;object-fit:contain;background:#000;cursor:pointer;"></video>
+                                <button type="button" id="prerollVastMuteBtn"
+                                    style="position:absolute;bottom:10px;left:10px;background:rgba(0,0,0,0.72);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;z-index:2;">🔇 Unmute</button>
+                                <a id="prerollVastClickBtn" href="#" target="_blank" rel="noopener"
+                                    style="display:none;position:absolute;bottom:10px;right:10px;background:rgba(229,9,20,0.92);color:#fff;text-decoration:none;border-radius:8px;padding:5px 12px;font-size:12px;font-weight:800;z-index:2;">Learn More ↗</a>
+                            </div>
                             <div id="prerollAdSlot"
                                 style="display:flex;justify-content:center;align-items:center;min-height:54px;"></div>
                             <a id="prerollAdLink" href="https://uplcm.com/4/12213398" target="_blank" rel="noopener"
@@ -1762,6 +1772,14 @@
                     </div>
                 </div>
 
+                <!-- Fixed-height lazy banner BELOW player meta strip (never overlaps video or controls) -->
+                <div id="playerBottomAdWrap"
+                    style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:66px;margin:10px 0 6px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);">
+                    <span style="font-size:10px;letter-spacing:0.6px;text-transform:uppercase;color:#64748b;font-weight:700;">Sponsored</span>
+                    <div id="playerBottomAdSlot"
+                        style="display:flex;justify-content:center;align-items:center;width:100%;min-height:50px;"></div>
+                </div>
+
                 <!-- Hidden legacy controls for JS compatibility -->
                 <div style="display:none;" aria-hidden="true">
                     <select id="playerServerSelect" onchange="changePlayerServer(this.value)">
@@ -1888,6 +1906,14 @@
                         <div class="season-tabs" id="detailSeasonTabs"></div>
                         <div class="episodes-grid" id="detailEpisodesGrid"></div>
                     </div>
+
+                    <!-- Fixed-height lazy banner in detail modal (below metadata & episodes, zero layout shift) -->
+                    <div id="detailAdWrap"
+                        style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:66px;margin-top:18px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);">
+                        <span style="font-size:10px;letter-spacing:0.6px;text-transform:uppercase;color:#64748b;font-weight:700;">Sponsored</span>
+                        <div id="detailAdSlot"
+                            style="display:flex;justify-content:center;align-items:center;width:100%;min-height:50px;"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -1933,10 +1959,21 @@
                 <p class="interstitial-desc">Discover more trending releases, Hollywood blockbusters, and 1080p
                     downloads.</p>
             </div>
+            <div id="exitVastWrap"
+                style="display:none;position:relative;width:100%;max-width:520px;aspect-ratio:16/9;margin:0 auto 12px;background:#000;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,0.14);">
+                <video id="exitVastVideo" playsinline muted preload="auto"
+                    style="width:100%;height:100%;object-fit:contain;background:#000;cursor:pointer;"></video>
+                <span id="exitVastTimer"
+                    style="position:absolute;top:10px;right:10px;background:rgba(0,0,0,0.72);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;z-index:2;">Ad</span>
+                <button type="button" id="exitVastMuteBtn"
+                    style="position:absolute;bottom:10px;left:10px;background:rgba(0,0,0,0.72);color:#fff;border:1px solid rgba(255,255,255,0.25);border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;cursor:pointer;z-index:2;">🔇 Unmute</button>
+                <a id="exitVastClickBtn" href="#" target="_blank" rel="noopener"
+                    style="display:none;position:absolute;bottom:10px;right:10px;background:rgba(229,9,20,0.92);color:#fff;text-decoration:none;border-radius:8px;padding:5px 12px;font-size:12px;font-weight:800;z-index:2;">Learn More ↗</a>
+            </div>
             <div id="interstitialAdSlot" class="interstitial-ad-slot"
                 style="display:flex;justify-content:center;align-items:center;min-height:58px;"></div>
             <div class="interstitial-actions">
-                <button class="btn btn-secondary btn-block" onclick="closeExitInterstitial()">Back to Movies</button>
+                <button id="exitInterstitialCloseBtn" class="btn btn-secondary btn-block" onclick="closeExitInterstitial()">Back to Movies</button>
             </div>
         </div>
     </div>
@@ -2104,7 +2141,8 @@
             </div>
             <div id="feedbackApologyNote"
                 style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(225,29,72,0.1);border:1px solid rgba(225,29,72,0.28);font-size:12px;line-height:1.45;color:#fecdd3;">
-                We sincerely apologize for any recent playback or loading inconveniences — we are actively improving MovieVerse and read every message!
+                We sincerely apologize for any recent playback or loading inconveniences — we are actively improving
+                MovieVerse and read every message!
             </div>
             <form id="requestReportForm" onsubmit="submitUserRequestForm(event)"
                 style="display:flex;flex-direction:column;gap:10px;">
@@ -2112,7 +2150,8 @@
                 <input type="hidden" id="reqSubjectIdInput" value="">
                 <input type="hidden" id="reqServerInput" value="">
                 <div id="reqTitleGroup">
-                    <label id="reqTitleLabel" style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Movie / Series /
+                    <label id="reqTitleLabel"
+                        style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Movie / Series /
                         Channel Name *</label>
                     <input id="reqTitleInput" type="text" required
                         placeholder="e.g. Mirzapur, Dar E Nijaat, Game of Thrones"
@@ -2151,16 +2190,17 @@
                     </div>
                 </div>
                 <div>
-                    <label id="reqNotesLabel" style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Details / Issue
+                    <label id="reqNotesLabel"
+                        style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Details / Issue
                         (Optional)</label>
                     <textarea id="reqNotesInput" rows="3"
                         placeholder="e.g. Please add Season 3, or S1 Direct keeps buffering / no audio..."
                         style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#fff;font-size:13px;resize:vertical;box-sizing:border-box;"></textarea>
                 </div>
                 <div id="reqContactGroup" style="display:none;">
-                    <label style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Your Email / Telegram (Optional if you want a reply)</label>
-                    <input id="reqContactInput" type="text"
-                        placeholder="Optional contact"
+                    <label style="display:block;font-size:12px;color:#94a3b8;margin-bottom:4px;">Your Email / Telegram
+                        (Optional if you want a reply)</label>
+                    <input id="reqContactInput" type="text" placeholder="Optional contact"
                         style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#fff;font-size:13px;box-sizing:border-box;">
                 </div>
                 <button type="submit" id="reqSubmitBtn"
@@ -2173,14 +2213,8 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.3.1"></script>
-    <!-- Monetag Service Worker Registration -->
-    <script>
-        if ('servi         gator) {
-        window.addEventList            ad', function() {
-        navigator.servi             stejs').catch(function () { });
-        }); }
-    </script>
+    <script defer src="/static/app.js?v=8.4.0"></script>
+    <!-- Monetag Service Worker Registration: upload your real sw.js and uncomment when ready -->
 </body>
 
 </html>

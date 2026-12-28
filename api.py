@@ -7933,6 +7933,40 @@ def get_app_ads_txt():
     return "# Configure ADMOB_PUBLISHER_ID or admob.publisher_id in ad_config.json\n"
 
 
+@app.get("/c622637e6de81a3a7be3.txt", response_class=PlainTextResponse)
+def get_hilltopads_verification():
+    """Serves HilltopAds domain ownership verification file."""
+    return "2f27ea8028bda0ea8b27"
+
+
+@app.get("/ads.txt", response_class=PlainTextResponse)
+def get_ads_txt():
+    """Serves IAB ads.txt for web display/video ad networks."""
+    env_lines = os.getenv("ADS_TXT", "").strip()
+    if env_lines:
+        return env_lines.replace("\\n", "\n").rstrip() + "\n"
+    ad_cfg = {}
+    try:
+        cfg_path = os.path.join(os.path.dirname(__file__), "ad_config.json")
+        if os.path.exists(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                ad_cfg = json.load(f) or {}
+    except Exception:
+        ad_cfg = {}
+    web_lines = [str(line).strip() for line in (ad_cfg.get("web_ads_txt") or []) if str(line).strip()]
+    if web_lines:
+        return "\n".join(web_lines) + "\n"
+    pub_id = (os.getenv("ADMOB_PUBLISHER_ID", "").strip()
+              or str((ad_cfg.get("admob") or {}).get("publisher_id") or "").strip())
+    if pub_id:
+        clean_pub = pub_id if pub_id.startswith("pub-") else f"pub-{pub_id}"
+        return (
+            f"google.com, {clean_pub}, DIRECT, f08c47fec0942fa0\n"
+            "# Add web ad network ads.txt lines via ADS_TXT env var or ad_config.json web_ads_txt\n"
+        )
+    return "# Configure ADS_TXT env var or web_ads_txt in ad_config.json\n"
+
+
 @app.get("/privacy", response_class=HTMLResponse)
 def get_privacy_policy():
     return """<!DOCTYPE html>
@@ -7965,6 +7999,7 @@ def get_ads_config():
     return {
         "enabled": True,
         "test_mode": True,
+        "web_ads_txt": [],
         "monetag": {
             "enabled": True,
             "zone_id": "",
@@ -7980,7 +8015,23 @@ def get_ads_config():
             "social_bar_enabled": True,
             "social_bar_script_url": "",
             "native_banner_enabled": True,
-            "banner_key": ""
+            "banner_key": "",
+            "banner_keys": []
+        },
+        "video_preroll": {
+            "enabled": True,
+            "duration_seconds": 5,
+            "skip_delay_seconds": 5,
+            "preroll_vast_timeout_ms": 3500,
+            "preroll_vast_cooldown_seconds": 600,
+            "exit_vast_enabled": True,
+            "exit_vast_cooldown_seconds": 300,
+            "sponsor_name": "",
+            "sponsor_url": "",
+            "video_ad_url": "",
+            "vast_tag_url": "",
+            "vast_exit_tag_url": "",
+            "vast_fallback_urls": []
         },
         "admob": {
             "enabled": True,
@@ -8056,10 +8107,101 @@ async def update_ads_config(request: Request):
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-@app.get("/api/ads/vast", response_class=HTMLResponse)
-async def get_ads_vast(request: Request):
-    """Returns a self-hosted VAST 2.0 XML tag for in-stream video pre-roll ads.
-    Compatible with Google IMA SDK and all VAST-capable players."""
+@app.get("/api/admin/ads/stats", dependencies=[Depends(verify_admin_access)])
+def get_admin_ads_stats(hours: int = 24):
+    """Aggregates ad_events.jsonl by platform and placement for diagnosing traffic vs no-fill."""
+    from collections import deque
+
+    window_hours = max(1, min(720, int(hours or 24)))
+    cutoff_ts = int(time.time()) - window_hours * 3600
+    ev_file = os.path.join(DATA_DIR, "ad_events.jsonl")
+    if not os.path.exists(ev_file):
+        return {
+            "window_hours": window_hours,
+            "total_events": 0,
+            "totals": {},
+            "by_placement": [],
+        }
+
+    totals: Dict[str, int] = {}
+    buckets: Dict[str, Dict[str, Any]] = {}
+    total_events = 0
+    try:
+        with open(ev_file, "r", encoding="utf-8", errors="ignore") as f:
+            lines = deque(f, maxlen=50000)
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if int(ev.get("ts") or 0) < cutoff_ts:
+                continue
+            platform = str(ev.get("platform") or "unknown")[:16]
+            placement = str(ev.get("placement") or "unknown")[:40]
+            event_name = str(ev.get("event") or "unknown")[:32]
+            key = f"{platform}:{placement}"
+            b = buckets.setdefault(
+                key,
+                {
+                    "platform": platform,
+                    "placement": placement,
+                    "events": {},
+                    "_dismiss_sum": 0,
+                    "_dismiss_cnt": 0,
+                },
+            )
+            b["events"][event_name] = b["events"].get(event_name, 0) + 1
+            totals[event_name] = totals.get(event_name, 0) + 1
+            total_events += 1
+            dismiss_ms = int(ev.get("dismiss_after_ms") or 0)
+            if event_name == "ad_dismiss" and dismiss_ms > 0:
+                b["_dismiss_sum"] += dismiss_ms
+                b["_dismiss_cnt"] += 1
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read ad events: {e}")
+
+    rows = []
+    for b in buckets.values():
+        ev_counts = b["events"]
+        imps = int(ev_counts.get("ad_impression") or 0)
+        no_fills = int(ev_counts.get("ad_no_fill") or 0)
+        denom = imps + no_fills
+        fill_rate = round((imps / denom) * 100.0, 1) if denom > 0 else None
+        avg_dismiss = round(b["_dismiss_sum"] / b["_dismiss_cnt"]) if b["_dismiss_cnt"] > 0 else None
+        rows.append(
+            {
+                "platform": b["platform"],
+                "placement": b["placement"],
+                "events": ev_counts,
+                "fill_rate_pct": fill_rate,
+                "avg_dismiss_ms": avg_dismiss,
+            }
+        )
+    rows.sort(key=lambda r: sum(r["events"].values()), reverse=True)
+    return {
+        "window_hours": window_hours,
+        "total_events": total_events,
+        "totals": totals,
+        "by_placement": rows,
+    }
+
+
+@app.get("/api/ads/vast")
+async def get_ads_vast(request: Request, index: int = 0, mode: str = "xml", kind: str = "preroll"):
+    """Serves a real VAST 3.0 Wrapper for configured demand tags, direct sponsor MP4, or empty VAST (no fake sample clip)."""
+    from html import escape as _xml_escape
+    from fastapi.responses import RedirectResponse
+
+    def _cdata(val: str) -> str:
+        return str(val or "").replace("]]>", "]]]]><![CDATA[>")
+
+    def _valid_http(val: str) -> bool:
+        s = str(val or "").strip()
+        return s.startswith("https://") or s.startswith("http://")
+
     config_path = os.path.join(os.path.dirname(__file__), "ad_config.json")
     ad_cfg = {}
     if os.path.exists(config_path):
@@ -8069,56 +8211,104 @@ async def get_ads_vast(request: Request):
         except Exception:
             pass
 
-    preroll = ad_cfg.get("video_preroll", {})
-    video_url = preroll.get("video_ad_url", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4")
-    sponsor_url = preroll.get("sponsor_url", "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41")
-    sponsor_name = preroll.get("sponsor_name", "MovieVerse Cinema Partner")
-    skip_offset = preroll.get("skip_delay_seconds", 5)
-    duration = preroll.get("duration_seconds", 15)
+    if not ad_cfg.get("enabled", True):
+        return Response(content='<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', media_type="application/xml", headers={"Cache-Control": "no-store"})
 
-    # Format duration as HH:MM:SS for VAST
-    h = duration // 3600
-    m = (duration % 3600) // 60
-    s = duration % 60
-    dur_str = f"{h:02d}:{m:02d}:{s:02d}"
-    skip_str = f"00:00:{skip_offset:02d}"
+    preroll = ad_cfg.get("video_preroll") or {}
+    if not preroll.get("enabled", True):
+        return Response(content='<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', media_type="application/xml", headers={"Cache-Control": "no-store"})
+    if kind == "exit" and not preroll.get("exit_vast_enabled", True):
+        return Response(content='<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', media_type="application/xml", headers={"Cache-Control": "no-store"})
 
-    # Impression tracking pixel (we log internally)
+    tag_candidates = []
+    if kind == "exit":
+        exit_tag = str(preroll.get("vast_exit_tag_url") or "").strip()
+        if _valid_http(exit_tag):
+            tag_candidates.append(exit_tag)
+    primary_tag = str(preroll.get("vast_tag_url") or "").strip()
+    if _valid_http(primary_tag) and primary_tag not in tag_candidates:
+        tag_candidates.append(primary_tag)
+    for fb in (preroll.get("vast_fallback_urls") or []):
+        fb_s = str(fb or "").strip()
+        if _valid_http(fb_s) and fb_s not in tag_candidates:
+            tag_candidates.append(fb_s)
+
     base_url = str(request.base_url).rstrip("/")
-    tracking_url = f"{base_url}/api/ads/vast/track?event=impression"
-    start_url = f"{base_url}/api/ads/vast/track?event=start"
-    complete_url = f"{base_url}/api/ads/vast/track?event=complete"
-    skip_url = f"{base_url}/api/ads/vast/track?event=skip"
-    click_url = f"{base_url}/api/ads/vast/track?event=click"
+    idx = max(0, int(index or 0))
+    if tag_candidates and idx < len(tag_candidates):
+        target_tag = tag_candidates[idx]
+        if mode == "redirect":
+            return RedirectResponse(url=target_tag, status_code=302)
+        vast_wrapper = f"""<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="3.0">
+  <Ad id="movieverse-wrapper-{idx}">
+    <Wrapper followAdditionalWrappers="true" allowMultipleAds="false" fallbackOnNoAd="true">
+      <AdSystem>MovieVerse VAST Router</AdSystem>
+      <VASTAdTagURI><![CDATA[{_cdata(target_tag)}]]></VASTAdTagURI>
+      <Error><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=error&code=[ERRORCODE]&idx={idx}")}]]></Error>
+      <Impression><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=impression&idx={idx}")}]]></Impression>
+      <Creatives>
+        <Creative>
+          <Linear>
+            <TrackingEvents>
+              <Tracking event="start"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=start&idx={idx}")}]]></Tracking>
+              <Tracking event="skip"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=skip&idx={idx}")}]]></Tracking>
+              <Tracking event="complete"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=complete&idx={idx}")}]]></Tracking>
+            </TrackingEvents>
+          </Linear>
+        </Creative>
+      </Creatives>
+    </Wrapper>
+  </Ad>
+</VAST>"""
+        return Response(content=vast_wrapper, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+    video_url = str(preroll.get("video_ad_url") or "").strip()
+    is_sample_clip = "gtv-videos-bucket/sample/" in video_url.lower()
+    if not _valid_http(video_url) or (is_sample_clip and not bool(ad_cfg.get("test_mode", False))):
+        return Response(content='<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+    sponsor_url = str(preroll.get("sponsor_url") or "").strip()
+    sponsor_name = _xml_escape(str(preroll.get("sponsor_name") or "MovieVerse Sponsor"))
+    skip_offset = max(0, int(preroll.get("skip_delay_seconds") or 5))
+    duration = max(1, int(preroll.get("duration_seconds") or 15))
+    h, m, s = duration // 3600, (duration % 3600) // 60, duration % 60
+    dur_str = f"{h:02d}:{m:02d}:{s:02d}"
+    sh, sm, ss = skip_offset // 3600, (skip_offset % 3600) // 60, skip_offset % 60
+    skip_str = f"{sh:02d}:{sm:02d}:{ss:02d}"
+
+    clicks_xml = ""
+    if _valid_http(sponsor_url):
+        clicks_xml = f"""
+            <VideoClicks>
+              <ClickThrough id="ct1"><![CDATA[{_cdata(sponsor_url)}]]></ClickThrough>
+              <ClickTracking id="ctr1"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=click")}]]></ClickTracking>
+            </VideoClicks>"""
 
     vast_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<VAST version="2.0">
-  <Ad id="movieverse-preroll-1">
+<VAST version="3.0">
+  <Ad id="movieverse-direct-sponsor-1">
     <InLine>
-      <AdSystem>MovieVerse Ad Server 1.0</AdSystem>
-      <AdTitle>{sponsor_name} - Pre-Roll Ad</AdTitle>
-      <Description>Sponsored content before your movie. Skip after {skip_offset} seconds.</Description>
-      <Error>{base_url}/api/ads/vast/track?event=error&amp;code=[ERRORCODE]</Error>
-      <Impression id="imp1"><![CDATA[{tracking_url}]]></Impression>
+      <AdSystem>MovieVerse Direct Sponsor</AdSystem>
+      <AdTitle>{sponsor_name}</AdTitle>
+      <Description>Direct sponsor pre-roll. Skip after {skip_offset} seconds.</Description>
+      <Error><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=error&code=[ERRORCODE]")}]]></Error>
+      <Impression id="imp1"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=impression")}]]></Impression>
       <Creatives>
         <Creative id="cr1" sequence="1">
           <Linear skipoffset="{skip_str}">
             <Duration>{dur_str}</Duration>
             <TrackingEvents>
-              <Tracking event="start"><![CDATA[{start_url}]]></Tracking>
-              <Tracking event="skip"><![CDATA[{skip_url}]]></Tracking>
-              <Tracking event="complete"><![CDATA[{complete_url}]]></Tracking>
-              <Tracking event="firstQuartile"><![CDATA[{base_url}/api/ads/vast/track?event=firstQuartile]]></Tracking>
-              <Tracking event="midpoint"><![CDATA[{base_url}/api/ads/vast/track?event=midpoint]]></Tracking>
-              <Tracking event="thirdQuartile"><![CDATA[{base_url}/api/ads/vast/track?event=thirdQuartile]]></Tracking>
-            </TrackingEvents>
-            <VideoClicks>
-              <ClickThrough id="ct1"><![CDATA[{sponsor_url}]]></ClickThrough>
-              <ClickTracking id="ctr1"><![CDATA[{click_url}]]></ClickTracking>
-            </VideoClicks>
+              <Tracking event="start"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=start")}]]></Tracking>
+              <Tracking event="skip"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=skip")}]]></Tracking>
+              <Tracking event="complete"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=complete")}]]></Tracking>
+              <Tracking event="firstQuartile"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=firstQuartile")}]]></Tracking>
+              <Tracking event="midpoint"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=midpoint")}]]></Tracking>
+              <Tracking event="thirdQuartile"><![CDATA[{_cdata(f"{base_url}/api/ads/vast/track?event=thirdQuartile")}]]></Tracking>
+            </TrackingEvents>{clicks_xml}
             <MediaFiles>
               <MediaFile id="mf1" delivery="progressive" type="video/mp4" bitrate="500" width="1280" height="720">
-                <![CDATA[{video_url}]]>
+                <![CDATA[{_cdata(video_url)}]]>
               </MediaFile>
             </MediaFiles>
           </Linear>
@@ -8127,16 +8317,250 @@ async def get_ads_vast(request: Request):
     </InLine>
   </Ad>
 </VAST>"""
-    return HTMLResponse(content=vast_xml, media_type="application/xml")
+    return Response(content=vast_xml, media_type="application/xml", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/ads/vast/resolve")
+async def resolve_vast_ad(request: Request, kind: str = "preroll", index: int = 0):
+    """Server-side fallback VAST 3.0 XML resolver (plain MP4/WebM only, zero VPAID JS, SSRF-safe, <=2 wrapper hops)."""
+    import xml.etree.ElementTree as ET
+    import httpx
+
+    def _valid_http(val: str) -> bool:
+        s = str(val or "").strip()
+        return s.startswith("https://") or s.startswith("http://")
+
+    async def _is_public_url(url: str) -> bool:
+        if not _valid_http(url):
+            return False
+        try:
+            host = (urllib.parse.urlsplit(url).hostname or "").strip().lower()
+            if not host or host in ("localhost",):
+                return False
+            loop = asyncio.get_event_loop()
+            infos = await loop.run_in_executor(None, socket.getaddrinfo, host, None)
+            for entry in infos:
+                ip = ipaddress.ip_address(entry[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    return False
+            return True
+        except Exception:
+            return False
+
+    def _parse_secs(val: str, default: float = 0.0) -> float:
+        s = str(val or "").strip()
+        if not s:
+            return default
+        if s.endswith("%"):
+            return default
+        parts = s.split(":")
+        try:
+            if len(parts) == 3:
+                return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+            return float(s)
+        except Exception:
+            return default
+
+    config_path = os.path.join(os.path.dirname(__file__), "ad_config.json")
+    ad_cfg = {}
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                ad_cfg = json.load(f)
+        except Exception:
+            pass
+    if not ad_cfg.get("enabled", True):
+        return {"ok": False, "reason": "ads_disabled"}
+    preroll = ad_cfg.get("video_preroll") or {}
+    if not preroll.get("enabled", True):
+        return {"ok": False, "reason": "vast_disabled"}
+    if kind == "exit" and not preroll.get("exit_vast_enabled", True):
+        return {"ok": False, "reason": "exit_vast_disabled"}
+
+    candidates = []
+    if kind == "exit":
+        et = str(preroll.get("vast_exit_tag_url") or "").strip()
+        if _valid_http(et):
+            candidates.append(et)
+    pt = str(preroll.get("vast_tag_url") or "").strip()
+    if _valid_http(pt) and pt not in candidates:
+        candidates.append(pt)
+    for fb in (preroll.get("vast_fallback_urls") or []):
+        fs = str(fb or "").strip()
+        if _valid_http(fs) and fs not in candidates:
+            candidates.append(fs)
+
+    idx = max(0, int(index or 0))
+    if not candidates or idx >= len(candidates):
+        video_url = str(preroll.get("video_ad_url") or "").strip()
+        is_sample = "gtv-videos-bucket/sample/" in video_url.lower()
+        if _valid_http(video_url) and (not is_sample or bool(ad_cfg.get("test_mode", False))):
+            return {
+                "ok": True,
+                "video_url": video_url,
+                "click_url": str(preroll.get("sponsor_url") or "").strip() if _valid_http(preroll.get("sponsor_url")) else "",
+                "skip_offset": max(0, int(preroll.get("skip_delay_seconds") or 5)),
+                "duration": max(1, int(preroll.get("duration_seconds") or 15)),
+                "impressions": [],
+                "tracking": {},
+                "errors": [],
+                "click_tracking": [],
+                "ad_title": str(preroll.get("sponsor_name") or "Sponsored"),
+            }
+        return {"ok": False, "reason": "no_vast_tag"}
+
+    impressions, errors, click_tracking = [], [], []
+    tracking: Dict[str, List[str]] = {}
+    fwd_headers = {
+        "User-Agent": request.headers.get("user-agent") or "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+        "Accept": "application/xml, text/xml, */*;q=0.8",
+    }
+    if request.headers.get("accept-language"):
+        fwd_headers["Accept-Language"] = request.headers["accept-language"]
+    if request.headers.get("referer"):
+        fwd_headers["Referer"] = request.headers["referer"]
+    else:
+        fwd_headers["Referer"] = "https://movieverse.click/"
+
+    current_url = candidates[idx]
+    timeout_s = max(1.5, min(4.0, float(preroll.get("preroll_vast_timeout_ms") or 3500) / 1000.0))
+    async with httpx.AsyncClient(follow_redirects=False, timeout=timeout_s) as client:
+        for _hop in range(3):
+            if not await _is_public_url(current_url):
+                return {"ok": False, "reason": "blocked_url"}
+            try:
+                resp = await client.get(current_url, headers=fwd_headers)
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    loc = str(resp.headers.get("location") or "").strip()
+                    if not _valid_http(loc):
+                        return {"ok": False, "reason": "bad_redirect"}
+                    current_url = loc
+                    continue
+                if resp.status_code != 200 or not resp.text.strip():
+                    return {"ok": False, "reason": f"http_{resp.status_code}"}
+                root = ET.fromstring(resp.text)
+            except Exception:
+                return {"ok": False, "reason": "vast_fetch_or_parse_error"}
+
+            def _tag(el) -> str:
+                return el.tag.split("}", 1)[-1]
+
+            def _collect_common(node):
+                for el in node.iter():
+                    t = _tag(el)
+                    txt = (el.text or "").strip()
+                    if not _valid_http(txt):
+                        continue
+                    if t == "Impression":
+                        impressions.append(txt)
+                    elif t == "Error":
+                        errors.append(txt)
+                    elif t == "ClickTracking":
+                        click_tracking.append(txt)
+                    elif t == "Tracking":
+                        ev = str(el.attrib.get("event") or "").strip()
+                        if ev:
+                            tracking.setdefault(ev, []).append(txt)
+
+            ad_el = next((el for el in root.iter() if _tag(el) == "Ad"), None)
+            if ad_el is None:
+                return {"ok": False, "reason": "empty_vast"}
+
+            wrapper = next((el for el in ad_el.iter() if _tag(el) == "Wrapper"), None)
+            inline = next((el for el in ad_el.iter() if _tag(el) == "InLine"), None)
+            if wrapper is not None:
+                _collect_common(wrapper)
+                next_uri_el = next((el for el in wrapper.iter() if _tag(el) == "VASTAdTagURI"), None)
+                next_uri = (next_uri_el.text or "").strip() if next_uri_el is not None else ""
+                if not _valid_http(next_uri):
+                    return {"ok": False, "reason": "empty_wrapper_uri"}
+                current_url = next_uri
+                continue
+
+            if inline is None:
+                return {"ok": False, "reason": "no_inline"}
+            _collect_common(inline)
+
+            media_choices = []
+            for mf in inline.iter():
+                if _tag(mf) != "MediaFile":
+                    continue
+                api_fw = str(mf.attrib.get("apiFramework") or "").strip().upper()
+                if "VPAID" in api_fw or "SIMID" in api_fw:
+                    continue
+                mime = str(mf.attrib.get("type") or "").strip().lower()
+                if mime not in ("video/mp4", "video/webm", "video/x-mp4"):
+                    continue
+                murl = (mf.text or "").strip()
+                if not _valid_http(murl):
+                    continue
+                try:
+                    w = int(mf.attrib.get("width") or 0)
+                except Exception:
+                    w = 0
+                try:
+                    br = int(mf.attrib.get("bitrate") or 0)
+                except Exception:
+                    br = 0
+                # Prefer mp4 around 480-720p for fast mobile Chrome startup.
+                score = (10 if "mp4" in mime else 0) + (5 if 360 <= w <= 854 else 1) - abs(br - 600) / 10000.0
+                media_choices.append((score, murl))
+            if not media_choices:
+                return {"ok": False, "reason": "no_mp4_media"}
+            media_choices.sort(key=lambda x: x[0], reverse=True)
+
+            linear = next((el for el in inline.iter() if _tag(el) == "Linear"), None)
+            skip_offset = _parse_secs(linear.attrib.get("skipoffset", ""), float(preroll.get("skip_delay_seconds") or 5)) if linear is not None else 5.0
+            skip_offset = max(5.0, min(15.0, skip_offset)) if skip_offset > 0 else 5.0
+            dur_el = next((el for el in inline.iter() if _tag(el) == "Duration"), None)
+            duration = _parse_secs(dur_el.text if dur_el is not None else "", float(preroll.get("duration_seconds") or 15))
+            ct_el = next((el for el in inline.iter() if _tag(el) == "ClickThrough"), None)
+            click_url = (ct_el.text or "").strip() if ct_el is not None else ""
+            if not _valid_http(click_url):
+                click_url = ""
+            title_el = next((el for el in inline.iter() if _tag(el) == "AdTitle"), None)
+            ad_title = (title_el.text or "Sponsored").strip() if title_el is not None else "Sponsored"
+
+            return {
+                "ok": True,
+                "video_url": media_choices[0][1],
+                "click_url": click_url,
+                "skip_offset": int(round(skip_offset)),
+                "duration": int(round(max(1.0, duration))),
+                "impressions": impressions[:8],
+                "tracking": {k: v[:6] for k, v in tracking.items()},
+                "errors": errors[:4],
+                "click_tracking": click_tracking[:6],
+                "ad_title": ad_title[:80],
+            }
+    return {"ok": False, "reason": "too_many_hops"}
 
 
 @app.get("/api/ads/vast/track")
-async def track_vast_event(event: str = "impression", code: str = ""):
-    """Receives VAST tracking pixel pings from the IMA SDK. Logs events server-side."""
-    print(f"[VAST] Event: {event}" + (f" code={code}" if code else ""), flush=True)
+async def track_vast_event(event: str = "impression", code: str = "", idx: int = 0):
+    """Receives VAST tracking pixel pings and persists them to ad_events.jsonl."""
+    clean_event = str(event or "impression")[:32]
+    entry = {
+        "ts": int(time.time()),
+        "platform": "vast",
+        "event": f"vast_{clean_event}"[:32],
+        "placement": f"preroll_{int(idx or 0)}"[:40],
+        "unit_id": str(code or "")[:64],
+        "dismiss_after_ms": 0,
+        "watched_before_exit_ms": 0,
+        "next_action": "",
+    }
+    try:
+        ev_file = os.path.join(DATA_DIR, "ad_events.jsonl")
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with _file_state_lock:
+            with open(ev_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+    except Exception:
+        pass
     # Return a 1x1 transparent GIF pixel
     pixel = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
-    return Response(content=pixel, media_type="image/gif")
+    return Response(content=pixel, media_type="image/gif", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/ads/banner", response_class=HTMLResponse)
