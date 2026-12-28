@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -880,7 +882,7 @@ fun CinemaLoadingView(message: String = "Loading MovieVerse…") {
 }
 
 @Composable
-fun CinemaHomeSkeleton() {
+fun CinemaHomeSkeleton(inlineInList: Boolean = false) {
     val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "skel")
     val alpha by inf.animateFloat(
         initialValue = 0.28f,
@@ -892,21 +894,32 @@ fun CinemaHomeSkeleton() {
         label = "skel_alpha",
     )
     val cardBg = Color(0xFF1A2030).copy(alpha = alpha)
-    Column(
-        modifier = Modifier
+    val containerMod = if (inlineInList) {
+        Modifier
+            .fillMaxWidth()
+            .wrapContentHeight()
+            .background(CinemaColors.ObsidianBg)
+            .padding(horizontal = 40.dp, vertical = 16.dp)
+    } else {
+        Modifier
             .fillMaxSize()
             .background(CinemaColors.ObsidianBg)
-            .padding(horizontal = 40.dp, vertical = 24.dp),
+            .padding(horizontal = 40.dp, vertical = 24.dp)
+    }
+    Column(
+        modifier = containerMod,
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // Hero skeleton
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(cardBg)
-        )
+        // Hero skeleton (skip when inline below Continue Watching so shelf stays tight)
+        if (!inlineInList) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(cardBg)
+            )
+        }
         // Two shelf skeleton rows
         repeat(2) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -936,31 +949,70 @@ fun CinemaHomeSkeleton() {
 @Composable
 fun CinemaErrorView(
     message: String,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    inlineInList: Boolean = false,
 ) {
-    Box(
-        modifier = Modifier
+    val isOffline = remember(message) {
+        val low = message.lowercase()
+        low.contains("connection") || low.contains("internet") || low.contains("offline") ||
+            low.contains("resolve host") || low.contains("no address") || low.contains("network")
+    }
+    val displayMsg = if (isOffline) "No Connection" else message
+    val subMsg = if (isOffline) "Please check your Wi-Fi or Ethernet connection and try again." else null
+    val boxMod = if (inlineInList) {
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 40.dp, vertical = 28.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(CinemaColors.ElevatedCard)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 28.dp, vertical = 28.dp)
+    } else {
+        Modifier
             .fillMaxSize()
-            .background(CinemaColors.ObsidianBg),
+            .background(CinemaColors.ObsidianBg)
+    }
+    Box(
+        modifier = boxMod,
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (isOffline) {
+                Icon(
+                    imageVector = Icons.Rounded.WifiOff,
+                    contentDescription = "No Connection",
+                    tint = CinemaColors.TextSecondary,
+                    modifier = Modifier.size(44.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
             Text(
-                text = message,
-                style = MaterialTheme.typography.titleMedium,
-                color = CinemaColors.TextSecondary
+                text = displayMsg,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = CinemaColors.TextPrimary
             )
+            if (subMsg != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = subMsg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinemaColors.TextSecondary
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.colors(
                     containerColor = CinemaColors.PrimeBlue,
-                    contentColor = Color.White
+                    contentColor = Color.White,
+                    focusedContainerColor = Color.White,
+                    focusedContentColor = CinemaColors.ObsidianBg,
                 )
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Try Again")
+                Text("Try Again", fontWeight = FontWeight.Bold)
             }
         }
     }

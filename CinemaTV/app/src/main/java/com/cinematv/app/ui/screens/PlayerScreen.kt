@@ -41,9 +41,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -66,6 +70,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,6 +126,7 @@ import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -1826,10 +1832,17 @@ private fun PickerOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val firstItemFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(80L)
-        runCatching { firstItemFocus.requestFocus() }
+    val selectedIndex = remember(items) { items.indexOfFirst { it.second }.coerceAtLeast(0) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val focusRequesters = remember(items.size) { List(items.size) { FocusRequester() } }
+
+    LaunchedEffect(selectedIndex, items.size) {
+        if (items.isNotEmpty()) {
+            listState.scrollToItem(selectedIndex)
+            delay(80L)
+            runCatching { focusRequesters[selectedIndex].requestFocus() }
+        }
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -1845,44 +1858,60 @@ private fun PickerOverlay(
         ) {
             Column(
                 modifier = modifier
-                    .padding(end = 36.dp)
-                    .width(260.dp)
+                    .padding(end = 36.dp, bottom = 28.dp)
+                    .width(280.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF14101E).copy(alpha = 0.96f))
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
-                    modifier = Modifier.padding(bottom = 4.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
                 )
-                items.forEachIndexed { idx, (label, selected) ->
-                    var itemFocused by remember { mutableStateOf(false) }
-                    val itemTextColor = if (itemFocused) Color(0xFF0A0D14) else Color.White
-                    Button(
-                        onClick = { onSelect(idx) },
-                        colors = ButtonDefaults.colors(
-                            containerColor = if (selected) Color(0xFFE11D48) else Color(0xFF1E182B),
-                            contentColor = Color.White,
-                            focusedContainerColor = CinemaColors.ElectricCyan,
-                            focusedContentColor = Color(0xFF0A0D14),
-                        ),
-                        shape = ButtonDefaults.shape(RoundedCornerShape(12.dp)),
-                        modifier = (if (idx == 0) Modifier.fillMaxWidth().focusRequester(firstItemFocus) else Modifier.fillMaxWidth())
-                            .onFocusChanged { itemFocused = it.isFocused },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(items) { idx, (label, selected) ->
+                        var itemFocused by remember { mutableStateOf(false) }
+                        val itemTextColor = if (itemFocused) Color(0xFF0A0D14) else Color.White
+                        Button(
+                            onClick = { onSelect(idx) },
+                            colors = ButtonDefaults.colors(
+                                containerColor = if (selected) Color(0xFFE11D48) else Color(0xFF1E182B),
+                                contentColor = Color.White,
+                                focusedContainerColor = CinemaColors.ElectricCyan,
+                                focusedContentColor = Color(0xFF0A0D14),
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(12.dp)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequesters[idx])
+                                .onFocusChanged { fs ->
+                                    itemFocused = fs.isFocused
+                                    if (fs.isFocused) {
+                                        scope.launch {
+                                            listState.animateScrollToItem(idx)
+                                        }
+                                    }
+                                },
                         ) {
-                            Text(label, color = itemTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (selected) {
-                                Text("✓", color = itemTextColor, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(label, color = itemTextColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (selected) {
+                                    Text("✓", color = itemTextColor, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

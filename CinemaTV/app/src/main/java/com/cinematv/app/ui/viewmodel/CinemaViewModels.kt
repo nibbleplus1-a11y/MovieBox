@@ -38,12 +38,33 @@ class CinemaViewModelFactory(private val repository: CinemaRepository) : ViewMod
     }
 }
 
+private fun friendlyNetworkError(e: Throwable?, fallback: String = "No Connection"): String {
+    if (e == null) return fallback
+    val msg = e.message.orEmpty().lowercase()
+    return when {
+        e is java.net.UnknownHostException ||
+            e is java.net.ConnectException ||
+            e is java.net.NoRouteToHostException ||
+            e is java.net.SocketTimeoutException ||
+            e is java.io.IOException ||
+            msg.contains("unable to resolve host") ||
+            msg.contains("no address associated") ||
+            msg.contains("failed to connect") ||
+            msg.contains("network is unreachable") ||
+            msg.contains("connection abort") ||
+            msg.contains("connection reset") ||
+            msg.contains("timeout") -> "No Connection"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
+}
+
 data class HomeUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val heroItems: List<CinemaItem> = emptyList(),
     val shelves: List<CinemaShelf> = emptyList(),
     val watchlistIds: Set<String> = emptySet(),
+    val hasCatalogContent: Boolean = false,
 )
 
 class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
@@ -83,8 +104,13 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
             )
             listOf(cwShelf) + mergedBaseShelves
         }
-        base.copy(heroItems = mergedHero, shelves = updatedShelves, watchlistIds = wlIds)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+        base.copy(
+            heroItems = mergedHero,
+            shelves = updatedShelves,
+            watchlistIds = wlIds,
+            hasCatalogContent = base.shelves.isNotEmpty() || base.heroItems.isNotEmpty(),
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, HomeUiState())
 
     fun toggleWatchlist(item: CinemaItem) {
         viewModelScope.launch {
@@ -104,7 +130,12 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
             _baseState.value = _baseState.value.copy(loading = true, error = null)
             try {
                 val (hero, shelves) = repository.getHomeShelves(forceRefresh)
-                _baseState.value = HomeUiState(loading = false, heroItems = hero, shelves = shelves)
+                _baseState.value = HomeUiState(
+                    loading = false,
+                    heroItems = hero,
+                    shelves = shelves,
+                    hasCatalogContent = shelves.isNotEmpty() || hero.isNotEmpty(),
+                )
                 // Warm first hero item streams in background so Watch Now starts immediately
                 hero.firstOrNull()?.let { firstHero ->
                     val warmSe = if (firstHero.resumeSeason > 0) firstHero.resumeSeason else if (firstHero.isSeries) 1 else 0
@@ -114,7 +145,7 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
             } catch (e: Exception) {
                 _baseState.value = _baseState.value.copy(
                     loading = false,
-                    error = if (_baseState.value.shelves.isEmpty()) (e.message ?: "Unable to connect to CinemaTV server.") else null
+                    error = if (_baseState.value.shelves.isEmpty()) friendlyNetworkError(e) else null
                 )
             }
         }
@@ -138,7 +169,7 @@ class CatalogViewModel(private val repository: CinemaRepository) : ViewModel() {
                 val shelves = if (isSeries) repository.getSeriesShelves() else repository.getMoviesShelves()
                 _uiState.value = CatalogUiState(loading = false, shelves = shelves)
             } catch (e: Exception) {
-                _uiState.value = CatalogUiState(loading = false, error = e.message ?: "Failed to load catalog")
+                _uiState.value = CatalogUiState(loading = false, error = friendlyNetworkError(e, "Failed to load catalog"))
             }
         }
     }
@@ -218,7 +249,7 @@ class DetailViewModel(private val repository: CinemaRepository) : ViewModel() {
                 val (det, sim) = repository.getDetail(subjectId)
                 _base.value = DetailUiState(loading = false, detail = det, similar = sim)
             } catch (e: Exception) {
-                _base.value = DetailUiState(loading = false, error = e.message ?: "Failed to load details")
+                _base.value = DetailUiState(loading = false, error = friendlyNetworkError(e, "Failed to load details"))
             }
         }
     }
@@ -398,7 +429,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     loading = false,
-                    error = e.message ?: "Failed to load stream."
+                    error = friendlyNetworkError(e, "Failed to load stream.")
                 )
             }
         }

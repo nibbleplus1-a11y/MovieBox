@@ -95,6 +95,9 @@ fun HomeScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                if (!state.hasCatalogContent && !state.loading) {
+                    viewModel.load()
+                }
                 restoreContentFocus()
             }
         }
@@ -164,24 +167,9 @@ fun HomeScreen(
                     }
                 }
             }
-        } else if (state.loading) {
-            item(key = "home_skeleton_below_cw") {
-                CinemaHomeSkeleton()
-            }
-        } else if (state.error != null) {
-            item(key = "home_error_below_cw") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    androidx.tv.material3.Button(onClick = { viewModel.load(forceRefresh = true) }) {
-                        Text("Tap to reload movies & shows")
-                    }
-                }
-            }
         } else {
             item(key = "top_spacer") {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(78.dp))
             }
         }
 
@@ -196,6 +184,22 @@ fun HomeScreen(
                     }
                 },
             )
+        }
+
+        if (!state.hasCatalogContent) {
+            if (state.loading) {
+                item(key = "home_skeleton_below_cw") {
+                    CinemaHomeSkeleton(inlineInList = true)
+                }
+            } else if (state.error != null) {
+                item(key = "home_error_below_cw") {
+                    CinemaErrorView(
+                        message = state.error ?: "No Connection",
+                        onRetry = { viewModel.load(forceRefresh = true) },
+                        inlineInList = true,
+                    )
+                }
+            }
         }
     }
     }
