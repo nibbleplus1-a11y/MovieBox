@@ -11885,11 +11885,24 @@ kbd {
         top: 0 !important;
     }
 
-    /* Completely suppress annoying stretched placeholder ad cards */
-    #cinemaPrerollOverlay,
-    .cinema-preroll-overlay,
-    #exitInterstitialModal,
-    .exit-interstitial-modal,
+    /* Keep pre-roll & exit VAST modals compact and responsive on mobile */
+    #cinemaPrerollOverlay .preroll-card,
+    #exitInterstitialModal .interstitial-card {
+        width: 96vw !important;
+        max-width: 440px !important;
+        max-height: 92vh !important;
+        overflow-y: auto !important;
+        padding: 14px !important;
+        gap: 10px !important;
+        border-radius: 14px !important;
+    }
+
+    #cinemaPrerollOverlay #prerollVastWrap,
+    #exitInterstitialModal #exitVastWrap {
+        max-width: 100% !important;
+    }
+
+    /* Hide only the legacy static social-bar placeholder pill (real script injects its own widget) */
     #adsterraSocialBar {
         display: none !important;
         visibility: hidden !important;
