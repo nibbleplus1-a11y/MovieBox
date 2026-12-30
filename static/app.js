@@ -575,7 +575,14 @@ const AdEngine = {
         video.ontimeupdate = () => {
             const d = video.duration || ad.duration || 0;
             if (d <= 0) return;
-            const r = video.currentTime / d;
+            const r = Math.min(1, Math.max(0, video.currentTime / d));
+            if (!isExit) {
+                const pBar = document.getElementById('prerollProgressBar');
+                if (pBar) {
+                    pBar.style.transition = 'none';
+                    pBar.style.width = `${(r * 100).toFixed(1)}%`;
+                }
+            }
             if (r >= 0.25) fireOnce('q1', (ad.tracking && ad.tracking.firstQuartile) || []);
             if (r >= 0.5) fireOnce('q2', (ad.tracking && ad.tracking.midpoint) || []);
             if (r >= 0.75) fireOnce('q3', (ad.tracking && ad.tracking.thirdQuartile) || []);
@@ -727,6 +734,7 @@ const AdEngine = {
 
         const runBannerFallback = () => {
             this._stopVastVideo('preroll');
+            overlay.classList.remove('is-vast-video');
             if (bannerSlot) bannerSlot.style.display = 'flex';
             if (bannerLink) bannerLink.style.display = '';
             this._logEvent('ad_impression', 'web_preroll');
@@ -769,12 +777,15 @@ const AdEngine = {
             return;
         }
 
-        // Show overlay immediately while resolving VAST (3.5s hard cap -> fail open to movie/banner).
+        // Show YouTube-style overlay directly on top of the video player while resolving VAST.
+        overlay.classList.add('is-vast-video');
+        const pBarInit = document.getElementById('prerollProgressBar');
+        if (pBarInit) { pBarInit.style.transition = 'none'; pBarInit.style.width = '0%'; }
         if (bannerSlot) bannerSlot.style.display = 'none';
         if (bannerLink) bannerLink.style.display = 'none';
         overlay.style.display = 'flex';
-        if (timerText) timerText.textContent = 'Loading sponsor video…';
-        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad →'; }
+        if (timerText) timerText.textContent = 'Ad · Loading…';
+        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad ▸|'; }
 
         this._resolveVastTag('preroll').then((ad) => {
             if (!this.onPrerollCompleteCallback) return; // already dismissed
@@ -788,8 +799,8 @@ const AdEngine = {
             const started = this._playVastVideo('preroll', ad, {
                 onSkipState: (left, canSkip) => {
                     if (canSkip) {
-                        if (timerText) timerText.textContent = 'You can skip now';
-                        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad →'; }
+                        if (timerText) timerText.textContent = 'Ad';
+                        if (skipBtn) { skipBtn.disabled = false; skipBtn.classList.add('can-skip'); skipBtn.textContent = 'Skip Ad ▸|'; }
                     } else {
                         if (timerText) timerText.textContent = `Ad · ${left}s`;
                         if (skipBtn) { skipBtn.disabled = true; skipBtn.classList.remove('can-skip'); skipBtn.textContent = `Skip in ${left}s`; }
@@ -816,7 +827,10 @@ const AdEngine = {
         if (bannerSlot) bannerSlot.style.display = 'flex';
         if (bannerLink) bannerLink.style.display = '';
         const overlay = document.getElementById('cinemaPrerollOverlay');
-        if (overlay) overlay.style.display = 'none';
+        if (overlay) {
+            overlay.classList.remove('is-vast-video');
+            overlay.style.display = 'none';
+        }
         this._unmountAdSlot('prerollAdSlot');
 
         if (fromUserClick) {
@@ -1457,20 +1471,32 @@ function renderCollectionsOverview() {
     }
 
     grid.innerHTML = franchises.map(f => {
-        const posterUrl = resolvePoster(f.banner || (f.preview && f.preview[0] && f.preview[0].cover) || '');
+        const rawPoster = f.banner || (f.preview && f.preview[0] && f.preview[0].cover) || '';
+        const posterUrl = resolvePoster(rawPoster, f.title);
         return `
             <div class="media-card" onclick="openCollectionDetail('${escapeHtml(f.slug)}')" style="cursor:pointer;">
-                <div class="media-poster-wrap">
-                    <img src="${posterUrl}" alt="${escapeHtml(f.title)}" loading="lazy" class="media-poster">
-                    <span class="media-badge-quality">${f.count} Movies</span>
+                <div class="poster-wrap">
+                    <img src="${posterUrl}" alt="${escapeHtml(f.title)}" loading="lazy" decoding="async" class="card-poster">
+                    <span class="card-badge-type">${f.count} Titles</span>
                 </div>
-                <div class="media-card-body">
-                    <div class="media-title">${escapeHtml((f.icon || '🎬') + ' ' + f.title)}</div>
-                    <div class="media-meta" style="font-size:12px;opacity:0.75;">${escapeHtml(f.description || 'Watch in order')}</div>
+                <div class="card-info">
+                    <div class="card-title">${escapeHtml((f.icon || '🎬') + ' ' + f.title)}</div>
+                    <div class="card-meta">${escapeHtml(f.description || 'Watch in order')}</div>
                 </div>
             </div>
         `;
     }).join('') || '<div class="grid-loading">No franchises available yet.</div>';
+}
+
+function resolvePoster(url, title = 'MovieVerse') {
+    const fallback = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450"><rect width="100%" height="100%" fill="%230d1020"/><text x="50%" y="44%" fill="%238b5cf6" font-family="sans-serif" font-size="16" font-weight="bold" text-anchor="middle">MovieVerse</text><text x="50%" y="54%" fill="%235a6480" font-family="sans-serif" font-size="11" text-anchor="middle">${encodeURIComponent(String(title || 'Cinema').slice(0, 22))}</text></svg>`;
+    const s = String(url || '').trim();
+    if (!s) return fallback;
+    if (s.startsWith('/') || s.startsWith('data:')) return s;
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+        return `/api/image?url=${encodeURIComponent(s)}`;
+    }
+    return fallback;
 }
 
 async function openCollectionDetail(slug) {
@@ -5937,6 +5963,10 @@ function changePlayerQuality(encodedStream) {
     safeText('inPlayerQualityBadge', stream.quality || '1080p');
     safeText('inPlayerCurrentQualityText', `Quality: ${stream.quality || '1080p'}`);
     safeText('settingsValQuality', stream.quality || '1080p');
+    const _srvBadgeQ = document.getElementById('inPlayerServerBadge');
+    if (_srvBadgeQ && currentSelectedServer === 'direct') {
+        _srvBadgeQ.textContent = `⚡ S1 (${stream.quality || 'HD'}) ▾`;
+    }
 
     const playable = (activeStreamList || []).filter(s => s && s.format !== 'DASH' && !s.url.includes('.mpd'));
     const listToRender = playable.length > 0 ? playable : (activeStreamList || []);

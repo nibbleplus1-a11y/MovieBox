@@ -12002,8 +12002,8 @@ kbd {
         background: #000 !important;
     }
 
-    /* Keep pre-roll & exit VAST modals compact and responsive on mobile */
-    #cinemaPrerollOverlay .preroll-card,
+    /* Keep banner fallback pre-roll & exit VAST modals compact and responsive on mobile */
+    #cinemaPrerollOverlay:not(.is-vast-video) .preroll-card,
     #exitInterstitialModal .interstitial-card {
         width: 96vw !important;
         max-width: 440px !important;
@@ -12014,7 +12014,6 @@ kbd {
         border-radius: 14px !important;
     }
 
-    #cinemaPrerollOverlay #prerollVastWrap,
     #exitInterstitialModal #exitVastWrap {
         max-width: 100% !important;
     }
@@ -12182,15 +12181,15 @@ kbd {
         color: #fff !important;
     }
 
-    /* Bottom In-Video Controls */
+    /* Bottom In-Video Controls: Fit cleanly inside 360-390px with zero clipping */
     .cinema-player-controls {
-        padding: 4px 10px !important;
-        background: linear-gradient(0deg, rgba(0, 0, 0, 0.9) 0%, transparent 100%) !important;
+        padding: 2px 6px 5px !important;
+        background: linear-gradient(0deg, rgba(0, 0, 0, 0.92) 0%, transparent 100%) !important;
     }
 
     .player-timeline-wrap {
-        height: 18px !important;
-        padding: 6px 0 !important;
+        height: 16px !important;
+        padding: 5px 0 !important;
         margin-bottom: 2px !important;
     }
 
@@ -12203,17 +12202,45 @@ kbd {
         display: flex !important;
         justify-content: space-between !important;
         align-items: center !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        gap: 2px !important;
+        flex-wrap: nowrap !important;
+        overflow: hidden !important;
+    }
+
+    .controls-left,
+    .controls-right {
+        display: flex !important;
+        align-items: center !important;
+        gap: 2px !important;
+        min-width: 0 !important;
+        flex-shrink: 1 !important;
+    }
+
+    .player-ctrl-btn {
+        width: 30px !important;
+        height: 30px !important;
+        min-width: 30px !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
     }
 
     .player-time-display {
-        font-size: 11px !important;
+        font-size: 10.5px !important;
         font-weight: 600 !important;
-        gap: 3px !important;
+        gap: 2px !important;
+        white-space: nowrap !important;
+        margin-left: 2px !important;
     }
 
     .player-volume-wrap,
     #bottomEpisodesBtn,
     #bottomNextEpBtn,
+    #playerBottomQualityBtn,
+    .controls-left button[onclick*="seekCinemaRelative"],
     .controls-right button[title*="Mini"] {
         display: none !important;
     }
@@ -12668,5 +12695,154 @@ kbd {
 .social-bar-pulse,
 .badge-pulse {
     animation: none !important;
+}
+
+/* ── YOUTUBE-STYLE IN-PLAYER VAST VIDEO PRE-ROLL OVERLAY ───────────────────── */
+#cinemaPrerollOverlay.is-vast-video {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 !important;
+    background: #000 !important;
+    z-index: 95 !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+    animation: none !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-card {
+    position: relative !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #000 !important;
+    overflow: hidden !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-ad-body {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    gap: 0 !important;
+    display: block !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollVastWrap {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    aspect-ratio: unset !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #000 !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-sponsor-badge,
+#cinemaPrerollOverlay.is-vast-video .preroll-footer-note,
+#cinemaPrerollOverlay.is-vast-video #prerollAdSlot,
+#cinemaPrerollOverlay.is-vast-video #prerollAdLink {
+    display: none !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-top {
+    position: absolute !important;
+    inset: 0 !important;
+    pointer-events: none !important;
+    z-index: 4 !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-countdown-box {
+    position: static !important;
+    width: 100% !important;
+    height: 100% !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollTimerText {
+    position: absolute !important;
+    top: 10px !important;
+    left: 10px !important;
+    background: rgba(0, 0, 0, 0.72) !important;
+    color: #facc15 !important;
+    border: 1px solid rgba(250, 204, 21, 0.35) !important;
+    border-radius: 6px !important;
+    padding: 4px 9px !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    pointer-events: none !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollVastMuteBtn {
+    top: 10px !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: 10px !important;
+    padding: 4px 9px !important;
+    font-size: 11px !important;
+    border-radius: 6px !important;
+    z-index: 5 !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollVastClickBtn {
+    top: auto !important;
+    bottom: 14px !important;
+    left: 10px !important;
+    right: auto !important;
+    padding: 6px 12px !important;
+    font-size: 11px !important;
+    border-radius: 6px !important;
+    z-index: 5 !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollSkipBtn {
+    position: absolute !important;
+    right: 0 !important;
+    bottom: 14px !important;
+    pointer-events: auto !important;
+    border-radius: 6px 0 0 6px !important;
+    padding: 8px 14px !important;
+    font-size: 12px !important;
+    font-weight: 800 !important;
+    background: rgba(15, 17, 26, 0.88) !important;
+    border: 1px solid rgba(255, 255, 255, 0.3) !important;
+    border-right: none !important;
+    color: #fff !important;
+    z-index: 5 !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video #prerollSkipBtn.can-skip {
+    background: rgba(229, 9, 20, 0.94) !important;
+    border-color: rgba(229, 9, 20, 0.94) !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-bottom-bar {
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    z-index: 5 !important;
+    pointer-events: none !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-progress-track {
+    height: 3px !important;
+    border-radius: 0 !important;
+    background: rgba(255, 255, 255, 0.22) !important;
+}
+
+#cinemaPrerollOverlay.is-vast-video .preroll-progress-bar {
+    background: #facc15 !important;
 }
 
