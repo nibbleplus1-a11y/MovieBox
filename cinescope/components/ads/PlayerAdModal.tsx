@@ -11,12 +11,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { WebView } from 'react-native-webview';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CONFIG } from '../../config';
 
 import { adManager } from '../../services/adManager';
-import { AD_CAMPAIGNS, AdCampaign, AD_CONFIG } from '../../constants/ads';
+import { logAdEvent } from '../../services/admobPolicy';
+import { AD_CAMPAIGNS, AdCampaign } from '../../constants/ads';
 
 interface PlayerAdModalProps {
   visible: boolean;
@@ -81,6 +80,7 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
         const activeCampaign = adManager.selectCampaign();
         setCampaign(activeCampaign);
         adManager.recordImpression(activeCampaign.id);
+        logAdEvent({ event: 'ad_impression', placement: `sponsor_${mode}`, unit_id: activeCampaign.id });
 
         // Eligible to show
         setShouldShow(true);
@@ -125,6 +125,7 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
 
   const handleOpenSponsor = () => {
     adManager.recordClick(campaign.id);
+    logAdEvent({ event: 'ad_show', placement: `sponsor_${mode}_cta`, unit_id: campaign.id });
     if (campaign.monetagUrl) {
       Linking.openURL(campaign.monetagUrl).catch(() => {});
     }
@@ -173,25 +174,23 @@ export const PlayerAdModal: React.FC<PlayerAdModalProps> = ({
               </Text>
             )}
 
-            {/* Live Smartlink WebView (higher CPM than banner) */}
-            <View style={[styles.smartlinkBox, isLandscape && { height: Math.max(96, winH - 170), marginBottom: 10 }]}>
-              <WebView
-                source={{
-                  uri:
-                    mode === 'postroll'
-                      ? 'https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41'
-                      : campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL,
-                }}
-                style={{ flex: 1, backgroundColor: '#0A0C14' }}
-                javaScriptEnabled={true}
-                domStorageEnabled={true}
-                startInLoadingState={true}
-                onShouldStartLoadWithRequest={(req) => {
-                  const u = req?.url || '';
-                  return u.startsWith('http://') || u.startsWith('https://');
-                }}
-              />
-            </View>
+            {/* Native sponsor card (no embedded smartlink WebView auto-loads) */}
+            <TouchableOpacity
+              style={[styles.sponsorBanner, isLandscape && { marginBottom: 10, padding: 10 }]}
+              onPress={handleOpenSponsor}
+              activeOpacity={0.85}
+            >
+              <View style={[styles.iconCircle, { width: 42, height: 42, borderRadius: 21, marginBottom: 0, backgroundColor: `${campaign.accentColor}20` }]}>
+                <Ionicons name={campaign.icon as any} size={20} color={campaign.accentColor} />
+              </View>
+              <View style={styles.sponsorInfo}>
+                <Text style={styles.sponsorTitle} numberOfLines={1}>{campaign.title}</Text>
+                <Text style={styles.sponsorDesc} numberOfLines={2}>{campaign.subtitle}</Text>
+              </View>
+              <View style={[styles.sponsorCta, { backgroundColor: campaign.accentColor }]}>
+                <Text style={styles.sponsorCtaText}>{campaign.ctaText} ↗</Text>
+              </View>
+            </TouchableOpacity>
 
             {/* Skip / Continue Button */}
             <View style={styles.btnRow}>

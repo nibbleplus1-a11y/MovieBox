@@ -20,8 +20,8 @@ import {
   Platform,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { WebView } from 'react-native-webview';
 import { adManager } from '../../services/adManager';
+import { logAdEvent } from '../../services/admobPolicy';
 import { AdCampaign, AD_CONFIG } from '../../constants/ads';
 
 interface PreRollAdModalProps {
@@ -59,6 +59,7 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
       const activeCampaign = adManager.selectCampaign(genre);
       setCampaign(activeCampaign);
       adManager.recordImpression(activeCampaign.id);
+      logAdEvent({ event: 'ad_impression', placement: 'sponsor_preroll', unit_id: activeCampaign.id });
 
       setSecondsLeft(AD_CONFIG.SKIP_DELAY_SECONDS);
       setCanSkip(false);
@@ -96,6 +97,7 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
   };
 
   const handleOpenSponsor = () => {
+    logAdEvent({ event: 'ad_show', placement: 'sponsor_preroll_cta', unit_id: campaign.id });
     adManager.visitSponsorWithVerification(campaign, AD_CONFIG.COINS_PER_SPONSOR_VISIT);
   };
 
@@ -115,19 +117,26 @@ export const PreRollAdModal: React.FC<PreRollAdModalProps> = ({
             </View>
           </View>
 
-          {/* Live Smartlink WebView (higher CPM than static banner) */}
+          {/* Native sponsor card (no embedded smartlink WebView auto-loads) */}
           <View style={styles.posterContainer}>
-            <WebView
-              source={{ uri: campaign.monetagUrl || AD_CONFIG.DEFAULT_MONETAG_URL }}
-              style={{ flex: 1, backgroundColor: '#0A0C14' }}
-              javaScriptEnabled={true}
-              domStorageEnabled={true}
-              startInLoadingState={true}
-              onShouldStartLoadWithRequest={(req) => {
-                const u = req?.url || '';
-                return u.startsWith('http://') || u.startsWith('https://');
-              }}
-            />
+            {campaign.posterUri ? (
+              <Image
+                source={{ uri: campaign.posterUri }}
+                style={styles.bannerImage}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View style={styles.bannerGradient}>
+              <View style={[styles.iconCircle, { backgroundColor: `${campaign.accentColor}28` }]}>
+                <Ionicons name={campaign.icon as any} size={24} color={campaign.accentColor} />
+              </View>
+              <Text style={styles.campaignTitle} numberOfLines={2}>
+                {campaign.title}
+              </Text>
+              <Text style={styles.campaignSubtitle} numberOfLines={3}>
+                {campaign.subtitle}
+              </Text>
+            </View>
           </View>
 
           {/* Action Row */}

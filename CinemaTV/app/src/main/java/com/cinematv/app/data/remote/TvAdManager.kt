@@ -51,6 +51,8 @@ object TvAdManager {
     private var lastPrerollAtMs: Long = 0L
     private var lastPostrollAtMs: Long = 0L
     private var lastPauseAdAtMs: Long = 0L
+    private var lastVastPrerollAtMs: Long = 0L
+    private var lastVastExitAtMs: Long = 0L
 
     private var consentGranted: Boolean = false
     private val adsInitialized = AtomicBoolean(false)
@@ -375,5 +377,45 @@ object TvAdManager {
 
     fun markPauseAdShown() {
         lastPauseAdAtMs = System.currentTimeMillis()
+    }
+
+    fun getVastTagCandidates(config: AdConfigDto, kind: String): List<String> {
+        val vp = config.videoPreroll
+        val out = mutableListOf<String>()
+        if (kind == "exit" && vp.vastExitTagUrl.startsWith("http")) out.add(vp.vastExitTagUrl.trim())
+        if (vp.vastTagUrl.startsWith("http") && vp.vastTagUrl.trim() !in out) out.add(vp.vastTagUrl.trim())
+        vp.vastFallbackUrls.forEach { fb ->
+            val clean = fb.trim()
+            if (clean.startsWith("http") && clean !in out) out.add(clean)
+        }
+        return out
+    }
+
+    fun shouldShowVastPreroll(config: AdConfigDto): Boolean {
+        if (!config.enabled || !config.videoPreroll.enabled) return false
+        if (getVastTagCandidates(config, "preroll").isEmpty()) return false
+        val cooldownMs = config.videoPreroll.prerollVastCooldownSeconds.coerceAtLeast(60) * 1000L
+        return System.currentTimeMillis() - lastVastPrerollAtMs >= cooldownMs
+    }
+
+    fun markVastPrerollShown() {
+        lastVastPrerollAtMs = System.currentTimeMillis()
+        logAdEvent("ad_impression", "tv_vast_preroll")
+    }
+
+    fun shouldShowVastExit(config: AdConfigDto): Boolean {
+        if (!config.enabled || !config.videoPreroll.enabled || !config.videoPreroll.exitVastEnabled) return false
+        if (getVastTagCandidates(config, "exit").isEmpty()) return false
+        val cooldownMs = config.videoPreroll.exitVastCooldownSeconds.coerceAtLeast(60) * 1000L
+        return System.currentTimeMillis() - lastVastExitAtMs >= cooldownMs
+    }
+
+    fun markVastExitShown() {
+        lastVastExitAtMs = System.currentTimeMillis()
+        logAdEvent("ad_impression", "tv_vast_exit")
+    }
+
+    fun logVastEvent(event: String, placement: String) {
+        logAdEvent(event, placement)
     }
 }

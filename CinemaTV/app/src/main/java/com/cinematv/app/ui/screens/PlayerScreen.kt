@@ -123,9 +123,12 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.cinematv.app.data.remote.CinemaApiService
 import com.cinematv.app.data.remote.TvAdManager
+import com.cinematv.app.data.remote.VastAdClient
+import com.cinematv.app.data.remote.VastAdResult
 import com.cinematv.app.ui.components.CinemaErrorView
 import com.cinematv.app.ui.components.CinemaLoadingView
 import com.cinematv.app.ui.components.TvSmartlinkAdView
+import com.cinematv.app.ui.components.VastVideoAdOverlay
 import com.cinematv.app.ui.theme.CinemaColors
 import com.cinematv.app.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
@@ -192,17 +195,17 @@ fun PlayerScreen(
     var interactionTick by remember { mutableLongStateOf(0L) }
     val playPauseFocus = remember { FocusRequester() }
 
-    // Sponsor pre-roll & post-roll Smartlink state (non-blocking: ExoPlayer buffers underneath)
+    // Native ExoPlayer VAST 3.0 pre-roll & post-roll state (non-blocking: main ExoPlayer buffers underneath)
+    val playerUiScope = rememberCoroutineScope()
     var showPreroll by remember { mutableStateOf(false) }
-    var prerollSecondsLeft by remember { mutableIntStateOf(5) }
-    var sponsorName by remember { mutableStateOf("MovieVerse Sponsor") }
+    var activeVastPreroll by remember { mutableStateOf<VastAdResult?>(null) }
+    var prerollSkipAllowed by remember { mutableStateOf(false) }
     var prerollSmartlinkUrl by remember { mutableStateOf("https://uplcm.com/4/12213398") }
-    var postrollSmartlinkUrl by remember { mutableStateOf("https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41") }
-    val skipAdFocus = remember { FocusRequester() }
 
     var showPostroll by remember { mutableStateOf(false) }
-    var postrollSecondsLeft by remember { mutableIntStateOf(4) }
-    val postrollContinueFocus = remember { FocusRequester() }
+    var activeVastPostroll by remember { mutableStateOf<VastAdResult?>(null) }
+    var postrollSkipAllowed by remember { mutableStateOf(false) }
+    var exitResolveInFlight by remember { mutableStateOf(false) }
 
     val playEpisodeWithAd: (Int, Int) -> Unit = { targetSeason, targetEp ->
         if (activity != null) {
@@ -236,18 +239,6 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(showPostroll) {
-        if (showPostroll) {
-            runCatching { postrollContinueFocus.requestFocus() }
-            while (postrollSecondsLeft > 0) {
-                delay(1000L)
-                postrollSecondsLeft--
-            }
-            delay(1200L)
-            onBack()
-        }
-    }
-
     LaunchedEffect(subjectId, season, episode) {
         viewModel.loadStream(
             subjectId = subjectId,
@@ -264,10 +255,6 @@ fun PlayerScreen(
             .ifBlank { adCfg.adsterra.directLink }
             .ifBlank { adCfg.videoPreroll.sponsorUrl }
             .ifBlank { "https://uplcm.com/4/12213398" }
-        postrollSmartlinkUrl = adCfg.adsterra.directLink
-            .ifBlank { adCfg.videoPreroll.sponsorUrl }
-            .ifBlank { adCfg.monetag.directLink }
-            .ifBlank { "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41" }
         val isLiveSport = subjectId.startsWith("sport_")
         var admobPrerollShown = false
         if (isLiveSport && activity != null) {
@@ -279,22 +266,24 @@ fun PlayerScreen(
                 admobPrerollShown = shown
             }
         }
-        if (!admobPrerollShown && TvAdManager.shouldShowPreroll(adCfg)) {
-            TvAdManager.markPrerollShown()
-            sponsorName = adCfg.videoPreroll.sponsorName.ifBlank { "MovieVerse Sponsor" }
-            prerollSecondsLeft = adCfg.videoPreroll.durationSeconds.coerceIn(3, 10)
-            showPreroll = true
-        }
-    }
-
-    LaunchedEffect(showPreroll) {
-        if (showPreroll) {
-            runCatching { skipAdFocus.requestFocus() }
-            while (prerollSecondsLeft > 0) {
-                delay(1000L)
-                prerollSecondsLeft--
+        if (!admobPrerollShown && TvAdManager.shouldShowVastPreroll(adCfg)) {
+            val tags = TvAdManager.getVastTagCandidates(adCfg, "preroll")
+            val vastAd = withTimeoutOrNull(adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(1500L, 4500L)) {
+                VastAdClient.resolve(
+                    tagCandidates = tags,
+                    timeoutMs = adCfg.videoPreroll.prerollVastTimeoutMs,
+                    defaultSkipSec = adCfg.videoPreroll.skipDelaySeconds,
+                    defaultDurationSec = adCfg.videoPreroll.durationSeconds,
+                )
             }
-            showPreroll = false
+            if (vastAd != null) {
+                TvAdManager.markVastPrerollShown()
+                activeVastPreroll = vastAd
+                prerollSkipAllowed = false
+                showPreroll = true
+            } else {
+                TvAdManager.logVastEvent("ad_no_fill", "tv_vast_preroll")
+            }
         }
     }
 
@@ -335,41 +324,67 @@ fun PlayerScreen(
             }
     }
 
+    val triggerVastExitOrBack: (com.cinematv.app.data.model.AdConfigDto) -> Unit = exitLabel@{ adCfg ->
+        if (showPostroll || exitResolveInFlight) return@exitLabel
+        if (!TvAdManager.shouldShowVastExit(adCfg)) {
+            onBack()
+        } else {
+            exitResolveInFlight = true
+            playerUiScope.launch {
+                val tags = TvAdManager.getVastTagCandidates(adCfg, "exit")
+                val vastAd = withTimeoutOrNull(adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(1500L, 4500L)) {
+                    VastAdClient.resolve(
+                        tagCandidates = tags,
+                        timeoutMs = adCfg.videoPreroll.prerollVastTimeoutMs,
+                        defaultSkipSec = adCfg.videoPreroll.skipDelaySeconds,
+                        defaultDurationSec = adCfg.videoPreroll.durationSeconds,
+                    )
+                }
+                exitResolveInFlight = false
+                if (vastAd != null) {
+                    TvAdManager.markVastExitShown()
+                    activeVastPostroll = vastAd
+                    postrollSkipAllowed = false
+                    showPostroll = true
+                } else {
+                    TvAdManager.logVastEvent("ad_no_fill", "tv_vast_exit")
+                    onBack()
+                }
+            }
+        }
+    }
+
     val handleExitRequest: () -> Unit = {
         viewModel.saveProgress(subjectId, exoPlayer.currentPosition, exoPlayer.duration)
         val watchedSec = (exoPlayer.currentPosition / 1000L).toInt().coerceAtLeast(0)
         val adCfg = TvAdManager.getCachedOrDefault()
+        exoPlayer.pause()
         if (activity != null) {
-            exoPlayer.pause()
             TvAdManager.requestInterstitial(
                 activity = activity,
                 placement = "player_exit",
                 watchedSeconds = watchedSec,
                 isLoadingSpinnerVisible = state.loading,
             ) { shown ->
-                if (shown) {
-                    onBack()
-                } else if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
-                    TvAdManager.markPostrollShown()
-                    postrollSecondsLeft = 4
-                    showPostroll = true
-                } else {
-                    onBack()
-                }
+                if (shown) onBack() else triggerVastExitOrBack(adCfg)
             }
-        } else if (!showPostroll && TvAdManager.shouldShowPostroll(adCfg)) {
-            TvAdManager.markPostrollShown()
-            exoPlayer.pause()
-            postrollSecondsLeft = 4
-            showPostroll = true
         } else {
-            onBack()
+            triggerVastExitOrBack(adCfg)
         }
     }
 
     BackHandler {
         when {
-            showPostroll -> if (postrollSecondsLeft <= 0) onBack()
+            showPostroll -> if (postrollSkipAllowed) {
+                showPostroll = false
+                activeVastPostroll = null
+                onBack()
+            }
+            showPreroll -> if (prerollSkipAllowed) {
+                showPreroll = false
+                activeVastPreroll = null
+                if (!showPauseAd) exoPlayer.playWhenReady = true
+            }
             showPauseAd -> {
                 showPauseAd = false
                 exoPlayer.play()
@@ -747,7 +762,22 @@ fun PlayerScreen(
                 when (event.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_BACK -> {
                         when {
-                            showPostroll -> { if (postrollSecondsLeft <= 0) onBack(); true }
+                            showPostroll -> {
+                                if (postrollSkipAllowed) {
+                                    showPostroll = false
+                                    activeVastPostroll = null
+                                    onBack()
+                                }
+                                true
+                            }
+                            showPreroll -> {
+                                if (prerollSkipAllowed) {
+                                    showPreroll = false
+                                    activeVastPreroll = null
+                                    if (!showPauseAd) exoPlayer.playWhenReady = true
+                                }
+                                true
+                            }
                             showPauseAd -> { showPauseAd = false; exoPlayer.play(); true }
                             showSubStyleMenu -> { showSubStyleMenu = false; true }
                             showQualityMenu -> { showQualityMenu = false; true }
@@ -915,125 +945,63 @@ fun PlayerScreen(
             }
         }
 
-        if (showPreroll) {
+        val vastPre = activeVastPreroll
+        if (showPreroll && vastPre != null) {
             Dialog(
-                onDismissRequest = { if (prerollSecondsLeft <= 0) showPreroll = false },
+                onDismissRequest = {
+                    if (prerollSkipAllowed) {
+                        showPreroll = false
+                        activeVastPreroll = null
+                        if (!showPauseAd) exoPlayer.playWhenReady = true
+                    }
+                },
                 properties = DialogProperties(
                     usePlatformDefaultWidth = false,
-                    dismissOnBackPress = prerollSecondsLeft <= 0,
+                    dismissOnBackPress = prerollSkipAllowed,
                     dismissOnClickOutside = false,
                 ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.94f))
-                        .padding(48.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Text(
-                            text = "SPONSORED",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CinemaColors.GoldAccent,
-                        )
-                        Text(
-                            text = sponsorName,
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = CinemaColors.TextPrimary,
-                        )
-                        Text(
-                            text = "Your 1080p stream is buffering in the background…",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = CinemaColors.TextSecondary,
-                        )
-                        TvSmartlinkAdView(smartlinkUrl = prerollSmartlinkUrl)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { if (prerollSecondsLeft <= 0) showPreroll = false },
-                            enabled = prerollSecondsLeft <= 0,
-                            modifier = Modifier.focusRequester(skipAdFocus),
-                            colors = ButtonDefaults.colors(
-                                containerColor = CinemaColors.PrimeBlue,
-                                contentColor = Color.White,
-                                focusedContainerColor = CinemaColors.ElectricCyan,
-                                focusedContentColor = CinemaColors.ObsidianBg,
-                                disabledContainerColor = CinemaColors.ElevatedCard,
-                                disabledContentColor = CinemaColors.TextMuted,
-                            ),
-                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                        ) {
-                            Text(
-                                if (prerollSecondsLeft > 0) "Skip Ad in ${prerollSecondsLeft}s"
-                                else "Skip Ad →"
-                            )
-                        }
-                    }
-                }
+                VastVideoAdOverlay(
+                    ad = vastPre,
+                    placement = "tv_vast_preroll",
+                    skipLabelPrefix = "Skip Ad",
+                    onSkipAllowedChanged = { prerollSkipAllowed = it },
+                    onFinished = {
+                        showPreroll = false
+                        activeVastPreroll = null
+                        if (!showPauseAd && !showPostroll) exoPlayer.playWhenReady = true
+                    },
+                )
             }
         }
 
-        if (showPostroll) {
+        val vastPost = activeVastPostroll
+        if (showPostroll && vastPost != null) {
             Dialog(
-                onDismissRequest = { if (postrollSecondsLeft <= 0) onBack() },
+                onDismissRequest = {
+                    if (postrollSkipAllowed) {
+                        showPostroll = false
+                        activeVastPostroll = null
+                        onBack()
+                    }
+                },
                 properties = DialogProperties(
                     usePlatformDefaultWidth = false,
-                    dismissOnBackPress = postrollSecondsLeft <= 0,
+                    dismissOnBackPress = postrollSkipAllowed,
                     dismissOnClickOutside = false,
                 ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(CinemaColors.ObsidianBg.copy(alpha = 0.96f))
-                        .padding(48.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Text(
-                            text = "SPONSORED",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CinemaColors.GoldAccent,
-                        )
-                        Text(
-                            text = "Thanks for watching on MovieVerse",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = CinemaColors.TextPrimary,
-                        )
-                        Text(
-                            text = sponsorName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = CinemaColors.TextSecondary,
-                        )
-                        TvSmartlinkAdView(smartlinkUrl = postrollSmartlinkUrl)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { if (postrollSecondsLeft <= 0) onBack() },
-                            enabled = postrollSecondsLeft <= 0,
-                            modifier = Modifier.focusRequester(postrollContinueFocus),
-                            colors = ButtonDefaults.colors(
-                                containerColor = CinemaColors.PrimeBlue,
-                                contentColor = Color.White,
-                                focusedContainerColor = CinemaColors.TextPrimary,
-                                focusedContentColor = CinemaColors.ObsidianBg,
-                                disabledContainerColor = CinemaColors.ElevatedCard,
-                                disabledContentColor = CinemaColors.TextMuted,
-                            ),
-                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                        ) {
-                            Text(
-                                if (postrollSecondsLeft > 0) "Continue in ${postrollSecondsLeft}s"
-                                else "Continue →"
-                            )
-                        }
-                    }
-                }
+                VastVideoAdOverlay(
+                    ad = vastPost,
+                    placement = "tv_vast_exit",
+                    skipLabelPrefix = "Skip & Exit",
+                    onSkipAllowedChanged = { postrollSkipAllowed = it },
+                    onFinished = {
+                        showPostroll = false
+                        activeVastPostroll = null
+                        onBack()
+                    },
+                )
             }
         }
 

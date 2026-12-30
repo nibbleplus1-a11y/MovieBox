@@ -6,6 +6,7 @@ import {
   useWindowDimensions,
   Alert,
   BackHandler,
+  Modal,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +19,8 @@ import { PlayerBottomSheet } from '../components/player/PlayerBottomSheet';
 import { PlayerDashboard } from '../components/player/PlayerDashboard';
 import { PlayerAdModal } from '../components/ads/PlayerAdModal';
 import { PreRollAdModal } from '../components/ads/PreRollAdModal';
+import { VastVideoOverlay } from '../components/ads/VastVideoOverlay';
+import { resolveVastIfEligible, VastAd } from '../services/vastService';
 import { api, MovieCard as MovieCardData } from '../services/api';
 import { downloadManager } from '../services/downloadService';
 import { DownloadFloatingBar } from '../components/downloads/DownloadFloatingBar';
@@ -40,6 +43,10 @@ export default function PlayerScreen() {
   const [prerollShown, setPrerollShown] = useState<boolean>(false);
   const [showPostrollAd, setShowPostrollAd] = useState<boolean>(false);
   const [showPauseAd, setShowPauseAd] = useState<boolean>(false);
+  const [vastPrerollAd, setVastPrerollAd] = useState<VastAd | null>(null);
+  const [vastExitAd, setVastExitAd] = useState<VastAd | null>(null);
+  const [vastPrerollSkipAllowed, setVastPrerollSkipAllowed] = useState<boolean>(false);
+  const [vastExitSkipAllowed, setVastExitSkipAllowed] = useState<boolean>(false);
 
 
   // Download state
@@ -174,6 +181,16 @@ export default function PlayerScreen() {
             return;
           }
         }
+        // Try real VAST 3.0 video pre-roll first (plain MP4, 3.5s fail-open, YouTube-style overlay)
+        if (!isOffline) {
+          const vastAd = await resolveVastIfEligible('preroll');
+          if (vastAd) {
+            sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+            setVastPrerollSkipAllowed(false);
+            setVastPrerollAd(vastAd);
+            return;
+          }
+        }
         const canShow = await adManager.canShowPreRoll();
         if (canShow) {
           setShowPrerollAd(true);
@@ -185,13 +202,15 @@ export default function PlayerScreen() {
       };
       runPreroll().catch(() => {
         setShowPrerollAd(false);
+        setVastPrerollAd(null);
         sendVideoCommand('if(window.videoEl && window.videoEl.paused){ window.videoEl.play(); }');
       });
     }
-  }, [streamUrl, useIframe, loading, isBuffering, currentId, prerollShown, sendVideoCommand]);
+  }, [streamUrl, useIframe, loading, isBuffering, currentId, prerollShown, isOffline, sendVideoCommand]);
 
   const onCompletePreroll = () => {
     setShowPrerollAd(false);
+    setVastPrerollAd(null);
     sendVideoCommand('if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play(); }');
   };
 
@@ -312,7 +331,7 @@ export default function PlayerScreen() {
     if (pausing && !showPrerollAd && !showPostrollAd) {
       adManager.canShowPauseAd().then((ok) => {
         if (ok) setShowPauseAd(true);
-      }).catch(() => {});
+      }).catch(() => { });
     }
   };
 
@@ -347,11 +366,20 @@ export default function PlayerScreen() {
       handleBack();
       return;
     }
+    if (!isOffline) {
+      const vastAd = await resolveVastIfEligible('exit');
+      if (vastAd) {
+        setVastExitSkipAllowed(false);
+        setVastExitAd(vastAd);
+        return;
+      }
+    }
     setShowPostrollAd(true);
   };
 
   const onCompletePostroll = () => {
     setShowPostrollAd(false);
+    setVastExitAd(null);
     handleBack();
   };
 
@@ -365,6 +393,14 @@ export default function PlayerScreen() {
 
       if (showPauseAd) {
         setShowPauseAd(false);
+        return true;
+      }
+      if (vastExitAd) {
+        if (vastExitSkipAllowed) onCompletePostroll();
+        return true;
+      }
+      if (vastPrerollAd) {
+        if (vastPrerollSkipAllowed) onCompletePreroll();
         return true;
       }
       if (showPostrollAd) {
@@ -393,7 +429,7 @@ export default function PlayerScreen() {
 
     const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => sub.remove();
-  }, [showPostrollAd, showPrerollAd, showDownloadAd, isFullscreen, bottomSheet]);
+  }, [vastExitAd, vastExitSkipAllowed, vastPrerollAd, vastPrerollSkipAllowed, showPostrollAd, showPrerollAd, showDownloadAd, isFullscreen, bottomSheet]);
 
   const playerContainerStyle = isFullscreen
     ? styles.playerContainerFullscreen
@@ -484,6 +520,17 @@ export default function PlayerScreen() {
             onCycleScaleMode={cycleScaleMode}
           />
         )}
+
+        {/* YOUTUBE-STYLE IN-PLAYER VAST 3.0 VIDEO PRE-ROLL */}
+        {vastPrerollAd ? (
+          <VastVideoOverlay
+            ad={vastPrerollAd}
+            placement="mobile_vast_preroll"
+            skipLabelPrefix="Skip Ad"
+            onSkipAllowedChanged={setVastPrerollSkipAllowed}
+            onFinished={() => onCompletePreroll()}
+          />
+        ) : null}
       </View>
 
       {/* PORTRAIT DASHBOARD & RECOMMENDATIONS */}
@@ -587,6 +634,28 @@ export default function PlayerScreen() {
         onComplete={onCompletePostroll}
         onClose={onCompletePostroll}
       />
+
+      {/* EXIT VAST 3.0 VIDEO AD MODAL (Full-screen dark YouTube-style overlay) */}
+      {vastExitAd ? (
+        <Modal
+          visible={true}
+          transparent={false}
+          animationType="fade"
+          onRequestClose={() => {
+            if (vastExitSkipAllowed) onCompletePostroll();
+          }}
+        >
+          <View style={{ flex: 1, backgroundColor: '#000' }}>
+            <VastVideoOverlay
+              ad={vastExitAd}
+              placement="mobile_vast_exit"
+              skipLabelPrefix="Skip & Exit"
+              onSkipAllowedChanged={setVastExitSkipAllowed}
+              onFinished={() => onCompletePostroll()}
+            />
+          </View>
+        </Modal>
+      ) : null}
 
       {/* NON-BLOCKING BACKGROUND DOWNLOAD FLOATING INDICATOR (Hidden in Fullscreen) */}
       {!isFullscreen && <DownloadFloatingBar bottomOffset={insets.bottom + 16} />}

@@ -228,8 +228,16 @@ data class MonetagConfigDto(
 data class VideoPrerollDto(
     val enabled: Boolean = true,
     @SerializedName("duration_seconds") val durationSeconds: Int = 5,
+    @SerializedName("skip_delay_seconds") val skipDelaySeconds: Int = 5,
+    @SerializedName("preroll_vast_timeout_ms") val prerollVastTimeoutMs: Long = 3500L,
+    @SerializedName("preroll_vast_cooldown_seconds") val prerollVastCooldownSeconds: Int = 600,
+    @SerializedName("exit_vast_enabled") val exitVastEnabled: Boolean = true,
+    @SerializedName("exit_vast_cooldown_seconds") val exitVastCooldownSeconds: Int = 180,
     @SerializedName("sponsor_name") val sponsorName: String = "MovieVerse Sponsor",
-    @SerializedName("sponsor_url") val sponsorUrl: String = ""
+    @SerializedName("sponsor_url") val sponsorUrl: String = "",
+    @SerializedName("vast_tag_url") val vastTagUrl: String = "",
+    @SerializedName("vast_exit_tag_url") val vastExitTagUrl: String = "",
+    @SerializedName("vast_fallback_urls") val vastFallbackUrls: List<String> = emptyList(),
 )
 
 data class AdsterraConfigDto(

@@ -27,9 +27,25 @@ export interface AdmobPolicyConfig {
   adaptive_banner_enabled?: boolean;
 }
 
+export interface VideoPrerollConfig {
+  enabled?: boolean;
+  duration_seconds?: number;
+  skip_delay_seconds?: number;
+  preroll_vast_timeout_ms?: number;
+  preroll_vast_cooldown_seconds?: number;
+  exit_vast_enabled?: boolean;
+  exit_vast_cooldown_seconds?: number;
+  sponsor_name?: string;
+  sponsor_url?: string;
+  vast_tag_url?: string;
+  vast_exit_tag_url?: string;
+  vast_fallback_urls?: string[];
+}
+
 export interface RemoteAdConfig {
   enabled: boolean;
   test_mode?: boolean;
+  video_preroll?: VideoPrerollConfig;
   admob?: {
     enabled: boolean;
     test_mode: boolean;
