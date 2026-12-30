@@ -22,6 +22,11 @@
     "banner_key": "f3918f5d4e57ad6e121654525d08f492",
     "banner_keys": []
   },
+  "hilltopads": {
+    "enabled": true,
+    "banner_300x250_enabled": true,
+    "banner_300x250_script_url": "https://burdensome-border.com/b.X/V/s/dPG/ls0oYcWlcl/gesm/9/uWZdUDlUkXPyTJcO4bMSDuQL0TMNzdMGtxNRzFgWw/NaDwQLzVNTwV"
+  },
   "video_preroll": {
     "enabled": true,
     "duration_seconds": 5,

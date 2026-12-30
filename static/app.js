@@ -637,9 +637,21 @@ const AdEngine = {
         if (!el) return;
         const cfg = this.remoteConfig || {};
         if (cfg.enabled === false) return;
+        const ts = Date.now();
+        // Use HilltopAds MultiTag 300x250 on rectangle slots (Detail, below Player, Exit modal).
+        const hilltop = cfg.hilltopads || {};
+        const isRectSlot = slotId === 'detailAdSlot' || slotId === 'playerBottomAdSlot' || slotId === 'interstitialAdSlot';
+        if (isRectSlot && hilltop.enabled !== false && hilltop.banner_300x250_enabled !== false) {
+            const htSrc = String(hilltop.banner_300x250_script_url || '').trim();
+            const fb = encodeURIComponent(this._getSponsorLink(slotId === 'detailAdSlot' ? 'secondary' : 'primary'));
+            const srcParam = /^https:\/\/burdensome-border\.com\/[A-Za-z0-9._\-\/]+$/.test(htSrc)
+                ? `&src=${encodeURIComponent(htSrc)}`
+                : '';
+            el.innerHTML = `<iframe title="Sponsored Banner 300x250" src="/static/hilltop_banner_300x250.html?slot=${encodeURIComponent(slotId)}${srcParam}&fallback=${fb}&t=${ts}" width="300" height="250" loading="lazy" scrolling="no" style="border:0;overflow:hidden;border-radius:8px;background:transparent;max-width:100%;"></iframe>`;
+            return;
+        }
         const adsterra = cfg.adsterra || {};
         if (adsterra.enabled === false || adsterra.native_banner_enabled === false) return;
-        const ts = Date.now();
         const rawList = Array.isArray(adsterra.banner_keys) && adsterra.banner_keys.length > 0
             ? adsterra.banner_keys
             : [adsterra.banner_key || 'f3918f5d4e57ad6e121654525d08f492'];
