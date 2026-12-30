@@ -1271,6 +1271,37 @@ _FAKE_SEQUEL_PATTERNS = re.compile(
     re.IGNORECASE
 )
 
+# Known fake/teaser/highlight uploads masquerading as full movies (verified via live stream duration)
+BLOCKED_FAKE_SUBJECT_IDS = {
+    "7466225373492369432",  # Avengers: Doomsday [Full movie] — actual stream is only 129s (5.9 MB)
+    "7197516628723491488",  # WWE Survivor Series: WarGames highlights (151s)
+    "4319509440820045192",  # Tony Stark "Iron Man" Returns clip (0 streams)
+    "9219746979767535608",  # Marvel Rivals PvP Mode Trailer (0 streams)
+}
+
+
+def _strip_blocked_from_feed(feed_dict: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(feed_dict, dict):
+        return feed_dict
+    cleaned = {}
+    for k, v in feed_dict.items():
+        if isinstance(v, list):
+            cleaned[k] = [
+                it for it in v
+                if not (isinstance(it, dict) and str(it.get("subject_id") or "") in BLOCKED_FAKE_SUBJECT_IDS)
+            ]
+        elif isinstance(v, dict) and isinstance(v.get("items"), list):
+            nv = dict(v)
+            nv["items"] = [
+                it for it in v["items"]
+                if not (isinstance(it, dict) and str(it.get("subject_id") or "") in BLOCKED_FAKE_SUBJECT_IDS)
+            ]
+            cleaned[k] = nv
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
 def _is_ugc_fake_upload(sub: dict) -> bool:
     """
     Detect fan-made fake sequel uploads and YouTube rips masquerading as real movies.
@@ -1279,6 +1310,10 @@ def _is_ugc_fake_upload(sub: dict) -> bool:
     """
     if not sub or not isinstance(sub, dict):
         return False
+
+    sid = str(sub.get("subjectId") or sub.get("subject_id") or "").strip()
+    if sid in BLOCKED_FAKE_SUBJECT_IDS:
+        return True
 
     title = (sub.get("title") or "").strip()
     post_title = (sub.get("postTitle") or "").lower()
@@ -3075,7 +3110,8 @@ class MovieBoxEngine:
                     continue
                 size_bytes = int(float(st.get("size") or 0))
                 dur = int(float(st.get("duration") or 0))
-                if (0 < dur <= 45) or (0 < size_bytes <= 3 * 1024 * 1024):
+                min_dur = 180 if (season == 0 and episode == 0) else 45
+                if (0 < dur <= min_dur) or (0 < size_bytes <= 3 * 1024 * 1024):
                     continue
                 cookie = st.get("signCookie")
                 policy_url = extract_policy_resource(cookie) if cookie else None
@@ -3120,7 +3156,8 @@ class MovieBoxEngine:
                         continue
                     size_bytes = int(float(st.get("size") or 0))
                     dur = int(float(st.get("duration") or 0))
-                    if (0 < dur <= 45) or (0 < size_bytes <= 3 * 1024 * 1024):
+                    min_dur = 180 if (season == 0 and episode == 0) else 45
+                    if (0 < dur <= min_dur) or (0 < size_bytes <= 3 * 1024 * 1024):
                         continue
                     seen_urls.add(url)
                     res_str = str(st.get("resolutions", "unknown"))
@@ -3579,11 +3616,13 @@ class MovieBoxEngine:
             av_new = self.search("Avengers: Doomsday", page=1, per_page=3)
             for hx in (av_new + hot_new):
                 h_sid = str(hx.get("subject_id") or "")
-                if not h_sid or is_adult_content(hx):
+                if not h_sid or h_sid in BLOCKED_FAKE_SUBJECT_IDS or is_adult_content(hx):
                     continue
                 if not any(x["subject_id"] == h_sid for x in all_collected):
                     all_collected.insert(0, hx)
-                if "avengers: doomsday" in str(hx.get("title") or "").lower() and not any(x["subject_id"] == h_sid for x in feed["trending"]):
+                if ("avengers: doomsday" in str(hx.get("title") or "").lower()
+                        and not any(x["subject_id"] == h_sid for x in feed["trending"])
+                        and not re.search(r"trailer|highlight|clip|teaser", str(hx.get("title") or ""), re.I)):
                     feed["trending"].insert(0, hx)
         except Exception:
             pass
@@ -4614,6 +4653,7 @@ def search(request: Request, response: Response, q: str = Query(..., min_length=
         app_cache.delete(f"search_v3:{_normalize_search_text(q)}:{page}")
         app_cache.delete_prefix(f"search:{q}")
     results = _unified_search_service(q, page=page, limit=safe_per_page, force_refresh=bool(_bust), client_ip=client_ip)
+    results = [r for r in results if str(r.get("subject_id") or "") not in BLOCKED_FAKE_SUBJECT_IDS]
     return {"query": q, "page": page, "results": results}
 
 @app.get("/search/suggest")
@@ -4626,7 +4666,7 @@ def search_suggest(response: Response, q: str = Query(..., min_length=1)):
     seen_ids = set()
     for item in real_results:
         sid = str(item.get("subject_id") or "")
-        if sid and sid != "None" and sid not in seen_ids:
+        if sid and sid != "None" and sid not in BLOCKED_FAKE_SUBJECT_IDS and sid not in seen_ids:
             seen_ids.add(sid)
             suggestions.append({
                 "title": item.get("title"),
@@ -6242,6 +6282,8 @@ async def get_background_dubs(
 
 @app.get("/api/stream/{subject_id}")
 async def get_streams(request: Request, subject_id: str, response: Response, se: int = 0, ep: int = 0, detail_path: Optional[str] = None, _bust: Optional[str] = None, strict: int = 0, prefer_tier2: int = 0):
+    if str(subject_id) in BLOCKED_FAKE_SUBJECT_IDS:
+        return {"subject_id": str(subject_id), "season": se, "episode": ep, "count": 0, "streams": [], "dubs": [], "coming_soon": False, "reason": "blocked_short_upload"}
     if not subject_id or subject_id == "None":
         raise HTTPException(status_code=400, detail="Invalid subject ID")
 
@@ -7215,6 +7257,9 @@ def get_latest_release_notifications(response: Response):
 
 
 def _inject_seasonal_into_feed(feed_dict: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(feed_dict, dict):
+        return feed_dict
+    feed_dict = _strip_blocked_from_feed(feed_dict)
     try:
         seasonal = collections_service.get_seasonal_feed_payload(engine)
         if not seasonal or not seasonal.get("items"):
@@ -7225,7 +7270,7 @@ def _inject_seasonal_into_feed(feed_dict: Dict[str, Any]) -> Dict[str, Any]:
         seen = {str(x.get("subject_id")) for x in seasonal["items"] if x.get("subject_id")}
         merged_nr = list(seasonal["items"][:8]) + [x for x in existing_nr if str(x.get("subject_id")) not in seen]
         out["new_releases"] = merged_nr[:24]
-        return out
+        return _strip_blocked_from_feed(out)
     except Exception:
         return feed_dict
 

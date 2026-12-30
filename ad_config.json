@@ -11,7 +11,7 @@
     "preroll_duration_seconds": 5,
     "preroll_cooldown_seconds": 180,
     "exit_interstitial_enabled": true,
-    "exit_cooldown_seconds": 300
+    "exit_cooldown_seconds": 180
   },
   "adsterra": {
     "enabled": true,
@@ -34,7 +34,7 @@
     "preroll_vast_timeout_ms": 3500,
     "preroll_vast_cooldown_seconds": 600,
     "exit_vast_enabled": true,
-    "exit_vast_cooldown_seconds": 300,
+    "exit_vast_cooldown_seconds": 180,
     "sponsor_name": "Cinema Cloud Partner",
     "sponsor_url": "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41",
     "video_ad_url": "",

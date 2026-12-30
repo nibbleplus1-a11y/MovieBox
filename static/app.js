@@ -263,6 +263,13 @@ const AdEngine = {
     _activeVast: { preroll: null, exit: null },
     _pausedMainForVast: false,
     _vastResolvedCache: {},
+    lastPrerollClosedAt: 0,
+
+    isPrerollActive() {
+        if (this._activeVast && this._activeVast.preroll) return true;
+        const ov = document.getElementById('cinemaPrerollOverlay');
+        return Boolean(ov && ov.style.display && ov.style.display !== 'none');
+    },
 
     _parseVastTime(val, fallback = 0) {
         const s = String(val || '').trim();
@@ -831,6 +838,7 @@ const AdEngine = {
             overlay.classList.remove('is-vast-video');
             overlay.style.display = 'none';
         }
+        this.lastPrerollClosedAt = Date.now();
         this._unmountAdSlot('prerollAdSlot');
 
         if (fromUserClick) {
@@ -855,40 +863,38 @@ const AdEngine = {
 
     showExitInterstitial(opts = {}) {
         const trigger = opts.trigger || 'detail_close';
+        // Only show exit ads when closing the movie player (never consume cooldown on detail modal browse).
+        if (trigger !== 'movie_close') return;
         const vp = (this.remoteConfig && this.remoteConfig.video_preroll) || {};
-        const exitVastCooldownMs = Math.max(60, Number(vp.exit_vast_cooldown_seconds) || 300) * 1000;
-        const tryVast = trigger === 'movie_close' && this._hasVastConfigured('exit') && (Date.now() - this._getLastTime('mv_last_exit_vast')) >= exitVastCooldownMs;
+        const exitVastCooldownMs = Math.max(60, Number(vp.exit_vast_cooldown_seconds) || 180) * 1000;
+        const tryVast = this._hasVastConfigured('exit') && (Date.now() - this._getLastTime('mv_last_exit_vast')) >= exitVastCooldownMs;
 
         const modal = document.getElementById('exitInterstitialModal');
         const closeBtn = document.getElementById('exitInterstitialCloseBtn');
         const slotEl = document.getElementById('interstitialAdSlot');
+        if (!modal) return;
 
-        if (!tryVast) {
+        const showBannerExitFallback = () => {
             if (!this.canShowExitInterstitial()) return;
             this._setLastTime('mv_last_exit_ad');
             this._logEvent('ad_impression', 'web_exit');
-            if (modal) {
-                this._stopVastVideo('exit');
-                if (slotEl) slotEl.style.display = 'flex';
-                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
-                this._mountAdSlot('interstitialAdSlot');
-                modal.style.display = 'flex';
-                modal.classList.add('active');
-            }
+            this._stopVastVideo('exit');
+            if (slotEl) slotEl.style.display = 'flex';
+            if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
+            this._mountAdSlot('interstitialAdSlot');
+            modal.style.display = 'flex';
+            modal.classList.add('active');
+        };
+
+        if (!tryVast) {
+            showBannerExitFallback();
             return;
         }
 
-        if (!modal) return;
         this._resolveVastTag('exit').then((ad) => {
             if (!ad || !ad.ok) {
                 this._logEvent('ad_no_fill', 'web_exit_vast');
-                if (!this.canShowExitInterstitial()) return;
-                this._setLastTime('mv_last_exit_ad');
-                if (slotEl) slotEl.style.display = 'flex';
-                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
-                this._mountAdSlot('interstitialAdSlot');
-                modal.style.display = 'flex';
-                modal.classList.add('active');
+                showBannerExitFallback();
                 return;
             }
             this._setLastTime('mv_last_exit_vast');
@@ -910,11 +916,9 @@ const AdEngine = {
                 onFinished: () => this.closeExitInterstitial(false),
             });
             if (!started) {
-                if (slotEl) slotEl.style.display = 'flex';
-                if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = 'Back to Movies'; }
-                this._mountAdSlot('interstitialAdSlot');
+                showBannerExitFallback();
             }
-        }).catch(() => { });
+        }).catch(() => showBannerExitFallback());
     },
 
     closeExitInterstitial(fromUserClick = false) {
@@ -2789,14 +2793,25 @@ function setCinemaVideoSource(src, stream, titleText) {
 }
 
 // ─── GUARANTEED PLAYBACK ENGINE ─────────────────────────────────────────────
+function _canAutoStartCinema() {
+    if (window._userPausedCinema) return false;
+    const modal = document.getElementById('playerModal');
+    if (!modal || !modal.classList.contains('active')) return false;
+    if (typeof AdEngine !== 'undefined' && typeof AdEngine.isPrerollActive === 'function' && AdEngine.isPrerollActive()) {
+        return false;
+    }
+    return true;
+}
+
 function ensurePlaybackStarted(seekToTime = 0) {
     const video = getCinemaVideoElement();
-    if (!video) return;
+    if (!video || !_canAutoStartCinema()) return;
 
     let started = false;
     let attempts = 0;
 
     const doPlay = () => {
+        if (!_canAutoStartCinema()) return;
         if (started && video && !video.paused) return;
         const currentV = getCinemaVideoElement() || video;
         const target = plyrInstance || currentV;
@@ -4977,8 +4992,10 @@ function toggleCinemaPlayPause() {
     const video = getCinemaVideoElement();
     if (!video) return;
     if (video.paused) {
+        window._userPausedCinema = false;
         video.play().catch(() => { });
     } else {
+        window._userPausedCinema = true;
         video.pause();
     }
     updatePlayPauseIcon();
@@ -5200,27 +5217,28 @@ function setupPlaybackWatchdog(video) {
     video.addEventListener('canplay', () => {
         clearStallTimer();
         hideBuffering();
-        if (video.paused) {
+        if (video.paused && _canAutoStartCinema()) {
             ensurePlaybackStarted(0);
         }
     });
     video.addEventListener('loadeddata', () => {
         clearStallTimer();
         hideBuffering();
-        if (video.paused && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
+        if (video.paused && _canAutoStartCinema() && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
             ensurePlaybackStarted(0);
         }
     });
     video.addEventListener('durationchange', updateUnifiedPlayerTimeline);
     video.addEventListener('progress', () => {
         updateUnifiedPlayerTimeline();
-        if (video.paused && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
+        if (video.paused && _canAutoStartCinema() && (video.readyState >= 2 || (video.buffered && video.buffered.length > 0))) {
             hideBuffering();
             ensurePlaybackStarted(0);
         }
     });
 
     video.addEventListener('play', () => {
+        window._userPausedCinema = false;
         updatePlayPauseIcon();
         resetInPlayerInactivityTimer();
         if (typeof AdEngine !== 'undefined') AdEngine.hidePauseSmartlink(false);
@@ -5228,9 +5246,9 @@ function setupPlaybackWatchdog(video) {
     video.addEventListener('pause', () => {
         updatePlayPauseIcon();
         resetInPlayerInactivityTimer();
-        const pre = document.getElementById('cinemaPrerollOverlay');
-        const preVisible = pre && pre.style.display !== 'none';
-        if (!video.ended && !video.seeking && video.currentTime > 2 && !preVisible && typeof AdEngine !== 'undefined') {
+        const preActive = (typeof AdEngine !== 'undefined' && typeof AdEngine.isPrerollActive === 'function' && AdEngine.isPrerollActive());
+        const justClosedPre = (typeof AdEngine !== 'undefined' && AdEngine.lastPrerollClosedAt && (Date.now() - AdEngine.lastPrerollClosedAt) < 3500);
+        if (!video.ended && !video.seeking && video.currentTime > 2 && !preActive && !justClosedPre && window._userPausedCinema && typeof AdEngine !== 'undefined') {
             AdEngine.showPauseSmartlink();
         }
     });
@@ -5859,15 +5877,18 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
         }
     };
 
-    // playInCinemaModal only reaches here after quickPlay already ran the ad — start immediately
-    ensurePlaybackStarted(seekToTime);
-    setTimeout(startPlayback, 60);
+    // Only start movie immediately if no pre-roll ad is actively covering the player.
+    window._userPausedCinema = false;
+    if (_canAutoStartCinema()) {
+        ensurePlaybackStarted(seekToTime);
+        setTimeout(() => { if (_canAutoStartCinema()) startPlayback(); }, 60);
+    }
     if (video) {
         if (video.readyState >= 2 || (video.buffered && video.buffered.length > 0)) {
-            startPlayback();
+            if (_canAutoStartCinema()) startPlayback();
         } else {
-            video.addEventListener('canplay', () => { startPlayback(); }, { once: true });
-            video.addEventListener('loadeddata', () => { startPlayback(); }, { once: true });
+            video.addEventListener('canplay', () => { if (_canAutoStartCinema()) startPlayback(); }, { once: true });
+            video.addEventListener('loadeddata', () => { if (_canAutoStartCinema()) startPlayback(); }, { once: true });
         }
     }
     renderPlayerSeriesRibbon();
@@ -6440,6 +6461,7 @@ function closePlayerModal() {
     }
 
     // Reset stream state so next open is fresh
+    window._userPausedCinema = false;
     _streamRefreshInProgress = false;
     _directStreamFailed = false;
     currentPlayingStream = null;
