@@ -1030,6 +1030,7 @@ document.addEventListener('DOMContentLoaded', () => {
     safeRun(updateWatchlistBadge, 'updateWatchlistBadge');
     safeRun(initKeyboardShortcuts, 'initKeyboardShortcuts');
     safeRun(renderRecentSearchChips, 'renderRecentSearchChips');
+    safeRun(initWatchHistoryRouting, 'initWatchHistoryRouting');
     safeRun(() => AdEngine.init(), 'AdEngine.init');
     safeRun(() => {
         const dismissed = sessionStorage.getItem('movieverse_apk_banner_dismissed');
@@ -1363,6 +1364,7 @@ async function loadHomeFeed() {
         const feedUrl = qsStr ? `/api/feed/home-curated?${qsStr}` : '/api/feed/home-curated';
         const res = await fetch(feedUrl);
         const feed = await res.json();
+        window._homeFeedCache = feed;
         if (feed.geo && feed.geo.label) _applyGeoRegionLabel(feed.geo.label);
 
         const seasonalShelf = document.getElementById('seasonalShelf');
@@ -4238,9 +4240,11 @@ async function quickPlay(subjectId, title, startTime = 0) {
     currentSeason = targetSe;
     currentEpisode = targetEp;
 
-    // ─── STEP 1: Open modal IMMEDIATELY (don't wait for network) ─────────────────
+    // ─── STEP 1: Open watch page IMMEDIATELY (don't wait for network) ───────────
     const modal = document.getElementById('playerModal');
-    if (modal) { modal.style.display = ''; modal.classList.add('active'); document.body.style.overflow = 'hidden'; }
+    if (modal) { modal.style.display = ''; modal.classList.add('active'); modal.scrollTop = 0; document.body.style.overflow = 'hidden'; }
+    pushWatchHistory(subjectId, targetSe, targetEp, title || 'Movie');
+    renderWatchRecommendations(_watchRecFilter || 'all');
     const baseTitle = title || (activeMediaMeta && activeMediaMeta.title) || 'Movie';
     const epSuffix = (isKnownSeries && targetEp > 0) ? ` • S${targetSe} E${targetEp}` : '';
     safeText('inPlayerTitle', `${baseTitle}${epSuffix}`);
@@ -6396,7 +6400,8 @@ function copyMpvCommand() {
     navigator.clipboard.writeText(cmd).then(() => showToast('MPV command copied!')).catch(() => prompt('MPV:', cmd));
 }
 
-function closePlayerModal() {
+function closePlayerModal(opts = {}) {
+    const fromPopstate = Boolean(opts && opts.fromPopstate);
     const modal = document.getElementById('playerModal');
     // Exit full screen if browser or stage is in fullscreen
     if (document.fullscreenElement || document.webkitFullscreenElement) {
@@ -6476,6 +6481,211 @@ function closePlayerModal() {
         AdEngine._unmountAdSlot('playerBottomAdSlot');
         AdEngine.showExitInterstitial({ trigger: 'movie_close' });
     }
+
+    // Pop the ?watch= history entry so browser Back never leaves the site.
+    if (!fromPopstate && window._watchHistoryPushed) {
+        window._watchHistoryPushed = false;
+        window._ignoreNextPopstate = true;
+        try { history.back(); } catch { window._ignoreNextPopstate = false; }
+    } else if (fromPopstate) {
+        window._watchHistoryPushed = false;
+    }
+}
+
+// ─── YOUTUBE-STYLE WATCH HISTORY ROUTING & RECOMMENDED SIDEBAR ───────────────
+window._watchHistoryPushed = false;
+window._ignoreNextPopstate = false;
+let _watchRecFilter = 'all';
+
+function pushWatchHistory(subjectId, se = 0, ep = 0, title = '') {
+    try {
+        const sid = String(subjectId || '').trim();
+        if (!sid) return;
+        const url = new URL(window.location.href);
+        const alreadySame = url.searchParams.get('watch') === sid
+            && String(url.searchParams.get('se') || '0') === String(se || 0)
+            && String(url.searchParams.get('ep') || '0') === String(ep || 0);
+        url.searchParams.set('watch', sid);
+        if (Number(se) > 0) url.searchParams.set('se', String(se)); else url.searchParams.delete('se');
+        if (Number(ep) > 0) url.searchParams.set('ep', String(ep)); else url.searchParams.delete('ep');
+        const state = { mvWatch: true, id: sid, se: Number(se) || 0, ep: Number(ep) || 0, title: String(title || '') };
+        if (window._watchHistoryPushed || alreadySame) {
+            history.replaceState(state, '', url.toString());
+        } else {
+            history.pushState(state, '', url.toString());
+            window._watchHistoryPushed = true;
+        }
+    } catch { }
+}
+
+function initWatchHistoryRouting() {
+    window.addEventListener('popstate', (e) => {
+        if (window._ignoreNextPopstate) {
+            window._ignoreNextPopstate = false;
+            return;
+        }
+        const st = e.state || {};
+        const urlWatch = new URLSearchParams(window.location.search).get('watch');
+        const modal = document.getElementById('playerModal');
+        const playerOpen = Boolean(modal && modal.classList.contains('active'));
+        if (playerOpen && !st.mvWatch && !urlWatch) {
+            closePlayerModal({ fromPopstate: true });
+            return;
+        }
+        if (st.mvWatch && st.id) {
+            if (st.se > 0 && st.ep > 0) playDetailEpisode(st.id, st.se, st.ep, 0);
+            else quickPlay(st.id, st.title || 'Movie', 0);
+            return;
+        }
+        const det = document.getElementById('detailModal');
+        if (det && det.classList.contains('active')) {
+            closeDetailModal(true);
+        }
+    });
+
+    // Support direct shareable links like https://movieverse.click/?watch=<id>&se=1&ep=1
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const watchId = params.get('watch');
+        if (watchId) {
+            const se = Number(params.get('se') || 0);
+            const ep = Number(params.get('ep') || 0);
+            window._watchHistoryPushed = true;
+            setTimeout(() => {
+                if (se > 0 && ep > 0) playDetailEpisode(watchId, se, ep, 0);
+                else quickPlay(watchId, 'Movie', 0);
+            }, 350);
+        }
+    } catch { }
+}
+
+function shareCurrentWatch() {
+    try {
+        const url = new URL(window.location.href);
+        if (currentPlayingSubjectId) {
+            url.searchParams.set('watch', String(currentPlayingSubjectId));
+            if (currentSeason > 0) url.searchParams.set('se', String(currentSeason));
+            if (currentEpisode > 0) url.searchParams.set('ep', String(currentEpisode));
+        }
+        const shareUrl = url.toString();
+        const title = (activeMediaMeta && activeMediaMeta.title) || 'Watch on MovieVerse';
+        if (navigator.share) {
+            navigator.share({ title, url: shareUrl }).catch(() => { });
+        } else if (navigator.clipboard) {
+            navigator.clipboard.writeText(shareUrl).then(() => showToast('Watch link copied!')).catch(() => prompt('Copy link:', shareUrl));
+        } else {
+            prompt('Copy link:', shareUrl);
+        }
+    } catch { }
+}
+
+function setWatchRecFilter(filter) {
+    _watchRecFilter = filter || 'all';
+    document.querySelectorAll('#watchRecChips .watch-chip').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.filter === _watchRecFilter);
+    });
+    renderWatchRecommendations(_watchRecFilter);
+}
+
+function _collectWatchFeedPool() {
+    const feed = window._homeFeedCache || {};
+    const out = [];
+    const seen = new Set();
+    const shelves = ['trending', 'new_releases', 'top_rated', 'hollywood', 'action', 'scifi', 'comedy', 'horror', 'bollywood', 'south_indian', 'series', 'kdrama', 'pakistani_dramas', 'anime_series', 'anime_movies'];
+    shelves.forEach((key) => {
+        const arr = feed[key];
+        if (!Array.isArray(arr)) return;
+        arr.forEach((it) => {
+            const sid = String((it && it.subject_id) || '');
+            if (!sid || seen.has(sid)) return;
+            seen.add(sid);
+            out.push({ ...it, _shelf: key });
+        });
+    });
+    return out;
+}
+
+async function renderWatchRecommendations(filter = 'all') {
+    const listEl = document.getElementById('watchRecList');
+    const upNextEl = document.getElementById('watchUpNextBox');
+    if (!listEl) return;
+
+    if (!window._homeFeedCache) {
+        listEl.innerHTML = '<div style="padding:12px;color:#94a3b8;font-size:12px;">Loading recommendations…</div>';
+        try {
+            const r = await fetch('/api/feed/home-curated');
+            if (r.ok) window._homeFeedCache = await r.json();
+        } catch { }
+    }
+
+    const curId = String(currentPlayingSubjectId || '');
+    const curGenres = String((activeMediaMeta && activeMediaMeta.genre) || '').toLowerCase().split(/[,/]/).map(s => s.trim()).filter(Boolean);
+    const curTitleWords = String((activeMediaMeta && activeMediaMeta.title) || '').toLowerCase().split(/\W+/).filter(w => w.length >= 4);
+
+    let pool = _collectWatchFeedPool().filter(it => String(it.subject_id) !== curId);
+    const scoreRelated = (it) => {
+        let s = 0;
+        const g = String(it.genre || '').toLowerCase();
+        const t = String(it.title || '').toLowerCase();
+        curGenres.forEach(cg => { if (cg && g.includes(cg)) s += 3; });
+        curTitleWords.forEach(w => { if (w && t.includes(w)) s += 4; });
+        if (it._shelf === 'trending') s += 1;
+        return s;
+    };
+
+    if (filter === 'related') {
+        pool = pool.map(it => ({ it, sc: scoreRelated(it) })).sort((a, b) => b.sc - a.sc).map(x => x.it);
+    } else if (filter === 'trending') {
+        pool = pool.filter(it => it._shelf === 'trending' || it._shelf === 'new_releases');
+    } else if (filter === 'movies') {
+        pool = pool.filter(it => String(it.type || '').toLowerCase().includes('movie') || it.subject_type === 1);
+    } else if (filter === 'series') {
+        pool = pool.filter(it => String(it.type || '').toLowerCase().includes('series') || String(it.type || '').toLowerCase().includes('tv') || it.subject_type === 2);
+    } else {
+        pool = pool.map(it => ({ it, sc: scoreRelated(it) })).sort((a, b) => b.sc - a.sc).map(x => x.it);
+    }
+
+    const items = pool.slice(0, 18);
+    if (upNextEl) {
+        const nextItem = items[0];
+        if (nextItem) {
+            const nxtSid = escapeAttr(String(nextItem.subject_id));
+            const nxtTitle = escapeAttr(String(nextItem.title || 'Movie'));
+            upNextEl.style.display = 'flex';
+            upNextEl.onclick = () => quickPlay(String(nextItem.subject_id), String(nextItem.title || 'Movie'), 0);
+            upNextEl.innerHTML = `
+                <div class="watch-upnext-meta">
+                    <span class="watch-upnext-label">Up Next</span>
+                    <span class="watch-upnext-title">${escapeHtml(nextItem.title || 'Movie')}</span>
+                </div>
+                <span style="color:#f8fafc;font-weight:800;font-size:12px;flex-shrink:0;">Play ▸</span>
+            `;
+            void nxtSid; void nxtTitle;
+        } else {
+            upNextEl.style.display = 'none';
+        }
+    }
+
+    listEl.innerHTML = items.map((it) => {
+        const sid = String(it.subject_id || '');
+        const cleanT = String(it.title || 'Untitled').replace(/\[.*?\]|\(.*?\)/g, '').trim() || it.title || 'Untitled';
+        const poster = resolvePoster(it.cover || '', cleanT);
+        const rating = it.imdb_rating || it.rating || '';
+        const year = it.year || (it.release_date ? String(it.release_date).slice(0, 4) : '');
+        const typeLbl = (String(it.type || '').toLowerCase().includes('series') || it.subject_type === 2) ? 'Series' : 'Movie';
+        return `
+            <div class="watch-rec-card" onclick="quickPlay('${escapeAttr(sid)}', '${escapeAttr(cleanT)}', 0)">
+                <div class="watch-rec-thumb-wrap">
+                    <img src="${poster}" alt="${escapeAttr(cleanT)}" loading="lazy" decoding="async" class="watch-rec-thumb">
+                    <span class="watch-rec-badge">${rating ? '★ ' + escapeHtml(String(rating)) : typeLbl}</span>
+                </div>
+                <div class="watch-rec-info">
+                    <div class="watch-rec-title">${escapeHtml(cleanT)}</div>
+                    <div class="watch-rec-meta">${escapeHtml([typeLbl, year, it.genre ? String(it.genre).split(',')[0] : ''].filter(Boolean).join(' · '))}</div>
+                </div>
+            </div>
+        `;
+    }).join('') || '<div style="padding:12px;color:#94a3b8;font-size:12px;">No matching titles yet.</div>';
 }
 
 async function renderPlayerSeriesRibbon() {
@@ -7577,13 +7787,16 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
     if (loadingState) loadingState.style.display = 'flex';
     if (errorState) errorState.style.display = 'none';
 
-    // Open player modal immediately so user sees loading state
+    // Open watch page immediately so user sees loading state
     const modal = document.getElementById('playerModal');
     if (modal) {
         modal.style.display = '';
         modal.classList.add('active');
+        modal.scrollTop = 0;
         document.body.style.overflow = 'hidden';
     }
+    pushWatchHistory(subjectId, sNum, eNum, (activeMediaMeta && activeMediaMeta.title) || 'Series');
+    renderWatchRecommendations(_watchRecFilter || 'all');
 
     // Kick off ad pre-roll if eligible while streams fetch in background
     let adDoneResolve;

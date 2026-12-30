@@ -79,7 +79,7 @@
         rel="stylesheet">
     <!-- Plyr Modern Cinema Player CSS -->
     <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-    <link rel="stylesheet" href="/static/style.css?v=7.6.4">
+    <link rel="stylesheet" href="/static/style.css?v=7.6.5">
 </head>
 
 <body>
@@ -1191,10 +1191,11 @@
         </section>
     </main>
 
-    <!-- IN-BROWSER CINEMA PLAYER MODAL -->
-    <div id="playerModal" class="player-modal">
+    <!-- IN-BROWSER YOUTUBE-STYLE WATCH PAGE -->
+    <div id="playerModal" class="player-modal watch-page-mode">
         <div class="player-modal-backdrop" onclick="closePlayerModal()"></div>
         <div class="player-modal-content">
+            <div class="watch-primary-col">
             <!-- Video Stage with Unified Player -->
             <div class="video-stage" id="videoStage">
                 <div id="playerAmbientGlow" class="player-ambient-glow"></div>
@@ -1767,6 +1768,10 @@
                             title="Download MP4 stream">
                             📥 Download
                         </button>
+                        <button class="btn btn-ghost btn-sm" onclick="shareCurrentWatch()"
+                            title="Share watch link">
+                            🔗 Share
+                        </button>
                         <button class="btn btn-ghost btn-sm" onclick="reportCurrentPlayingStream()"
                             title="Report Broken Stream">
                             ⚠️ Report
@@ -1777,14 +1782,6 @@
                         <span class="stream-stat" id="playerSizeStat">Size: ~2.3 GB</span>
                         <span class="stream-stat" id="playerCodecStat">H.264 / AAC</span>
                     </div>
-                </div>
-
-                <!-- Fixed-height lazy 300x250 banner BELOW player meta strip (never overlaps video or controls) -->
-                <div id="playerBottomAdWrap"
-                    style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:278px;margin:10px 0 6px;padding:8px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);">
-                    <span style="font-size:10px;letter-spacing:0.6px;text-transform:uppercase;color:#64748b;font-weight:700;">Sponsored</span>
-                    <div id="playerBottomAdSlot"
-                        style="display:flex;justify-content:center;align-items:center;width:100%;min-height:250px;"></div>
                 </div>
 
                 <!-- Hidden legacy controls for JS compatibility -->
@@ -1812,6 +1809,28 @@
                     <button id="playerEpisodesDrawerBtn" onclick="togglePlayerEpisodesDrawer()"></button>
                 </div>
             </div>
+            </div><!-- /.watch-primary-col -->
+
+            <!-- YouTube-Style Companion Sidebar (Up Next + 300x250 Ad + Filter Chips + Recommended) -->
+            <aside class="watch-sidebar" id="watchSidebar">
+                <div id="watchUpNextBox" class="watch-upnext-box" style="display:none;"></div>
+
+                <!-- Fixed-height lazy 300x250 companion ad (top of right rail on desktop, below meta on mobile) -->
+                <div id="playerBottomAdWrap" class="watch-companion-ad">
+                    <span class="watch-ad-label">Sponsored</span>
+                    <div id="playerBottomAdSlot" class="watch-ad-slot"></div>
+                </div>
+
+                <div class="watch-rec-chips" id="watchRecChips">
+                    <button type="button" class="watch-chip active" data-filter="all" onclick="setWatchRecFilter('all')">All</button>
+                    <button type="button" class="watch-chip" data-filter="related" onclick="setWatchRecFilter('related')">Related</button>
+                    <button type="button" class="watch-chip" data-filter="trending" onclick="setWatchRecFilter('trending')">Trending</button>
+                    <button type="button" class="watch-chip" data-filter="movies" onclick="setWatchRecFilter('movies')">Movies</button>
+                    <button type="button" class="watch-chip" data-filter="series" onclick="setWatchRecFilter('series')">Series</button>
+                </div>
+
+                <div id="watchRecList" class="watch-rec-list"></div>
+            </aside>
         </div>
     </div>
 
@@ -2220,7 +2239,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.4.4"></script>
+    <script defer src="/static/app.js?v=8.4.5"></script>
     <!-- Monetag Service Worker Registration: upload your real sw.js and uncomment when ready -->
 </body>
 
