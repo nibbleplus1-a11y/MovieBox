@@ -79,7 +79,7 @@
         rel="stylesheet">
     <!-- Plyr Modern Cinema Player CSS -->
     <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-    <link rel="stylesheet" href="/static/style.css?v=7.6.2">
+    <link rel="stylesheet" href="/static/style.css?v=7.6.3">
 </head>
 
 <body>
@@ -204,6 +204,13 @@
         <button class="quick-cat-chip" onclick="browseMoviesByCategory('south_indian')">South Indian</button>
         <button class="quick-cat-chip" onclick="switchTab('watchlist')">Watchlist</button>
     </nav>
+
+    <!-- Dismissible Top Sponsored Banner (fixed height, user can close for session) -->
+    <div id="topDismissibleAdBanner" class="top-dismissible-ad" style="display:none;">
+        <span class="top-dismissible-ad-label">Ad</span>
+        <div id="topBannerAdSlot" class="top-dismissible-ad-slot"></div>
+        <button type="button" class="top-dismissible-ad-close" onclick="dismissTopBannerAd()" aria-label="Close ad" title="Close ad">✕</button>
+    </div>
 
     <!-- Main Container -->
     <main class="main-content">
@@ -2213,7 +2220,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.4.1"></script>
+    <script defer src="/static/app.js?v=8.4.2"></script>
     <!-- Monetag Service Worker Registration: upload your real sw.js and uncomment when ready -->
 </body>
 

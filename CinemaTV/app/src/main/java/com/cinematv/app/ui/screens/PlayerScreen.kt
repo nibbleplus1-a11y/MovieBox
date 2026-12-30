@@ -17,6 +17,7 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -79,14 +80,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -858,7 +862,7 @@ fun PlayerScreen(
                         )
                     )
                     sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-                    sv.setBottomPaddingFraction(if (showControls) 0.24f else 0.08f)
+                    sv.setBottomPaddingFraction(if (showControls) 0.22f else 0.04f)
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -1694,31 +1698,54 @@ fun PlayerScreen(
             val bgColor = when (subBgIndex) {
                 1 -> Color(0x99000000)
                 2 -> Color(0xEA000000)
-                else -> Color(0x52000000)
+                else -> Color.Transparent
             }
             val fontSp = when (subSizeIndex) {
                 0 -> 18.sp
                 2 -> 30.sp
                 else -> 24.sp
             }
+            val subBottomPadding by animateDpAsState(
+                targetValue = if (showControls) 146.dp else 20.dp,
+                animationSpec = tween(durationMillis = 220),
+                label = "subtitle_bottom_padding",
+            )
+            val useTextShadow = subBgIndex == 0
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = 64.dp,
-                        end = 64.dp,
-                        bottom = if (showControls) 168.dp else 44.dp,
+                        start = 56.dp,
+                        end = 56.dp,
+                        bottom = subBottomPadding,
                     )
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .then(
+                        if (subBgIndex != 0) {
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(bgColor)
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        } else {
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        }
+                    ),
             ) {
                 Text(
                     text = activeCueLines,
                     color = fgColor,
-                    fontSize = fontSp,
-                    lineHeight = (fontSp.value * 1.28f).sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(
+                        fontSize = fontSp,
+                        lineHeight = (fontSp.value * 1.24f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        shadow = if (useTextShadow) {
+                            Shadow(
+                                color = Color(0xEE000000),
+                                offset = Offset(1.5f, 2f),
+                                blurRadius = 6f,
+                            )
+                        } else null,
+                    ),
                     textAlign = TextAlign.Center,
                 )
             }

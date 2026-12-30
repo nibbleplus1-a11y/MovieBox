@@ -209,9 +209,10 @@ const AdEngine = {
 
         if (this.remoteConfig && this.remoteConfig.enabled === false) return;
 
-        // Defer in-feed Adsterra iframe until after initial page load so browser spinner finishes immediately
+        // Defer in-feed & dismissible top banner until after initial page load so spinner finishes immediately
         setTimeout(() => {
             this._mountAdSlot('inFeedAdContainer');
+            this.initTopBannerAd();
             this._loadSocialBarScript();
         }, 1200);
         // Run lightweight DOM bait check after page settles to detect adblockers
@@ -954,6 +955,26 @@ const AdEngine = {
         if (bar) bar.style.display = 'flex';
     },
 
+    initTopBannerAd() {
+        const wrap = document.getElementById('topDismissibleAdBanner');
+        if (!wrap) return;
+        const cfg = this.remoteConfig || {};
+        if (cfg.enabled === false) return;
+        const adsterra = cfg.adsterra || {};
+        if (adsterra.enabled === false || adsterra.native_banner_enabled === false) return;
+        if (sessionStorage.getItem('mv_top_banner_dismissed') === '1') return;
+        wrap.style.display = 'flex';
+        this._mountAdSlot('topBannerAdSlot');
+        this._logEvent('ad_impression', 'web_top_banner');
+    },
+
+    dismissTopBannerAd() {
+        const wrap = document.getElementById('topDismissibleAdBanner');
+        if (wrap) wrap.style.display = 'none';
+        this._unmountAdSlot('topBannerAdSlot');
+        try { sessionStorage.setItem('mv_top_banner_dismissed', '1'); } catch { }
+    },
+
     dismissSocialBar() {
         sessionStorage.setItem('movieverse_social_bar_dismissed', 'true');
         const bar = document.getElementById('adsterraSocialBar');
@@ -969,6 +990,7 @@ window.resumeFromPauseAd = () => {
     const v = document.getElementById('videoPlayer');
     if (v && v.paused) v.play().catch(() => { });
 };
+window.dismissTopBannerAd = () => AdEngine.dismissTopBannerAd();
 window.dismissSocialBar = (e) => {
     if (e) e.stopPropagation();
     AdEngine.dismissSocialBar();
@@ -994,9 +1016,18 @@ document.addEventListener('DOMContentLoaded', () => {
     safeRun(() => {
         const dismissed = sessionStorage.getItem('movieverse_apk_banner_dismissed');
         const banner = document.getElementById('mobileApkBanner');
-        if (banner && dismissed !== '1' && window.innerWidth <= 768) {
-            banner.style.display = 'flex';
-        }
+        if (!banner || dismissed === '1' || window.innerWidth > 768) return;
+        // Show compact APK install banner only after scrolling past Hero + Continue Watching.
+        const onScrollApk = () => {
+            if (sessionStorage.getItem('movieverse_apk_banner_dismissed') === '1') {
+                banner.style.display = 'none';
+                window.removeEventListener('scroll', onScrollApk);
+                return;
+            }
+            banner.style.display = window.scrollY > 420 ? 'flex' : 'none';
+        };
+        window.addEventListener('scroll', onScrollApk, { passive: true });
+        onScrollApk();
     }, 'initMobileApkBanner');
 });
 
@@ -5562,7 +5593,8 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
     currentSelectedServer = 'direct';
     const _srvBadgeEl = document.getElementById('inPlayerServerBadge');
     const _s1Meta = (_testedServersList || []).find(s => s.id === 'direct');
-    const _s1Lbl = (_s1Meta && _s1Meta.name) ? _s1Meta.name : '⚡ S1 Direct';
+    const _activeQ = (stream && stream.quality) ? stream.quality : '';
+    const _s1Lbl = _activeQ ? `⚡ S1 (${_activeQ})` : ((_s1Meta && _s1Meta.name) ? _s1Meta.name : '⚡ S1 Direct');
     if (_srvBadgeEl) {
         _srvBadgeEl.textContent = `${_s1Lbl} ▾`;
         _srvBadgeEl.className = 'in-player-badge badge-server in-player-server-btn';
