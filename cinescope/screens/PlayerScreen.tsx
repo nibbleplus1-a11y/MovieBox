@@ -48,6 +48,7 @@ export default function PlayerScreen() {
   const [vastExitAd, setVastExitAd] = useState<VastAd | null>(null);
   const [vastPrerollSkipAllowed, setVastPrerollSkipAllowed] = useState<boolean>(false);
   const [vastExitSkipAllowed, setVastExitSkipAllowed] = useState<boolean>(false);
+  const prefetchedVastRef = useRef<Promise<VastAd | null> | null>(null);
 
 
   // Download state
@@ -165,14 +166,23 @@ export default function PlayerScreen() {
     return () => { isMounted = false; };
   }, [currentId, isSeriesType]);
 
-  // ── Preroll Ad: Triggered non-intrusively on stream start (subject to cooldown) ───
+  // ── Preroll Ad: Prefetch VAST immediately on title open so it plays BEFORE the movie ─
+  useEffect(() => {
+    if (isOffline) {
+      prefetchedVastRef.current = null;
+      return;
+    }
+    prefetchedVastRef.current = resolveVastIfEligible('preroll').catch(() => null);
+  }, [currentId, currentSeason, currentEpisode, isOffline]);
+
+  // Trigger preroll as soon as the player is ready (before movie frames play!)
   useEffect(() => {
     if ((streamUrl || useIframe) && !loading && !prerollShown) {
       setPrerollShown(true);
       const isLiveSport = String(currentId || '').startsWith('sport_');
+      sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
       const runPreroll = async () => {
         if (isLiveSport) {
-          sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
           const shown = await requestInterstitial('live_preroll', {
             isSpinnerVisible: loading || isBuffering,
           });
@@ -182,9 +192,10 @@ export default function PlayerScreen() {
             return;
           }
         }
-        // Try real VAST 3.0 video pre-roll first (plain MP4, 3.5s fail-open, YouTube-style overlay)
+        // Use prefetched VAST 3.0 video pre-roll immediately (zero wait after stream loads!)
         if (!isOffline) {
-          const vastAd = await resolveVastIfEligible('preroll');
+          const vastAd = await (prefetchedVastRef.current || resolveVastIfEligible('preroll'));
+          prefetchedVastRef.current = null;
           if (vastAd) {
             sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
             setVastPrerollSkipAllowed(false);
@@ -208,6 +219,16 @@ export default function PlayerScreen() {
       });
     }
   }, [streamUrl, useIframe, loading, isBuffering, currentId, prerollShown, isOffline, sendVideoCommand]);
+
+  // Keep underlying movie paused while VAST pre-roll overlay is active
+  useEffect(() => {
+    if (!vastPrerollAd) return;
+    sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+    const iv = setInterval(() => {
+      sendVideoCommand('if(window.videoEl && !window.videoEl.paused){ window.videoEl.pause(); }');
+    }, 600);
+    return () => clearInterval(iv);
+  }, [vastPrerollAd, sendVideoCommand]);
 
   const onCompletePreroll = () => {
     setShowPrerollAd(false);
@@ -445,47 +466,53 @@ export default function PlayerScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, !isFullscreen && { paddingTop: insets.top }]}>
       <StatusBar hidden={isFullscreen} style="light" />
 
       {/* VIDEO PLAYER VIEWPORT */}
       <View style={[styles.playerContainer, playerContainerStyle]}>
-        <PlayerWebView
-          streamUrl={streamUrl}
-          referer={streamReferer}
-          isOffline={isOffline}
-          useIframe={useIframe}
-          iframeServerName={iframeServerName}
-          loading={loading}
-          error={error}
-          isBuffering={isBuffering}
-          isFullscreen={isFullscreen}
-          insets={insets}
-          epLabel={epLabel}
-          seasonsCount={seasonsData.length}
-          webViewRef={webViewRef}
-          currentTime={currentTime}
-          activeSubtitleUrl={activeSubtitle?.url}
-          activeSubtitleLang={activeSubtitle?.language}
-          onRetry={() => loadStreams(currentId, currentSeason, currentEpisode)}
-          onBack={handleBackAction}
-          onToggleFullscreen={toggleFullscreen}
-          onOpenBottomSheet={(type) => {
-            setBottomSheet(type);
-            resetControlsTimer();
-          }}
-          onMessage={handleWebViewMessage}
-        />
+        {/* Hide hardware-accelerated movie WebView surface while VAST pre-roll plays so it cannot punch through */}
+        <View
+          style={[StyleSheet.absoluteFill, vastPrerollAd ? styles.hiddenUnderAd : null]}
+          pointerEvents={vastPrerollAd ? 'none' : 'auto'}
+        >
+          <PlayerWebView
+            streamUrl={streamUrl}
+            referer={streamReferer}
+            isOffline={isOffline}
+            useIframe={useIframe}
+            iframeServerName={iframeServerName}
+            loading={loading}
+            error={error}
+            isBuffering={isBuffering}
+            isFullscreen={isFullscreen}
+            insets={insets}
+            epLabel={epLabel}
+            seasonsCount={seasonsData.length}
+            webViewRef={webViewRef}
+            currentTime={currentTime}
+            activeSubtitleUrl={activeSubtitle?.url}
+            activeSubtitleLang={activeSubtitle?.language}
+            onRetry={() => loadStreams(currentId, currentSeason, currentEpisode)}
+            onBack={handleBackAction}
+            onToggleFullscreen={toggleFullscreen}
+            onOpenBottomSheet={(type) => {
+              setBottomSheet(type);
+              resetControlsTimer();
+            }}
+            onMessage={handleWebViewMessage}
+          />
+        </View>
 
         {/* GESTURE TOUCH LAYER FOR TOGGLING CONTROLS */}
-        {!useIframe && !loading && !error && (
+        {!vastPrerollAd && !useIframe && !loading && !error && (
           <TouchableWithoutFeedback onPress={toggleControls}>
             <View style={StyleSheet.absoluteFill} />
           </TouchableWithoutFeedback>
         )}
 
         {/* OVERLAY CONTROLS */}
-        {!useIframe && !loading && !error && (
+        {!vastPrerollAd && !useIframe && !loading && !error && (
           <PlayerControls
             controlsVisible={controlsVisible}
             fadeAnim={fadeAnim}
@@ -528,6 +555,8 @@ export default function PlayerScreen() {
             ad={vastPrerollAd}
             placement="mobile_vast_preroll"
             skipLabelPrefix="Skip Ad"
+            safeTop={isFullscreen ? insets.top : 0}
+            safeBottom={isFullscreen ? insets.bottom : 0}
             onSkipAllowedChanged={setVastPrerollSkipAllowed}
             onFinished={() => onCompletePreroll()}
           />
@@ -641,6 +670,8 @@ export default function PlayerScreen() {
         <Modal
           visible={true}
           transparent={false}
+          hardwareAccelerated={true}
+          statusBarTranslucent={true}
           animationType="fade"
           onRequestClose={() => {
             if (vastExitSkipAllowed) onCompletePostroll();
@@ -651,6 +682,8 @@ export default function PlayerScreen() {
               ad={vastExitAd}
               placement="mobile_vast_exit"
               skipLabelPrefix="Skip & Exit"
+              safeTop={insets.top}
+              safeBottom={insets.bottom}
               onSkipAllowedChanged={setVastExitSkipAllowed}
               onFinished={() => onCompletePostroll()}
             />
@@ -677,6 +710,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
     position: 'relative',
     overflow: 'hidden',
+  },
+  hiddenUnderAd: {
+    opacity: 0,
+    zIndex: 0,
   },
   playerContainerFullscreen: {
     position: 'absolute',

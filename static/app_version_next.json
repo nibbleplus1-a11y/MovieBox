@@ -1,9 +1,9 @@
 {
-  "version": "1.7.3",
-  "version_code": 70,
+  "version": "1.7.4",
+  "version_code": 71,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.3/MovieVerse.apk",
-  "changelog": "MovieVerse v1.7.3 — Region-Aware Rotating Posters & VAST Resolver:\n• 🌍 Region-Aware Posters & Shelves — Auto-adapts hero posters & shelf order to your region (EN / PK / IN / KR / ME) with a one-tap navbar switcher, preferring English originals over [Hindi] dubs outside South Asia\n• 🔄 Regular Poster Rotation — Refreshes the featured hero spotlight every 6 hours and on pull-to-refresh while removing [CAM] & duplicate entries\n• 🎬 Real-Chromium VAST Resolver & Cleaner Sponsor Cards — Includes all v1.7.2 improvements",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.4/MovieVerse.apk",
+  "changelog": "MovieVerse v1.7.4 — Fixed VAST Overlay, Status Bar Spacing & Region Posters:\n• 🎬 VAST Pre-Roll & Exit Video Fixes — Pre-fetches ad on open, hides underlying video surface during ad playback, waits for decoded video frames before ticking, and respects safe-area insets\n• 📱 Player Layout Fix — Added proper Android status bar top padding so player controls never overlap the clock/battery icons\n• 🌍 Region-Aware Rotating Posters — Includes v1.7.3 Auto / EN / PK / IN / KR / ME hero switcher and 6-hour rotating spotlight",
   "force_update": true
 }

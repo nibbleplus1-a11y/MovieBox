@@ -975,7 +975,8 @@ const AdEngine = {
 
     initTopBannerAd() {
         const wrap = document.getElementById('topDismissibleAdBanner');
-        if (!wrap) return;
+        const slot = document.getElementById('topBannerAdSlot');
+        if (!wrap || !slot) return;
         const cfg = this.remoteConfig || {};
         if (cfg.enabled === false) return;
         const adsterra = cfg.adsterra || {};
@@ -984,6 +985,25 @@ const AdEngine = {
         wrap.style.display = 'flex';
         this._mountAdSlot('topBannerAdSlot');
         this._logEvent('ad_impression', 'web_top_banner');
+        // Collapse blank banner row cleanly if an ad blocker prevents the iframe/ad from rendering
+        setTimeout(() => {
+            if (sessionStorage.getItem('mv_top_banner_dismissed') === '1') return;
+            const ifr = slot.querySelector('iframe');
+            const hasIframe = ifr && ifr.getBoundingClientRect().height > 10 && ifr.style.display !== 'none';
+            const hasImg = slot.querySelector('img');
+            let iframeEmpty = false;
+            if (ifr) {
+                try {
+                    const doc = ifr.contentDocument;
+                    if (doc && doc.body && doc.body.children.length === 0 && !doc.body.textContent.trim()) {
+                        iframeEmpty = true;
+                    }
+                } catch { /* cross-origin means loaded content */ }
+            }
+            if ((!hasIframe && !hasImg) || iframeEmpty) {
+                wrap.style.display = 'none';
+            }
+        }, 3500);
     },
 
     dismissTopBannerAd() {
