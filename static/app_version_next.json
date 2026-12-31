@@ -1,9 +1,9 @@
 {
-  "version": "1.7.2",
-  "version_code": 69,
+  "version": "1.7.3",
+  "version_code": 70,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.2/MovieVerse.apk",
-  "changelog": "MovieVerse v1.7.2 — Real-Chromium VAST Resolver & Cleaner Sponsor Cards:\n• 🎬 Improved Video Ad Fill — Uses an invisible Chromium WebView fetch bridge (zero external ad JS) with fallback diagnostics\n• 🛡️ Cleaner Sponsor Cards — Removed auto-loading smartlink WebViews from pre-roll and player modals\n• ⚡ Playback & Stability — Preserves all v1.7.0 fast CDN racing, dub switching, subtitle fixes & in-app feedback",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.3/MovieVerse.apk",
+  "changelog": "MovieVerse v1.7.3 — Region-Aware Rotating Posters & VAST Resolver:\n• 🌍 Region-Aware Posters & Shelves — Auto-adapts hero posters & shelf order to your region (EN / PK / IN / KR / ME) with a one-tap navbar switcher, preferring English originals over [Hindi] dubs outside South Asia\n• 🔄 Regular Poster Rotation — Refreshes the featured hero spotlight every 6 hours and on pull-to-refresh while removing [CAM] & duplicate entries\n• 🎬 Real-Chromium VAST Resolver & Cleaner Sponsor Cards — Includes all v1.7.2 improvements",
   "force_update": true
 }

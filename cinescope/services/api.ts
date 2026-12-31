@@ -12,9 +12,25 @@ export interface MovieCard {
   year?: string | number;
   genre?: string;
   quality?: string;
+  detail_path?: string;
+  dubs?: Array<{
+    subject_id: string;
+    lang_name?: string;
+    language?: string;
+    original?: boolean;
+    detail_path?: string;
+  }>;
+}
+
+export interface GeoProfile {
+  country: string;
+  region: string;
+  label: string;
+  hero_cats?: string[];
 }
 
 export interface Feed {
+  geo?: GeoProfile;
   trending: MovieCard[];
   cinema: MovieCard[];
   hollywood: MovieCard[];
@@ -122,15 +138,19 @@ const get = async <T>(path: string, retries = 3, timeoutMs = 15000): Promise<T> 
   throw lastErr;
 };
 
-let _inflightFeedPromise: Promise<Feed> | null = null;
+let _inflightFeedPromises: Record<string, Promise<Feed>> = {};
 
 export const api = {
-  feed: () => {
-    if (_inflightFeedPromise) return _inflightFeedPromise;
-    _inflightFeedPromise = get<Feed>('/api/feed').finally(() => {
-      _inflightFeedPromise = null;
+  feed: (countryOverride?: string) => {
+    const cc = countryOverride && countryOverride !== 'auto' ? countryOverride.toUpperCase().slice(0, 2) : '';
+    const key = cc || 'auto';
+    if (_inflightFeedPromises[key]) return _inflightFeedPromises[key];
+    const path = cc ? `/api/feed?country=${encodeURIComponent(cc)}` : '/api/feed';
+    const p = get<Feed>(path).finally(() => {
+      delete _inflightFeedPromises[key];
     });
-    return _inflightFeedPromise;
+    _inflightFeedPromises[key] = p;
+    return p;
   },
 
   prefetchFeed: () => {

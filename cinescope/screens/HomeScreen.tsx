@@ -25,6 +25,94 @@ const CATEGORIES = ['All', 'Movies', 'TV Series', 'Anime', 'Trending'] as const;
 type Category = typeof CATEGORIES[number];
 
 const CACHE_KEY = 'cinescope_feed_cache_v1';
+const REGION_PREF_KEY = '@mv_region_pref_v1';
+
+const REGION_OPTIONS = [
+  { code: 'auto', short: 'Auto', region: 'auto' },
+  { code: 'US', short: 'EN', region: 'global' },
+  { code: 'PK', short: 'PK', region: 'pk' },
+  { code: 'IN', short: 'IN', region: 'in' },
+  { code: 'KR', short: 'KR', region: 'kr' },
+  { code: 'AE', short: 'ME', region: 'me' },
+] as const;
+
+const DUB_TAG_RE = /\[(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|dub|dubbed|multi[- ]?audio)\]/i;
+const CAM_TAG_RE = /\[(cam|hdcam|ts|hdts|telesync|camrip)\]/i;
+
+const cleanBaseTitle = (title?: string) =>
+  String(title || '')
+    .replace(/\[.*?\]/g, '')
+    .replace(/\(.*?\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const stripDubBadges = (title?: string) =>
+  String(title || '')
+    .replace(/\s*\[(hindi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|dub|dubbed|multi[- ]?audio|cam|hdcam)\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const hashString = (s: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
+const seededShuffle = <T,>(arr: T[], seed: number): T[] => {
+  const copy = [...arr];
+  let s = seed >>> 0;
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+};
+
+const preferVersionForRegion = (item: MovieCardData, preferEnglish: boolean): MovieCardData => {
+  if (!preferEnglish) return item;
+  const origDub = (item.dubs || []).find((d) => d && d.original && d.subject_id);
+  if (origDub && String(origDub.subject_id) !== String(item.subject_id)) {
+    return {
+      ...item,
+      subject_id: String(origDub.subject_id),
+      title: stripDubBadges(item.title) || item.title,
+      detail_path: origDub.detail_path || item.detail_path,
+    };
+  }
+  return item;
+};
+
+const localizeCardList = (items: MovieCardData[], preferEnglish: boolean): MovieCardData[] => {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const seen = new Set<string>();
+  const out: MovieCardData[] = [];
+  const ordered = preferEnglish
+    ? [...items].sort((a, b) => {
+        const aDub = DUB_TAG_RE.test(a.title || '') ? 1 : 0;
+        const bDub = DUB_TAG_RE.test(b.title || '') ? 1 : 0;
+        const aCam = CAM_TAG_RE.test(a.title || '') ? 1 : 0;
+        const bCam = CAM_TAG_RE.test(b.title || '') ? 1 : 0;
+        return (aCam - bCam) || (aDub - bDub);
+      })
+    : items;
+
+  for (const raw of ordered) {
+    if (!raw || !raw.subject_id || !raw.title) continue;
+    const card = preferVersionForRegion(raw, preferEnglish);
+    const key = cleanBaseTitle(card.title) || String(card.subject_id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(card);
+  }
+  return out;
+};
 
 const formatRating = (val?: string | number) => {
   if (!val || val === 'N/A') return null;
@@ -132,6 +220,8 @@ export default function HomeScreen() {
   const [heroIndex, setHeroIndex] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<Category>('All');
   const [continueWatching, setContinueWatching] = useState<WatchProgressItem[]>([]);
+  const [regionPref, setRegionPref] = useState<string>('auto');
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   // Reload continue watching every time screen is focused — deduplicate & backfill posters
   useFocusEffect(
@@ -195,13 +285,15 @@ export default function HomeScreen() {
     }, [feed])
   );
 
-  const loadFeed = useCallback(async (isSilent = false) => {
+  const loadFeed = useCallback(async (isSilent = false, countryOverride?: string) => {
     try {
       if (!isSilent) setError(null);
-      const data = await api.feed();
+      const data = await api.feed(countryOverride ?? regionPref);
       setFeed(data);
       setError(null);
-      AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => { });
+      if ((countryOverride ?? regionPref) === 'auto') {
+        AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => { });
+      }
     } catch (e: any) {
       if (!feed) {
         setError('Could not connect to streaming server. Please verify network connection.');
@@ -210,11 +302,17 @@ export default function HomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [feed]);
+  }, [feed, regionPref]);
 
   useEffect(() => {
-    // 1. Instant render from local cache (0ms latency)
-    AsyncStorage.getItem(CACHE_KEY).then((raw: string | null) => {
+    let mounted = true;
+    Promise.all([
+      AsyncStorage.getItem(CACHE_KEY).catch(() => null),
+      AsyncStorage.getItem(REGION_PREF_KEY).catch(() => null),
+    ]).then(([raw, savedRegion]) => {
+      if (!mounted) return;
+      const pref = savedRegion && REGION_OPTIONS.some((o) => o.code === savedRegion) ? savedRegion : 'auto';
+      setRegionPref(pref);
       if (raw) {
         try {
           const parsed = JSON.parse(raw);
@@ -224,20 +322,105 @@ export default function HomeScreen() {
           }
         } catch { }
       }
-    }).finally(() => {
-      // 2. Fetch fresh feed in background
-      loadFeed(true);
+      loadFeed(true, pref);
     });
+    return () => { mounted = false; };
   }, []);
 
-  // Auto-rotate hero spotlight every 4.5s
+  const cycleRegionPref = useCallback(() => {
+    const idx = REGION_OPTIONS.findIndex((o) => o.code === regionPref);
+    const next = REGION_OPTIONS[(idx + 1) % REGION_OPTIONS.length];
+    setRegionPref(next.code);
+    setHeroIndex(0);
+    setRefreshNonce((n) => n + 1);
+    AsyncStorage.setItem(REGION_PREF_KEY, next.code).catch(() => { });
+    loadFeed(true, next.code);
+  }, [regionPref, loadFeed]);
+
+  const activeRegion = useMemo(() => {
+    if (regionPref !== 'auto') {
+      const opt = REGION_OPTIONS.find((o) => o.code === regionPref);
+      if (opt && opt.region !== 'auto') return opt.region;
+    }
+    return feed?.geo?.region || 'global';
+  }, [regionPref, feed?.geo?.region]);
+
+  const preferEnglish = activeRegion === 'global' || activeRegion === 'kr';
+
+  const regionBadgeLabel = useMemo(() => {
+    if (regionPref !== 'auto') {
+      return REGION_OPTIONS.find((o) => o.code === regionPref)?.short || regionPref;
+    }
+    const r = feed?.geo?.region || 'global';
+    if (r === 'global') return 'EN';
+    return (feed?.geo?.country || r).toUpperCase().slice(0, 2);
+  }, [regionPref, feed?.geo]);
+
+  const heroCats = useMemo<string[]>(() => {
+    if (activeRegion === 'pk') return ['hollywood', 'pakistani_dramas', 'bollywood', 'cinema', 'trending'];
+    if (activeRegion === 'in') return ['bollywood', 'south_indian', 'hollywood', 'new_releases', 'trending'];
+    if (activeRegion === 'kr') return ['kdrama', 'asian_drama', 'hollywood', 'anime_series', 'trending'];
+    if (activeRegion === 'me') return ['hollywood', 'bollywood', 'trending', 'pakistani_dramas', 'south_indian'];
+    return ['hollywood', 'cinema', 'new_releases', 'trending', 'action'];
+  }, [activeRegion]);
+
+  // Regularly rotate featured hero posters (every 6 hours + on refresh/region switch)
+  const heroSlides = useMemo<MovieCardData[]>(() => {
+    if (!feed) return [];
+    const feedRecord = feed as unknown as Record<string, any>;
+    const rawPool: MovieCardData[] = [];
+    heroCats.forEach((cat) => {
+      const list = feedRecord[cat];
+      if (Array.isArray(list)) {
+        rawPool.push(...list.slice(0, 10));
+      }
+    });
+    if (rawPool.length < 6 && Array.isArray(feed.trending)) {
+      rawPool.push(...feed.trending);
+    }
+
+    const deduped: MovieCardData[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawPool) {
+      if (!raw || !raw.subject_id || !raw.cover || !raw.title) continue;
+      if (CAM_TAG_RE.test(raw.title)) continue;
+      if (preferEnglish && DUB_TAG_RE.test(raw.title)) continue;
+      const card = preferVersionForRegion(raw, preferEnglish);
+      const key = cleanBaseTitle(card.title) || String(card.subject_id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(card);
+    }
+
+    // Fallback if strict language filter left too few posters
+    if (deduped.length < 4) {
+      for (const raw of rawPool) {
+        if (!raw || !raw.subject_id || !raw.cover || !raw.title || CAM_TAG_RE.test(raw.title)) continue;
+        const card = preferVersionForRegion(raw, preferEnglish);
+        const key = cleanBaseTitle(card.title) || String(card.subject_id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        deduped.push(card);
+      }
+    }
+
+    const sixHourBucket = Math.floor(Date.now() / (6 * 60 * 60 * 1000));
+    const seed = hashString(`${activeRegion}:${sixHourBucket}:${refreshNonce}`);
+    return seededShuffle(deduped, seed).slice(0, 6);
+  }, [feed, heroCats, activeRegion, preferEnglish, refreshNonce]);
+
   useEffect(() => {
-    if (!feed?.trending?.length) return;
+    setHeroIndex((i) => (heroSlides.length ? i % heroSlides.length : 0));
+  }, [heroSlides.length]);
+
+  // Auto-rotate hero spotlight every 5.5s
+  useEffect(() => {
+    if (!heroSlides.length) return;
     const timer = setInterval(() => {
-      setHeroIndex(i => (i + 1) % Math.min(feed.trending.length, 5));
-    }, 4500);
+      setHeroIndex((i) => (i + 1) % heroSlides.length);
+    }, 5500);
     return () => clearInterval(timer);
-  }, [feed]);
+  }, [heroSlides.length]);
 
   const openDetail = (movie: MovieCardData) => {
     navigation.navigate('Detail', {
@@ -256,29 +439,39 @@ export default function HomeScreen() {
     });
   };
 
-  const allSections = useMemo(() => [
-    { id: 'trending', title: 'Trending Now', icon: 'trending-up-outline', category: 'Trending', data: feed?.trending || [] },
-    { id: 'top_rated', title: '⭐ Highest Rated', icon: 'star-outline', category: 'Trending', data: (feed as any)?.top_rated || [] },
-    { id: 'new_releases', title: '🆕 Brand New Releases', icon: 'sparkles-outline', category: 'Trending', data: (feed as any)?.new_releases || [] },
-    { id: 'cinema', title: 'In Cinema', icon: 'film-outline', category: 'Movies', data: feed?.cinema || [] },
-    { id: 'hollywood', title: 'Hollywood Blockbusters', icon: 'sparkles-outline', category: 'Movies', data: feed?.hollywood || [] },
-    { id: 'action', title: '💥 Action & Thrillers', icon: 'flash-outline', category: 'Movies', data: (feed as any)?.action || [] },
-    { id: 'scifi', title: '🚀 Sci-Fi & Mind-Benders', icon: 'planet-outline', category: 'Movies', data: (feed as any)?.scifi || [] },
-    { id: 'comedy', title: '😂 Comedy & Romance', icon: 'happy-outline', category: 'Movies', data: (feed as any)?.comedy || [] },
-    { id: 'horror', title: '👻 Horror & Mystery', icon: 'skull-outline', category: 'Movies', data: (feed as any)?.horror || [] },
-    { id: 'series', title: 'Top TV Series', icon: 'tv-outline', category: 'TV Series', data: feed?.series || [] },
-    { id: 'pakistani_dramas', title: 'Pakistani Dramas', icon: 'heart-outline', category: 'TV Series', data: feed?.pakistani_dramas || [] },
-    { id: 'indian_dramas', title: 'Indian Dramas', icon: 'sparkles-outline', category: 'TV Series', data: feed?.indian_dramas || [] },
-    { id: 'kdrama', title: 'K-Dramas', icon: 'heart-half-outline', category: 'TV Series', data: feed?.kdrama || [] },
-    { id: 'anime', title: 'Popular Anime', icon: 'color-wand-outline', category: 'Anime', data: feed?.anime || [] },
-    { id: 'anime_series', title: '🔥 Top Anime Series', icon: 'tv-outline', category: 'Anime', data: (feed as any)?.anime_series || [] },
-    { id: 'anime_movies', title: '🎬 Iconic Anime Movies', icon: 'film-outline', category: 'Anime', data: (feed as any)?.anime_movies || [] },
-    { id: 'anime_classic', title: '⭐ All-Time Classic Anime', icon: 'star-outline', category: 'Anime', data: (feed as any)?.anime_classic || [] },
-    { id: 'cartoons', title: '🧸 Cartoons & Animation', icon: 'planet-outline', category: 'Cartoons', data: (feed as any)?.cartoons || [] },
-    { id: 'bollywood', title: 'Bollywood Hits', icon: 'star-outline', category: 'Movies', data: feed?.bollywood || [] },
-    { id: 'south_indian', title: 'South Indian Cinema', icon: 'flash-outline', category: 'Movies', data: feed?.south_indian || [] },
-    { id: 'asian_drama', title: 'Asian & K-Drama', icon: 'heart-outline', category: 'TV Series', data: feed?.asian_drama || [] },
-  ], [feed]);
+  const allSections = useMemo(() => {
+    const raw = [
+      { id: 'trending', title: 'Trending Now', icon: 'trending-up-outline', category: 'Trending', data: localizeCardList(feed?.trending || [], preferEnglish) },
+      { id: 'top_rated', title: '⭐ Highest Rated', icon: 'star-outline', category: 'Trending', data: localizeCardList((feed as any)?.top_rated || [], preferEnglish) },
+      { id: 'new_releases', title: '🆕 Brand New Releases', icon: 'sparkles-outline', category: 'Trending', data: localizeCardList((feed as any)?.new_releases || [], preferEnglish) },
+      { id: 'cinema', title: 'In Cinema', icon: 'film-outline', category: 'Movies', data: localizeCardList(feed?.cinema || [], preferEnglish) },
+      { id: 'hollywood', title: 'Hollywood Blockbusters', icon: 'sparkles-outline', category: 'Movies', data: localizeCardList(feed?.hollywood || [], preferEnglish) },
+      { id: 'action', title: '💥 Action & Thrillers', icon: 'flash-outline', category: 'Movies', data: localizeCardList((feed as any)?.action || [], preferEnglish) },
+      { id: 'scifi', title: '🚀 Sci-Fi & Mind-Benders', icon: 'planet-outline', category: 'Movies', data: localizeCardList((feed as any)?.scifi || [], preferEnglish) },
+      { id: 'comedy', title: '😂 Comedy & Romance', icon: 'happy-outline', category: 'Movies', data: localizeCardList((feed as any)?.comedy || [], preferEnglish) },
+      { id: 'horror', title: '👻 Horror & Mystery', icon: 'skull-outline', category: 'Movies', data: localizeCardList((feed as any)?.horror || [], preferEnglish) },
+      { id: 'series', title: 'Top TV Series', icon: 'tv-outline', category: 'TV Series', data: localizeCardList(feed?.series || [], preferEnglish) },
+      { id: 'pakistani_dramas', title: 'Pakistani Dramas', icon: 'heart-outline', category: 'TV Series', data: feed?.pakistani_dramas || [] },
+      { id: 'indian_dramas', title: 'Indian Dramas', icon: 'sparkles-outline', category: 'TV Series', data: feed?.indian_dramas || [] },
+      { id: 'kdrama', title: 'K-Dramas', icon: 'heart-half-outline', category: 'TV Series', data: feed?.kdrama || [] },
+      { id: 'anime', title: 'Popular Anime', icon: 'color-wand-outline', category: 'Anime', data: localizeCardList(feed?.anime || [], preferEnglish) },
+      { id: 'anime_series', title: '🔥 Top Anime Series', icon: 'tv-outline', category: 'Anime', data: localizeCardList((feed as any)?.anime_series || [], preferEnglish) },
+      { id: 'anime_movies', title: '🎬 Iconic Anime Movies', icon: 'film-outline', category: 'Anime', data: localizeCardList((feed as any)?.anime_movies || [], preferEnglish) },
+      { id: 'anime_classic', title: '⭐ All-Time Classic Anime', icon: 'star-outline', category: 'Anime', data: localizeCardList((feed as any)?.anime_classic || [], preferEnglish) },
+      { id: 'cartoons', title: '🧸 Cartoons & Animation', icon: 'planet-outline', category: 'Cartoons', data: localizeCardList((feed as any)?.cartoons || [], preferEnglish) },
+      { id: 'bollywood', title: 'Bollywood Hits', icon: 'star-outline', category: 'Movies', data: feed?.bollywood || [] },
+      { id: 'south_indian', title: 'South Indian Cinema', icon: 'flash-outline', category: 'Movies', data: feed?.south_indian || [] },
+      { id: 'asian_drama', title: 'Asian & K-Drama', icon: 'heart-outline', category: 'TV Series', data: feed?.asian_drama || [] },
+    ];
+    // Reorder shelves so active region's preferred categories surface first
+    return [...raw].sort((a, b) => {
+      const ia = heroCats.indexOf(a.id);
+      const ib = heroCats.indexOf(b.id);
+      const pa = ia === -1 ? 99 : ia;
+      const pb = ib === -1 ? 99 : ib;
+      return pa - pb;
+    });
+  }, [feed, preferEnglish, heroCats]);
 
   const filteredSections = useMemo(() => {
     return allSections.filter(s => {
@@ -318,7 +511,7 @@ export default function HomeScreen() {
     );
   }
 
-  const hero = feed?.trending?.[heroIndex];
+  const hero = heroSlides[heroIndex] || heroSlides[0];
   const heroRating = hero ? formatRating(hero.rating || hero.imdb_rating) : null;
 
   return (
@@ -329,23 +522,45 @@ export default function HomeScreen() {
       <View style={styles.navbar}>
         <Text style={styles.brandText}>MovieVerse</Text>
 
-        {/* Settings pill */}
-        <TouchableOpacity
-          onPress={() => navigation.navigate('Settings')}
-          style={{
-            paddingHorizontal: 16,
-            paddingVertical: 8,
-            borderRadius: 999,
-            backgroundColor: '#181422',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 1,
-            borderColor: 'rgba(255,255,255,0.08)',
-          }}
-          activeOpacity={0.75}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Settings</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {/* Region / Language poster switcher (Auto / EN / PK / IN / KR / ME) */}
+          <TouchableOpacity
+            onPress={cycleRegionPref}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 11,
+              paddingVertical: 7,
+              borderRadius: 999,
+              backgroundColor: '#181422',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.12)',
+            }}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="globe-outline" size={13} color="#F8FAFC" />
+            <Text style={{ color: '#F8FAFC', fontSize: 11, fontWeight: '800' }}>{regionBadgeLabel}</Text>
+          </TouchableOpacity>
+
+          {/* Settings pill */}
+          <TouchableOpacity
+            onPress={() => navigation.navigate('Settings')}
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 7,
+              borderRadius: 999,
+              backgroundColor: '#181422',
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.08)',
+            }}
+            activeOpacity={0.75}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>Settings</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Category Pills Bar */}
@@ -382,7 +597,12 @@ export default function HomeScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); loadFeed(); }}
+            onRefresh={() => {
+              setRefreshing(true);
+              setRefreshNonce((n) => n + 1);
+              setHeroIndex(0);
+              loadFeed(true, regionPref);
+            }}
             tintColor="#E50914"
             colors={['#E50914']}
           />
@@ -447,7 +667,7 @@ export default function HomeScreen() {
 
               {/* Spotlight Indicators */}
               <View style={styles.heroDots} pointerEvents="none">
-                {feed?.trending?.slice(0, 5).map((_, i) => (
+                {heroSlides.map((_, i) => (
                   <View
                     key={i}
                     style={[styles.dot, i === heroIndex && styles.dotActive]}
