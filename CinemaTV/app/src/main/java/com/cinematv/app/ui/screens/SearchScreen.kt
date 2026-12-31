@@ -207,6 +207,23 @@ fun SearchScreen(
 
         when {
             state.loading -> CinemaLoadingView("Searching catalog…")
+            state.error != null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = state.error ?: "Search failed.",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = CinemaColors.TextSecondary,
+                        )
+                        Button(onClick = { viewModel.executeSearch() }) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
             state.searched && state.results.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(

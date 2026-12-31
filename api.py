@@ -3883,7 +3883,7 @@ async def resolve_stream_url(url: str = Query(...), referer: Optional[str] = Non
     if cached:
         return {"direct_url": cached, "referer": referer or _WORKING_REFERERS.get(url_domain, ""), "ok": True}
 
-    best_ref = referer or _WORKING_REFERERS.get(url_domain) or "https://movie-box.co/"
+    best_ref = referer or _WORKING_REFERERS.get(url_domain) or "https://sflix.film/"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": best_ref,

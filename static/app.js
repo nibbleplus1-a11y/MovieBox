@@ -2359,7 +2359,12 @@ async function switchAudioDub(dubSubjectId, langName) {
 
         const playableStreams = resolvedStreams.filter(s => s && s.format !== 'DASH' && !String(s.url || '').includes('.mpd'));
         const listToUse = playableStreams.length > 0 ? playableStreams : resolvedStreams;
-        const streamToPlay = listToUse.find(s => (s.quality === '1080p' || s.quality === '720p') && (!s.codec || s.codec.toLowerCase().includes('h264')))
+        const isH264 = s => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
+        const withinProxyBudget = s => !s.size_mb || Number(s.size_mb) <= 1200;
+        const streamToPlay = listToUse.find(s => s.quality === '1080p' && isH264(s) && withinProxyBudget(s))
+            || listToUse.find(s => s.quality === '720p' && isH264(s) && withinProxyBudget(s))
+            || listToUse.find(s => s.quality === '480p' && isH264(s) && withinProxyBudget(s))
+            || listToUse.find(s => (s.quality === '1080p' || s.quality === '720p') && isH264(s))
             || listToUse.find(s => s.quality === '1080p')
             || listToUse.find(s => s.quality === '720p')
             || listToUse[0];
@@ -3777,8 +3782,8 @@ function getProxyStreamUrl(stream) {
         return stream.url;
     }
     const sidParam = currentPlayingSubjectId ? `&subject_id=${encodeURIComponent(currentPlayingSubjectId)}` : '';
-    // Always use movie-box.co as Referer — the hakunaymatata CDN whitelists it
-    const ref = 'https://movie-box.co/';
+    // Use sflix.film as Referer — bcdnxw.hakunaymatata.com rejects movie-box.co with HTTP 429
+    const ref = 'https://sflix.film/';
     return `/api/proxy/stream?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(ref)}${sidParam}`;
 }
 
@@ -3810,7 +3815,12 @@ async function _resolveAndReplayFreshStream(seekToTime = 0) {
         if (rawFresh.length > 0) {
             activeStreamList = rawFresh;
             const playable = rawFresh.filter(s => s.format !== 'DASH' && !s.url.includes('.mpd'));
-            const best = playable.find(s => (s.quality === '1080p' || s.quality === '720p') && (!s.codec || s.codec.toLowerCase().includes('h264')))
+            const isH264 = s => !s.codec || s.codec.toLowerCase().includes('h264') || s.codec.toLowerCase().includes('avc');
+            const withinProxyBudget = s => !s.size_mb || Number(s.size_mb) <= 1200;
+            const best = playable.find(s => s.quality === '1080p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => s.quality === '720p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => s.quality === '480p' && isH264(s) && withinProxyBudget(s))
+                || playable.find(s => (s.quality === '1080p' || s.quality === '720p') && isH264(s))
                 || playable.find(s => s.quality === '1080p')
                 || playable.find(s => s.quality === '720p')
                 || (playable.length > 0 ? playable[0] : rawFresh[0]);

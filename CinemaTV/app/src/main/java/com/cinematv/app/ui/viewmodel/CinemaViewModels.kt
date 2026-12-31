@@ -185,19 +185,22 @@ data class SearchUiState(
     val query: String = "",
     val loading: Boolean = false,
     val results: List<CinemaItem> = emptyList(),
-    val searched: Boolean = false
+    val searched: Boolean = false,
+    val error: String? = null
 )
 
 class SearchViewModel(private val repository: CinemaRepository) : ViewModel() {
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
     private var searchJob: Job? = null
+    private var executeJob: Job? = null
 
     fun onQueryChange(newQuery: String) {
-        _uiState.value = _uiState.value.copy(query = newQuery)
+        _uiState.value = _uiState.value.copy(query = newQuery, error = null)
         searchJob?.cancel()
         if (newQuery.isBlank()) {
-            _uiState.value = _uiState.value.copy(loading = false, results = emptyList(), searched = false)
+            executeJob?.cancel()
+            _uiState.value = _uiState.value.copy(loading = false, results = emptyList(), searched = false, error = null)
             return
         }
         searchJob = viewModelScope.launch {
@@ -209,10 +212,22 @@ class SearchViewModel(private val repository: CinemaRepository) : ViewModel() {
     fun executeSearch(q: String = _uiState.value.query) {
         val clean = q.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(loading = true, searched = true)
-            val res = runCatching { repository.search(clean) }.getOrDefault(emptyList())
-            _uiState.value = _uiState.value.copy(loading = false, results = res)
+        searchJob?.cancel()
+        executeJob?.cancel()
+        executeJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loading = true, searched = true, error = null)
+            try {
+                val res = repository.search(clean)
+                _uiState.value = _uiState.value.copy(loading = false, results = res, error = null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    loading = false,
+                    results = emptyList(),
+                    error = friendlyNetworkError(e, "Search failed. Please try again.")
+                )
+            }
         }
     }
 }

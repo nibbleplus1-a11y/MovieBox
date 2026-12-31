@@ -629,10 +629,14 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-failover or step down bitrate if buffering stalls (>7.5s VOD, >10s Live)
+    // Auto-failover or step down bitrate if buffering stalls (>18s on initial large-moov start, >10s mid-play/Live)
     LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.loading, showPreroll, showPauseAd) {
         if (isBuffering && !state.loading && !showPreroll && !showPauseAd && activeStream != null) {
-            val stallBudgetMs = if (subjectId.startsWith("sport_")) 10_000L else 7_500L
+            val stallBudgetMs = when {
+                subjectId.startsWith("sport_") -> 10_000L
+                currentPositionMs < 2_000L -> 18_000L
+                else -> 10_000L
+            }
             delay(stallBudgetMs)
             if (isBuffering && !state.loading && !showPreroll && !showPauseAd) {
                 viewModel.switchToProxyFallback()
@@ -643,9 +647,14 @@ fun PlayerScreen(
     LaunchedEffect(activeStream?.url, state.useProxy) {
         if (activeStream == null) return@LaunchedEffect
         val streamRef = activeStream.referer.takeIf { it.isNotBlank() } ?: "https://sflix.film/"
+        val streamOrigin = runCatching {
+            val u = Uri.parse(streamRef)
+            if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}" else "https://sflix.film"
+        }.getOrDefault("https://sflix.film")
         dataSourceFactory.setDefaultRequestProperties(
             mapOf(
                 "Referer" to streamRef,
+                "Origin" to streamOrigin,
                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             )
         )

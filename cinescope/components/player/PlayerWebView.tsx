@@ -33,7 +33,7 @@ export const buildPlayerHTML = (
   initialSeekTime: number = 0,
   activeSubtitleUrl?: string,
   activeSubtitleLang?: string,
-  refererDomain: string = 'https://movieboxonline.net/',
+  refererDomain: string = 'https://sflix.film/',
   isOffline: boolean = false
 ): string => {
   const isHls = videoSrc.includes('.m3u8') || videoSrc.includes('/api/sports/hls') || videoSrc.includes('/api/sports/nuvio');
@@ -514,14 +514,14 @@ export const buildPlayerHTML = (
       handleSourceError(v);
     });
 
-    // Startup stall + black-screen watchdog: if video hasn't decoded frames (videoWidth === 0) within 9s, fail over
+    // Startup stall + black-screen watchdog: allow time for large MP4 moov atoms (7-8MB+) before failing over to proxy
     var zeroVideoSecs = 0;
     if (!${isOffline}) {
       setTimeout(function() {
         if (!hasFallenBackToProxy && v.readyState === 0 && !v.error) {
           handleSourceError(v);
         }
-      }, 9000);
+      }, 18000);
       setInterval(function() {
         if (!v.paused && !v.ended && v.readyState >= 1 && v.videoWidth === 0) {
           zeroVideoSecs += 3;
@@ -538,7 +538,7 @@ export const buildPlayerHTML = (
     // Active buffering stall watchdog: recover live HLS at 9s, only switch server if stuck >=18s
     var bufferStallSecs = 0;
     var hasEmittedStall = false;
-    var stallLimit = ${isLiveSports ? 18 : 9};
+    var stallLimit = ${isLiveSports ? 18 : 15};
     setInterval(function() {
       if (!v.paused && !v.ended && v.readyState > 0 && v.readyState < 3) {
         bufferStallSecs += 3;

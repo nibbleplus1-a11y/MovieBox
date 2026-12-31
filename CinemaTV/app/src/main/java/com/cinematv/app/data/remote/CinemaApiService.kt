@@ -153,8 +153,8 @@ interface CinemaApiService {
             }
         }
 
-        fun buildProxyStreamUrl(streamUrl: String, referer: String = "https://movie-box.co/"): String {
-            val safeRef = if (referer.contains("aoneroom.com")) "https://movie-box.co/" else referer
+        fun buildProxyStreamUrl(streamUrl: String, referer: String = "https://sflix.film/"): String {
+            val safeRef = if (referer.contains("aoneroom.com") || referer.contains("movie-box.co")) "https://sflix.film/" else referer
             return "${BASE_URL}api/proxy/stream?url=${URLEncoder.encode(streamUrl, "UTF-8")}&referer=${URLEncoder.encode(safeRef, "UTF-8")}"
         }
     }
