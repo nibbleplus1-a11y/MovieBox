@@ -2157,12 +2157,16 @@ class MovieBoxEngine:
         raw = str(d.get("lanName") or d.get("language") or d.get("lanCode") or d.get("langCode") or "").strip()
         if not raw:
             return "", ""
-        raw_clean = re.sub(r"\s+", " ", raw).strip(" -–—[]()")
+        raw_clean = re.sub(r"\s+", " ", raw).strip(" -–—")
+        if raw_clean.startswith("[") and raw_clean.endswith("]"):
+            raw_clean = raw_clean[1:-1].strip()
+        elif raw_clean.startswith("(") and raw_clean.endswith(")"):
+            raw_clean = raw_clean[1:-1].strip()
         raw_no_dub = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", raw_clean, flags=re.IGNORECASE)
-        raw_no_dub = re.sub(r"\s+", " ", raw_no_dub).strip(" -–—[]()")
+        raw_no_dub = re.sub(r"\s+", " ", raw_no_dub).strip(" -–—")
         code_src = str(d.get("lanCode") or d.get("langCode") or raw_no_dub or raw_clean).strip().lower()
         code_src = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", code_src, flags=re.IGNORECASE)
-        code_src = re.sub(r"\s+", " ", code_src).strip(" -–—[]()")
+        code_src = re.sub(r"\s+", " ", code_src).strip(" -–—")
         _CANON_CODE = {
             "hindi": "hi", "hin": "hi", "hi": "hi",
             "english": "en", "eng": "en", "en": "en",
@@ -6971,6 +6975,12 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 "kn": "Kannada", "esla": "Spanish (Latin)",
             }
             _NAME_TO_CODE = {v.lower(): k for k, v in _LANG_NAMES.items()}
+            _NAME_TO_CODE.update({
+                "portuguese (brazil": "ptbr",
+                "spanish (latin": "esla",
+                "spanish latam": "esla",
+                "hindi": "hi",
+            })
             clean_by_key: Dict[Tuple[str, bool], Dict[str, Any]] = {}
             seen_dub_sids = set()
             for d in dubs:
@@ -6979,7 +6989,11 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     continue
                 is_orig = bool(d.get("original"))
                 raw_code = str(d.get("language") or "").lower().strip()
-                raw_code = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", raw_code).strip(" -–—[]()")
+                raw_code = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", raw_code).strip(" -–—")
+                if raw_code.startswith("[") and raw_code.endswith("]"):
+                    raw_code = raw_code[1:-1].strip()
+                elif raw_code.startswith("(") and raw_code.endswith(")"):
+                    raw_code = raw_code[1:-1].strip()
                 d_code = _NAME_TO_CODE.get(raw_code, raw_code)
                 d_name = re.sub(r"\s+", " ", str(d.get("lang_name") or d.get("language") or "Audio")).strip()
                 if is_orig and d_code in _LANG_NAMES and d_name.lower() in ("original", "original audio"):
