@@ -1,15 +1,18 @@
 package com.cinematv.app.data.remote
 
-import android.util.Xml
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.StringReader
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -25,21 +28,34 @@ data class VastAdResult(
     val clickTracking: List<String>,
 )
 
+data class VastResolveOutcome(
+    val ad: VastAdResult?,
+    val reason: String,
+)
+
 /**
  * Lightweight, plain VAST 3.0 XML resolver for Android TV.
  * - Direct device fetch (real residential IP / geo / UA)
- * - Up to 2 <Wrapper> hops
+ * - Up to 2 <Wrapper> hops across all tag candidates
+ * - Dual parser: DOM (DocumentBuilderFactory) + pure-Kotlin regex fallback
  * - Strictly plain MP4/WebM (drops VPAID / SIMID JS entirely)
- * - Honors tag skipoffset (clamped >= 5s)
+ * - Honors tag skipoffset strictly (clamped 5..15s)
+ * - Returns structured reason on failure for /api/admin/ads/stats visibility
  */
 object VastAdClient {
     private val pixelScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val TV_UA =
-        "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 11; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private fun isHttp(url: String): Boolean {
         val s = url.trim()
         return s.startsWith("https://") || s.startsWith("http://")
+    }
+
+    private fun unwrapCdata(raw: String): String {
+        val s = raw.trim()
+        val m = Regex("^<!\\[CDATA\\[([\\s\\S]*?)]]>$").find(s)
+        return (m?.groupValues?.get(1) ?: s).trim()
     }
 
     private fun parseTimeSeconds(raw: String?, fallback: Double): Double {
@@ -64,6 +80,7 @@ object VastAdClient {
                         .url(u)
                         .header("User-Agent", TV_UA)
                         .header("Referer", "https://movieverse.click/")
+                        .header("Accept-Language", "en-US,en;q=0.9")
                         .build()
                     CinemaApiService.sharedHttpClient.newCall(req).execute().use { /* fire & forget */ }
                 }
@@ -71,72 +88,124 @@ object VastAdClient {
         }
     }
 
+    suspend fun resolveWithReason(
+        tagCandidates: List<String>,
+        timeoutMs: Long = 3500L,
+        defaultSkipSec: Int = 5,
+        defaultDurationSec: Int = 15,
+    ): VastResolveOutcome = withContext(Dispatchers.IO) {
+        val validTags = tagCandidates.map { it.trim() }.filter { isHttp(it) }.distinct()
+        if (validTags.isEmpty()) return@withContext VastResolveOutcome(null, "notag")
+
+        val perReqMs = timeoutMs.coerceIn(2500L, 4500L)
+        val client = CinemaApiService.sharedHttpClient.newBuilder()
+            .connectTimeout(perReqMs, TimeUnit.MILLISECONDS)
+            .readTimeout(perReqMs, TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .build()
+
+        var lastReason = "empty"
+        for (startTag in validTags) {
+            val impressions = mutableListOf<String>()
+            val errors = mutableListOf<String>()
+            val clickTracking = mutableListOf<String>()
+            val tracking = mutableMapOf<String, MutableList<String>>()
+            var currentUrl = startTag
+
+            for (hop in 0 until 3) {
+                val fetch = runCatching {
+                    val req = Request.Builder()
+                        .url(currentUrl)
+                        .header("User-Agent", TV_UA)
+                        .header("Referer", "https://movieverse.click/")
+                        .header("Origin", "https://movieverse.click")
+                        .header("Accept", "application/xml, text/xml, */*;q=0.8")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            Pair(null, "h${resp.code}")
+                        } else {
+                            val body = resp.body?.string()?.trim().orEmpty()
+                            if (body.isEmpty()) Pair(null, "empty") else Pair(body, "ok")
+                        }
+                    }
+                }.getOrElse { err ->
+                    val code = when (err) {
+                        is SocketTimeoutException -> "timeout"
+                        else -> "io"
+                    }
+                    Pair(null, code)
+                }
+
+                val xml = fetch.first
+                if (xml == null) {
+                    lastReason = fetch.second
+                    break
+                }
+
+                if (!xml.contains("<Ad", ignoreCase = true)) {
+                    lastReason = "empty"
+                    break
+                }
+
+                val parsed = parseWithDom(xml, defaultSkipSec, defaultDurationSec)
+                    ?: parseWithRegex(xml, defaultSkipSec, defaultDurationSec)
+
+                if (parsed == null) {
+                    lastReason = "parse"
+                    break
+                }
+
+                impressions.addAll(parsed.impressions)
+                errors.addAll(parsed.errors)
+                clickTracking.addAll(parsed.clickTracking)
+                parsed.tracking.forEach { (k, v) ->
+                    tracking.getOrPut(k) { mutableListOf() }.addAll(v)
+                }
+
+                if (parsed.wrapperUrl != null && isHttp(parsed.wrapperUrl)) {
+                    currentUrl = parsed.wrapperUrl
+                    lastReason = "wrapfail"
+                    continue
+                }
+
+                val videoUrl = parsed.videoUrl
+                if (videoUrl == null) {
+                    lastReason = parsed.failReason ?: "nomedia"
+                    break
+                }
+
+                return@withContext VastResolveOutcome(
+                    ad = VastAdResult(
+                        videoUrl = videoUrl,
+                        clickUrl = parsed.clickUrl,
+                        skipOffsetSec = parsed.skipOffsetSec,
+                        durationSec = parsed.durationSec,
+                        adTitle = parsed.adTitle,
+                        impressions = impressions.take(8),
+                        tracking = tracking.mapValues { it.value.take(6) },
+                        errors = errors.take(4),
+                        clickTracking = clickTracking.take(6),
+                    ),
+                    reason = "ok",
+                )
+            }
+        }
+        VastResolveOutcome(null, lastReason)
+    }
+
     suspend fun resolve(
         tagCandidates: List<String>,
         timeoutMs: Long = 3500L,
         defaultSkipSec: Int = 5,
         defaultDurationSec: Int = 15,
-    ): VastAdResult? = withContext(Dispatchers.IO) {
-        val firstTag = tagCandidates.firstOrNull { isHttp(it) }?.trim() ?: return@withContext null
-        val client = CinemaApiService.sharedHttpClient.newBuilder()
-            .connectTimeout(timeoutMs.coerceIn(1500L, 4500L), TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs.coerceIn(1500L, 4500L), TimeUnit.MILLISECONDS)
-            .followRedirects(true)
-            .build()
-
-        val impressions = mutableListOf<String>()
-        val errors = mutableListOf<String>()
-        val clickTracking = mutableListOf<String>()
-        val tracking = mutableMapOf<String, MutableList<String>>()
-        var currentUrl = firstTag
-
-        repeat(3) {
-            val xml = runCatching {
-                val req = Request.Builder()
-                    .url(currentUrl)
-                    .header("User-Agent", TV_UA)
-                    .header("Referer", "https://movieverse.click/")
-                    .header("Origin", "https://movieverse.click")
-                    .header("Accept", "application/xml, text/xml, */*;q=0.8")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) null else resp.body?.string()
-                }
-            }.getOrNull()?.trim().orEmpty()
-
-            if (xml.isEmpty()) return@withContext null
-
-            val parsed = runCatching {
-                parseXml(xml, defaultSkipSec, defaultDurationSec)
-            }.getOrNull() ?: return@withContext null
-
-            impressions.addAll(parsed.impressions)
-            errors.addAll(parsed.errors)
-            clickTracking.addAll(parsed.clickTracking)
-            parsed.tracking.forEach { (k, v) ->
-                tracking.getOrPut(k) { mutableListOf() }.addAll(v)
-            }
-
-            if (parsed.wrapperUrl != null && isHttp(parsed.wrapperUrl)) {
-                currentUrl = parsed.wrapperUrl
-                return@repeat
-            }
-
-            val videoUrl = parsed.videoUrl ?: return@withContext null
-            return@withContext VastAdResult(
-                videoUrl = videoUrl,
-                clickUrl = parsed.clickUrl,
-                skipOffsetSec = parsed.skipOffsetSec,
-                durationSec = parsed.durationSec,
-                adTitle = parsed.adTitle,
-                impressions = impressions.take(8),
-                tracking = tracking.mapValues { it.value.take(6) },
-                errors = errors.take(4),
-                clickTracking = clickTracking.take(6),
-            )
-        }
-        null
-    }
+    ): VastAdResult? = resolveWithReason(
+        tagCandidates = tagCandidates,
+        timeoutMs = timeoutMs,
+        defaultSkipSec = defaultSkipSec,
+        defaultDurationSec = defaultDurationSec,
+    ).ad
 
     private data class ParsedVastHop(
         val wrapperUrl: String? = null,
@@ -149,127 +218,220 @@ object VastAdClient {
         val tracking: Map<String, List<String>> = emptyMap(),
         val errors: List<String> = emptyList(),
         val clickTracking: List<String> = emptyList(),
+        val failReason: String? = null,
     )
 
-    private fun parseXml(xml: String, defaultSkipSec: Int, defaultDurationSec: Int): ParsedVastHop? {
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(StringReader(xml))
+    private fun localName(node: Node): String {
+        return (node.localName ?: node.nodeName ?: "").substringAfter(':')
+    }
 
-        var insideFirstAd = false
-        var adDone = false
-        var isWrapper = false
-        var wrapperUri: String? = null
-        var skipOffsetRaw: String? = null
-        var durationRaw: String? = null
-        var clickUrl = ""
-        var adTitle = "Sponsored"
-        val impressions = mutableListOf<String>()
-        val errors = mutableListOf<String>()
-        val clickTracking = mutableListOf<String>()
-        val tracking = mutableMapOf<String, MutableList<String>>()
-        val mediaChoices = mutableListOf<Pair<Double, String>>()
+    private fun firstElementByLocal(root: Element, name: String): Element? {
+        val list = root.getElementsByTagName("*")
+        for (i in 0 until list.length) {
+            val n = list.item(i)
+            if (n is Element && localName(n).equals(name, ignoreCase = true)) {
+                return n
+            }
+        }
+        return null
+    }
 
-        var currentEventName = ""
-        var currentMediaMime = ""
-        var currentMediaFw = ""
-        var currentMediaWidth = 0
-        var currentMediaBitrate = 0
-        var currentTag = ""
-        val textBuf = StringBuilder()
+    private fun allElementsByLocal(root: Element, name: String): List<Element> {
+        val out = mutableListOf<Element>()
+        val list = root.getElementsByTagName("*")
+        for (i in 0 until list.length) {
+            val n = list.item(i)
+            if (n is Element && localName(n).equals(name, ignoreCase = true)) {
+                out.add(n)
+            }
+        }
+        return out
+    }
 
-        var eventType = parser.eventType
-        while (eventType != XmlPullParser.END_DOCUMENT) {
-            when (eventType) {
-                XmlPullParser.START_TAG -> {
-                    val name = parser.name.substringAfter(':')
-                    if (name == "Ad") {
-                        if (!adDone) {
-                            insideFirstAd = true
-                        }
-                    }
-                    if (insideFirstAd) {
-                        currentTag = name
-                        textBuf.setLength(0)
-                        when (name) {
-                            "Wrapper" -> isWrapper = true
-                            "Tracking" -> currentEventName = parser.getAttributeValue(null, "event").orEmpty().trim()
-                            "Linear" -> skipOffsetRaw = parser.getAttributeValue(null, "skipoffset")
-                            "MediaFile" -> {
-                                currentMediaMime = parser.getAttributeValue(null, "type").orEmpty().trim().lowercase()
-                                currentMediaFw = parser.getAttributeValue(null, "apiFramework").orEmpty().trim().uppercase()
-                                currentMediaWidth = parser.getAttributeValue(null, "width")?.toIntOrNull() ?: 0
-                                currentMediaBitrate = parser.getAttributeValue(null, "bitrate")?.toIntOrNull() ?: 0
-                            }
-                        }
+    private fun parseWithDom(xml: String, defaultSkipSec: Int, defaultDurationSec: Int): ParsedVastHop? {
+        return runCatching {
+            val dbf = DocumentBuilderFactory.newInstance()
+            dbf.isNamespaceAware = false
+            dbf.isExpandEntityReferences = false
+            runCatching { dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { dbf.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+            val root = doc.documentElement ?: return@runCatching null
+            val firstAd = firstElementByLocal(root, "Ad") ?: return@runCatching null
+
+            fun collectCommon(scope: Element): Triple<List<String>, List<String>, Pair<List<String>, Map<String, List<String>>>> {
+                val imps = allElementsByLocal(scope, "Impression").mapNotNull { el ->
+                    el.textContent?.trim()?.takeIf { isHttp(it) }
+                }
+                val errs = allElementsByLocal(scope, "Error").mapNotNull { el ->
+                    el.textContent?.trim()?.takeIf { isHttp(it) }
+                }
+                val clicks = allElementsByLocal(scope, "ClickTracking").mapNotNull { el ->
+                    el.textContent?.trim()?.takeIf { isHttp(it) }
+                }
+                val trk = mutableMapOf<String, MutableList<String>>()
+                allElementsByLocal(scope, "Tracking").forEach { el ->
+                    val ev = el.getAttribute("event").trim()
+                    val u = el.textContent?.trim().orEmpty()
+                    if (ev.isNotEmpty() && isHttp(u)) {
+                        trk.getOrPut(ev) { mutableListOf() }.add(u)
                     }
                 }
-                XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
-                    if (insideFirstAd) {
-                        textBuf.append(parser.text.orEmpty())
-                    }
-                }
-                XmlPullParser.END_TAG -> {
-                    val name = parser.name.substringAfter(':')
-                    if (insideFirstAd) {
-                        val txt = textBuf.toString().trim()
-                        when (name) {
-                            "Impression" -> if (isHttp(txt)) impressions.add(txt)
-                            "Error" -> if (isHttp(txt)) errors.add(txt)
-                            "ClickTracking" -> if (isHttp(txt)) clickTracking.add(txt)
-                            "Tracking" -> if (currentEventName.isNotEmpty() && isHttp(txt)) {
-                                tracking.getOrPut(currentEventName) { mutableListOf() }.add(txt)
-                            }
-                            "VASTAdTagURI" -> if (isHttp(txt)) wrapperUri = txt
-                            "Duration" -> if (txt.isNotEmpty()) durationRaw = txt
-                            "ClickThrough" -> if (isHttp(txt) && clickUrl.isEmpty()) clickUrl = txt
-                            "AdTitle" -> if (txt.isNotEmpty()) adTitle = txt.take(80)
-                            "MediaFile" -> {
-                                val blocked = currentMediaFw.contains("VPAID") || currentMediaFw.contains("SIMID")
-                                val okMime = currentMediaMime == "video/mp4" || currentMediaMime == "video/webm" || currentMediaMime == "video/x-mp4"
-                                if (!blocked && okMime && isHttp(txt)) {
-                                    // Prefer 720p landscape MP4 on Android TV.
-                                    val score = (if (currentMediaMime.contains("mp4")) 10.0 else 0.0) +
-                                        (if (currentMediaWidth in 640..1280) 6.0 else if (currentMediaWidth in 360..1920) 2.0 else 0.0) -
-                                        abs(currentMediaBitrate - 900) / 10000.0
-                                    mediaChoices.add(score to txt)
-                                }
-                            }
-                            "Ad" -> {
-                                insideFirstAd = false
-                                adDone = true
-                            }
-                        }
-                        if (currentTag == name) currentTag = ""
-                    }
+                return Triple(imps, errs, clicks to trk)
+            }
+
+            val wrapper = firstElementByLocal(firstAd, "Wrapper")
+            if (wrapper != null) {
+                val (imps, errs, pair) = collectCommon(wrapper)
+                val uri = firstElementByLocal(wrapper, "VASTAdTagURI")?.textContent?.trim().orEmpty()
+                if (!isHttp(uri)) return@runCatching null
+                return@runCatching ParsedVastHop(
+                    wrapperUrl = uri,
+                    impressions = imps,
+                    errors = errs,
+                    clickTracking = pair.first,
+                    tracking = pair.second,
+                )
+            }
+
+            val inline = firstElementByLocal(firstAd, "InLine") ?: return@runCatching null
+            val (imps, errs, pair) = collectCommon(inline)
+            val choices = mutableListOf<Pair<Double, String>>()
+            allElementsByLocal(inline, "MediaFile").forEach { el ->
+                val fw = el.getAttribute("apiFramework").trim().uppercase()
+                if (fw.contains("VPAID") || fw.contains("SIMID")) return@forEach
+                val mime = el.getAttribute("type").trim().lowercase()
+                if (mime != "video/mp4" && mime != "video/webm" && mime != "video/x-mp4") return@forEach
+                val url = el.textContent?.trim().orEmpty()
+                if (!isHttp(url)) return@forEach
+                val width = el.getAttribute("width").toIntOrNull() ?: 0
+                val bitrate = el.getAttribute("bitrate").toIntOrNull() ?: 0
+                val score = (if (mime.contains("mp4")) 10.0 else 0.0) +
+                    (if (width in 640..1280) 6.0 else if (width in 360..1920) 2.0 else 0.0) -
+                    abs(bitrate - 900) / 10000.0
+                choices.add(score to url)
+            }
+            val bestMedia = choices.maxByOrNull { it.first }?.second
+                ?: return@runCatching ParsedVastHop(failReason = "nomedia")
+
+            val linear = firstElementByLocal(inline, "Linear")
+            val skipRaw = linear?.getAttribute("skipoffset")
+            val skipSec = parseTimeSeconds(skipRaw, defaultSkipSec.toDouble()).roundToInt().coerceIn(5, 15)
+            val durRaw = firstElementByLocal(inline, "Duration")?.textContent
+            val durSec = parseTimeSeconds(durRaw, defaultDurationSec.toDouble()).roundToInt().coerceAtLeast(1)
+            val clickUrl = firstElementByLocal(inline, "ClickThrough")?.textContent?.trim().orEmpty()
+                .takeIf { isHttp(it) }.orEmpty()
+            val adTitle = firstElementByLocal(inline, "AdTitle")?.textContent?.trim().orEmpty()
+                .ifEmpty { "Sponsored" }.take(80)
+
+            ParsedVastHop(
+                videoUrl = bestMedia,
+                clickUrl = clickUrl,
+                skipOffsetSec = skipSec,
+                durationSec = durSec,
+                adTitle = adTitle,
+                impressions = imps,
+                errors = errs,
+                clickTracking = pair.first,
+                tracking = pair.second,
+            )
+        }.getOrNull()
+    }
+
+    private fun extractFirstBlock(xml: String, tagName: String): String? {
+        val re = Regex(
+            "<(?:[a-zA-Z0-9_-]+:)?$tagName(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[a-zA-Z0-9_-]+:)?$tagName>",
+            RegexOption.IGNORE_CASE,
+        )
+        return re.find(xml)?.groupValues?.get(1)
+    }
+
+    private fun extractAllBlocks(xml: String, tagName: String): List<Pair<String, String>> {
+        val re = Regex(
+            "<(?:[a-zA-Z0-9_-]+:)?$tagName(\\s[^>]*)?>([\\s\\S]*?)</(?:[a-zA-Z0-9_-]+:)?$tagName>",
+            RegexOption.IGNORE_CASE,
+        )
+        return re.findAll(xml).map { m -> m.groupValues[1] to m.groupValues[2] }.toList()
+    }
+
+    private fun getAttr(attrs: String, name: String): String {
+        val re = Regex("\\b$name\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+        return re.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+    }
+
+    private fun parseWithRegex(xml: String, defaultSkipSec: Int, defaultDurationSec: Int): ParsedVastHop? {
+        val firstAd = extractFirstBlock(xml, "Ad") ?: return null
+
+        fun collectCommon(scope: String): Triple<List<String>, List<String>, Pair<List<String>, Map<String, List<String>>>> {
+            val imps = extractAllBlocks(scope, "Impression").map { unwrapCdata(it.second) }.filter { isHttp(it) }
+            val errs = extractAllBlocks(scope, "Error").map { unwrapCdata(it.second) }.filter { isHttp(it) }
+            val clicks = extractAllBlocks(scope, "ClickTracking").map { unwrapCdata(it.second) }.filter { isHttp(it) }
+            val trk = mutableMapOf<String, MutableList<String>>()
+            extractAllBlocks(scope, "Tracking").forEach { (attrs, body) ->
+                val ev = getAttr(attrs, "event")
+                val u = unwrapCdata(body)
+                if (ev.isNotEmpty() && isHttp(u)) {
+                    trk.getOrPut(ev) { mutableListOf() }.add(u)
                 }
             }
-            eventType = parser.next()
+            return Triple(imps, errs, clicks to trk)
         }
 
-        if (!adDone && !insideFirstAd) return null
-        if (isWrapper && wrapperUri != null) {
+        val wrapper = extractFirstBlock(firstAd, "Wrapper")
+        if (wrapper != null) {
+            val (imps, errs, pair) = collectCommon(wrapper)
+            val uri = extractFirstBlock(wrapper, "VASTAdTagURI")?.let { unwrapCdata(it) }.orEmpty()
+            if (!isHttp(uri)) return null
             return ParsedVastHop(
-                wrapperUrl = wrapperUri,
-                impressions = impressions,
-                tracking = tracking,
-                errors = errors,
-                clickTracking = clickTracking,
+                wrapperUrl = uri,
+                impressions = imps,
+                errors = errs,
+                clickTracking = pair.first,
+                tracking = pair.second,
             )
         }
-        val bestMedia = mediaChoices.maxByOrNull { it.first }?.second ?: return null
-        val skipSec = parseTimeSeconds(skipOffsetRaw, defaultSkipSec.toDouble()).roundToInt().coerceIn(5, 15)
-        val durSec = parseTimeSeconds(durationRaw, defaultDurationSec.toDouble()).roundToInt().coerceAtLeast(1)
+
+        val inline = extractFirstBlock(firstAd, "InLine") ?: return null
+        val (imps, errs, pair) = collectCommon(inline)
+        val choices = mutableListOf<Pair<Double, String>>()
+        extractAllBlocks(inline, "MediaFile").forEach { (attrs, body) ->
+            val fw = getAttr(attrs, "apiFramework").uppercase()
+            if (fw.contains("VPAID") || fw.contains("SIMID")) return@forEach
+            val mime = getAttr(attrs, "type").lowercase()
+            if (mime != "video/mp4" && mime != "video/webm" && mime != "video/x-mp4") return@forEach
+            val url = unwrapCdata(body)
+            if (!isHttp(url)) return@forEach
+            val width = getAttr(attrs, "width").toIntOrNull() ?: 0
+            val bitrate = getAttr(attrs, "bitrate").toIntOrNull() ?: 0
+            val score = (if (mime.contains("mp4")) 10.0 else 0.0) +
+                (if (width in 640..1280) 6.0 else if (width in 360..1920) 2.0 else 0.0) -
+                abs(bitrate - 900) / 10000.0
+            choices.add(score to url)
+        }
+        val bestMedia = choices.maxByOrNull { it.first }?.second
+            ?: return ParsedVastHop(failReason = "nomedia")
+
+        val linearMatch = Regex("<(?:[a-zA-Z0-9_-]+:)?Linear(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(inline)
+        val skipRaw = linearMatch?.let { getAttr(it.groupValues[1], "skipoffset") }
+        val skipSec = parseTimeSeconds(skipRaw, defaultSkipSec.toDouble()).roundToInt().coerceIn(5, 15)
+        val durRaw = extractFirstBlock(inline, "Duration")?.let { unwrapCdata(it) }
+        val durSec = parseTimeSeconds(durRaw, defaultDurationSec.toDouble()).roundToInt().coerceAtLeast(1)
+        val clickUrl = extractFirstBlock(inline, "ClickThrough")?.let { unwrapCdata(it) }.orEmpty()
+            .takeIf { isHttp(it) }.orEmpty()
+        val adTitle = extractFirstBlock(inline, "AdTitle")?.let { unwrapCdata(it) }.orEmpty()
+            .ifEmpty { "Sponsored" }.take(80)
+
         return ParsedVastHop(
             videoUrl = bestMedia,
             clickUrl = clickUrl,
             skipOffsetSec = skipSec,
             durationSec = durSec,
             adTitle = adTitle,
-            impressions = impressions,
-            tracking = tracking,
-            errors = errors,
-            clickTracking = clickTracking,
+            impressions = imps,
+            errors = errs,
+            clickTracking = pair.first,
+            tracking = pair.second,
         )
     }
 }

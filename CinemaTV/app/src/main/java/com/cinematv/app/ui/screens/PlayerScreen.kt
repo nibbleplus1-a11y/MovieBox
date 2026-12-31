@@ -268,21 +268,24 @@ fun PlayerScreen(
         }
         if (!admobPrerollShown && TvAdManager.shouldShowVastPreroll(adCfg)) {
             val tags = TvAdManager.getVastTagCandidates(adCfg, "preroll")
-            val vastAd = withTimeoutOrNull(adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(1500L, 4500L)) {
-                VastAdClient.resolve(
+            val outerTimeoutMs = (adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(2500L, 4500L) + 2000L).coerceAtMost(7000L)
+            val outcome = withTimeoutOrNull(outerTimeoutMs) {
+                VastAdClient.resolveWithReason(
                     tagCandidates = tags,
                     timeoutMs = adCfg.videoPreroll.prerollVastTimeoutMs,
                     defaultSkipSec = adCfg.videoPreroll.skipDelaySeconds,
                     defaultDurationSec = adCfg.videoPreroll.durationSeconds,
                 )
             }
+            val vastAd = outcome?.ad
             if (vastAd != null) {
                 TvAdManager.markVastPrerollShown()
                 activeVastPreroll = vastAd
                 prerollSkipAllowed = false
                 showPreroll = true
             } else {
-                TvAdManager.logVastEvent("ad_no_fill", "tv_vast_preroll")
+                val reason = outcome?.reason?.take(12)?.ifBlank { "null" } ?: "outerto"
+                TvAdManager.logVastEvent("ad_no_fill", "tv_vast_preroll_$reason")
             }
         }
     }
@@ -332,8 +335,9 @@ fun PlayerScreen(
             exitResolveInFlight = true
             playerUiScope.launch {
                 val tags = TvAdManager.getVastTagCandidates(adCfg, "exit")
-                val vastAd = withTimeoutOrNull(adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(1500L, 4500L)) {
-                    VastAdClient.resolve(
+                val outerTimeoutMs = (adCfg.videoPreroll.prerollVastTimeoutMs.coerceIn(2500L, 4500L) + 2000L).coerceAtMost(7000L)
+                val outcome = withTimeoutOrNull(outerTimeoutMs) {
+                    VastAdClient.resolveWithReason(
                         tagCandidates = tags,
                         timeoutMs = adCfg.videoPreroll.prerollVastTimeoutMs,
                         defaultSkipSec = adCfg.videoPreroll.skipDelaySeconds,
@@ -341,13 +345,15 @@ fun PlayerScreen(
                     )
                 }
                 exitResolveInFlight = false
+                val vastAd = outcome?.ad
                 if (vastAd != null) {
                     TvAdManager.markVastExitShown()
                     activeVastPostroll = vastAd
                     postrollSkipAllowed = false
                     showPostroll = true
                 } else {
-                    TvAdManager.logVastEvent("ad_no_fill", "tv_vast_exit")
+                    val reason = outcome?.reason?.take(12)?.ifBlank { "null" } ?: "outerto"
+                    TvAdManager.logVastEvent("ad_no_fill", "tv_vast_exit_$reason")
                     onBack()
                 }
             }
