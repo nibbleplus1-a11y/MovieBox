@@ -2183,6 +2183,31 @@ body {
     position: relative;
 }
 
+.continue-remove-btn {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 4;
+    padding: 0;
+}
+
+.continue-remove-btn:hover {
+    background: #e50914;
+    border-color: #e50914;
+}
+
 .continue-thumb {
 
     width: 100%;

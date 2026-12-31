@@ -5043,9 +5043,10 @@ function renderSettingsSubsList(captions) {
         html += uniqueCaptions.map(c => {
             const isSel = (curSub === c.url);
             const label = c.lang_name || c.language || 'English';
+            const isSdh = /\b(sdh|cc|hi)\b|hearing[\s_-]?impaired|\[music\]/i.test(`${label} ${c.filename || ''}`);
             return `
                 <button class="settings-opt-item ${isSel ? 'active' : ''}" onclick="changePlayerSubtitle('${escapeAttr(c.url)}')">
-                    <span>💬 ${escapeHtml(label)}</span>
+                    <span>💬 ${escapeHtml(label)}${isSdh ? ' <em style="font-style:normal;opacity:.7;font-size:10px;">(SDH)</em>' : ''}</span>
                     ${isSel ? '<span style="color:#ff4d4f; font-weight:800;">✓</span>' : ''}
                 </button>
             `;
@@ -5612,15 +5613,118 @@ function changePlayerServer(serverId, isManual = false) {
 }
 
 // ─── CINEMA PLAYER MODAL ─────────────────────────────────────────────────────
+// ─── PLAYBACK QoE TELEMETRY (TTFF, rebuffers, errors) ──────────────────────
+window._qoeState = { startedAt: 0, reportedStart: false, rebufferStart: 0, subjectId: '', quality: '', source: '' };
+
+function reportPlaybackQoE(eventName, extra = {}) {
+    try {
+        const st = window._qoeState || {};
+        const payload = JSON.stringify({
+            platform: (window.innerWidth <= 768) ? 'web_mobile' : 'web',
+            event: eventName,
+            subject_id: String(extra.subject_id || st.subjectId || ''),
+            quality: String(extra.quality || st.quality || ''),
+            source: String(extra.source || st.source || ''),
+            mode: currentPlaybackMode || 'direct',
+            ttff_ms: Number(extra.ttff_ms || 0),
+            rebuffer_ms: Number(extra.rebuffer_ms || 0),
+            error_code: String(extra.error_code || ''),
+        });
+        if (navigator.sendBeacon) {
+            navigator.sendBeacon('/api/qoe', new Blob([payload], { type: 'application/json' }));
+        } else {
+            fetch('/api/qoe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
+        }
+    } catch { }
+}
+
+function bindPlaybackQoEListeners(video) {
+    if (!video || video.dataset.mvQoeBound === '1') return;
+    video.dataset.mvQoeBound = '1';
+    video.addEventListener('playing', () => {
+        const st = window._qoeState;
+        if (!st) return;
+        if (!st.reportedStart && st.startedAt > 0) {
+            st.reportedStart = true;
+            reportPlaybackQoE('start', { ttff_ms: Math.max(0, Date.now() - st.startedAt) });
+        }
+        if (st.rebufferStart > 0) {
+            const dur = Math.max(0, Date.now() - st.rebufferStart);
+            st.rebufferStart = 0;
+            if (dur >= 300) reportPlaybackQoE('rebuffer', { rebuffer_ms: dur });
+        }
+    });
+    video.addEventListener('waiting', () => {
+        const st = window._qoeState;
+        if (st && st.reportedStart && st.rebufferStart === 0) {
+            st.rebufferStart = Date.now();
+        }
+    });
+    video.addEventListener('error', () => {
+        const code = video.error ? `media_${video.error.code}` : 'media_err';
+        reportPlaybackQoE('error', { error_code: code });
+    });
+}
+
+// ─── SUBTITLE SYNC OFFSET (-5.0s .. +5.0s, persisted in localStorage) ───────
+let _subOffsetSec = (() => {
+    try {
+        const v = parseFloat(localStorage.getItem('mv_sub_offset_sec') || '0');
+        return Number.isFinite(v) ? Math.max(-5, Math.min(5, v)) : 0;
+    } catch { return 0; }
+})();
+
+function _renderSubOffsetLabel() {
+    const el = document.getElementById('subOffsetValue');
+    if (el) el.textContent = `${_subOffsetSec > 0 ? '+' : ''}${_subOffsetSec.toFixed(1)}s`;
+}
+
+function _applyOffsetToTrack(textTrack) {
+    if (!textTrack || !textTrack.cues) return;
+    for (let i = 0; i < textTrack.cues.length; i++) {
+        const cue = textTrack.cues[i];
+        if (!cue) continue;
+        if (typeof cue._mvOrigStart !== 'number') {
+            cue._mvOrigStart = cue.startTime;
+            cue._mvOrigEnd = cue.endTime;
+        }
+        try {
+            cue.startTime = Math.max(0, cue._mvOrigStart + _subOffsetSec);
+            cue.endTime = Math.max(cue.startTime + 0.1, cue._mvOrigEnd + _subOffsetSec);
+        } catch { }
+    }
+}
+
+function adjustSubtitleOffset(delta, ev) {
+    if (ev) ev.stopPropagation();
+    _subOffsetSec = Math.max(-5, Math.min(5, Math.round((_subOffsetSec + Number(delta || 0)) * 2) / 2));
+    try { localStorage.setItem('mv_sub_offset_sec', String(_subOffsetSec)); } catch { }
+    _renderSubOffsetLabel();
+    if (_activeSubtitleTrack) _applyOffsetToTrack(_activeSubtitleTrack);
+    try { updateSubtitlesFromVideoTime(); } catch { }
+}
+
 function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null) {
     let stream = null;
     if (encodedStream) {
         try { stream = JSON.parse(decodeURIComponent(encodedStream)); } catch { }
     }
     currentPlayingStream = stream;
+    _renderSubOffsetLabel();
 
     const modal = document.getElementById('playerModal');
     const video = getCinemaVideoElement();
+    if (stream && stream.url) {
+        window._qoeState = {
+            startedAt: Date.now(),
+            reportedStart: false,
+            rebufferStart: 0,
+            subjectId: String(currentPlayingSubjectId || ''),
+            quality: String(stream.quality || ''),
+            source: String(stream.source || '').slice(0, 32),
+        };
+    }
+    bindPlaybackQoEListeners(video);
     applyPictureEnhance();
     const iframe = document.getElementById('cinemaIframe');
     const plyrEl = document.querySelector('#videoStage .plyr');
@@ -6109,6 +6213,8 @@ function attachSubtitleCueListener(textTrack) {
     };
 
     textTrack.oncuechange = renderActiveCues;
+    _applyOffsetToTrack(textTrack);
+    _renderSubOffsetLabel();
     renderActiveCues();
 }
 
@@ -6946,6 +7052,7 @@ function renderContinueWatching() {
             <div class="continue-card" onclick="${clickAction}">
                 <div class="continue-thumb-wrap">
                     <img class="continue-thumb" src="${cover}" alt="${escapeHtml(item.title)}" onerror="this.onerror=null; this.src='${fallback}'">
+                    <button type="button" class="continue-remove-btn" title="Remove from Continue Watching" aria-label="Remove" onclick="removeContinueWatchingItem(event, '${escapeAttr(item.subject_id)}')">✕</button>
                     <div class="continue-progress-overlay">
                         <span class="continue-pct-label">${pct}%</span>
                         ${timeLeft ? `<span class="continue-left-label">${timeLeft} left</span>` : ''}
@@ -6958,6 +7065,14 @@ function renderContinueWatching() {
                 </div>
             </div>`;
     }).join('');
+}
+
+function removeContinueWatchingItem(ev, subjectId) {
+    if (ev) ev.stopPropagation();
+    const list = getContinueWatching().filter(item => String(item.subject_id) !== String(subjectId));
+    try { localStorage.setItem('moviebox_continue', JSON.stringify(list)); } catch { }
+    renderContinueWatching();
+    showToast('Removed from Continue Watching');
 }
 
 function clearContinueWatching() {

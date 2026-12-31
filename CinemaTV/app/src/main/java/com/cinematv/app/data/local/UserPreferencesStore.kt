@@ -2,6 +2,7 @@ package com.cinematv.app.data.local
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.cinematv.app.data.model.CinemaItem
@@ -15,6 +16,35 @@ class UserPreferencesStore(private val context: Context) {
     private val gson = Gson()
     private val watchlistKey = stringPreferencesKey("watchlist_json")
     private val historyKey = stringPreferencesKey("continue_watching_json")
+    private val subColorKey = intPreferencesKey("sub_color_idx")
+    private val subBgKey = intPreferencesKey("sub_bg_idx")
+    private val subSizeKey = intPreferencesKey("sub_size_idx")
+    private val subOffsetMsKey = intPreferencesKey("sub_offset_ms")
+
+    data class SubtitlePrefs(
+        val colorIndex: Int = 0,
+        val bgIndex: Int = 0,
+        val sizeIndex: Int = 1,
+        val offsetMs: Int = 0,
+    )
+
+    val subtitlePrefsFlow: Flow<SubtitlePrefs> = context.cinemaDataStore.data.map { prefs ->
+        SubtitlePrefs(
+            colorIndex = (prefs[subColorKey] ?: 0).coerceIn(0, 3),
+            bgIndex = (prefs[subBgKey] ?: 0).coerceIn(0, 2),
+            sizeIndex = (prefs[subSizeKey] ?: 1).coerceIn(0, 2),
+            offsetMs = (prefs[subOffsetMsKey] ?: 0).coerceIn(-5000, 5000),
+        )
+    }
+
+    suspend fun saveSubtitlePrefs(colorIndex: Int, bgIndex: Int, sizeIndex: Int, offsetMs: Int) {
+        context.cinemaDataStore.edit { prefs ->
+            prefs[subColorKey] = colorIndex.coerceIn(0, 3)
+            prefs[subBgKey] = bgIndex.coerceIn(0, 2)
+            prefs[subSizeKey] = sizeIndex.coerceIn(0, 2)
+            prefs[subOffsetMsKey] = offsetMs.coerceIn(-5000, 5000)
+        }
+    }
 
     val watchlistFlow: Flow<List<CinemaItem>> = context.cinemaDataStore.data.map { prefs ->
         parseList(prefs[watchlistKey])

@@ -29,6 +29,22 @@ export interface GeoProfile {
   hero_cats?: string[];
 }
 
+export interface CollectionItem {
+  slug: string;
+  title: string;
+  icon?: string;
+  description?: string;
+  count?: number;
+  banner?: string;
+  preview?: MovieCard[];
+  items?: MovieCard[];
+}
+
+export interface CollectionsResponse {
+  seasonal?: CollectionItem | null;
+  franchises: CollectionItem[];
+}
+
 export interface Feed {
   geo?: GeoProfile;
   trending: MovieCard[];
@@ -156,6 +172,11 @@ export const api = {
   prefetchFeed: () => {
     api.feed().catch(() => { });
   },
+
+  collections: () => get<CollectionsResponse>('/api/collections'),
+
+  collectionDetail: (slug: string) =>
+    get<CollectionItem>(`/api/collections/${encodeURIComponent(slug)}`),
 
   search: (query: string) =>
     get<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(query)}`),

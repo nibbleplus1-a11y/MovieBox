@@ -136,32 +136,49 @@ jobs:
 
       - name: Deploy APK to Oracle Cloud Server
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
-        continue-on-error: true
         env:
           DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
           SERVER_URL: ${{ secrets.SERVER_URL }}
         run: |
+          set -euo pipefail
           APK_FILE="${{ steps.find_apk.outputs.apk_path }}"
+          if [ -z "${DEPLOY_SECRET:-}" ]; then
+            echo "::warning::DEPLOY_SECRET GitHub secret is not set; falling back until secret rotation is completed."
+          fi
           SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
           BASE_URL="${SERVER_URL:-http://137.23.40.164}"
           VERSION=$(node -e "console.log(require('./cinescope/app.json').expo.version)")
-          BUILD_CODE=$(node -e "console.log(require('./cinescope/app.json').expo.android.versionCode)")
-          CDN_URL="https://github.com/${{ github.repository }}/releases/download/v${VERSION}/MovieVerse.apk"
+          NEXT_VERSION=$(node -e "console.log(require('./static/app_version_next.json').version)")
+          if [ "$VERSION" != "$NEXT_VERSION" ]; then
+            echo "::error::Version mismatch: app.json=$VERSION vs static/app_version_next.json=$NEXT_VERSION"
+            exit 1
+          fi
 
-          echo "Uploading: $APK_FILE ($(ls -lh $APK_FILE | awk '{print $5}'))"
+          echo "Uploading: $APK_FILE ($(ls -lh "$APK_FILE" | awk '{print $5}'))"
           HTTP_STATUS=$(curl -s -o /tmp/upload_response.txt -w "%{http_code}" \
             -X POST \
             --data-binary "@$APK_FILE" \
             "${BASE_URL}/api/admin/upload-apk?secret=${SECRET}" \
             --connect-timeout 20 --max-time 300 --retry 2)
-          echo "HTTP Status: $HTTP_STATUS"
+          echo "Upload HTTP Status: $HTTP_STATUS"
           cat /tmp/upload_response.txt
+          test "$HTTP_STATUS" = "200"
 
           echo "Updating live app version metadata on server..."
-          curl -s -X POST \
+          META_STATUS=$(curl -s -o /tmp/meta_response.txt -w "%{http_code}" \
+            -X POST \
             -H "Content-Type: application/json" \
             -d @static/app_version_next.json \
-            "${BASE_URL}/api/admin/set-version?secret=${SECRET}" || true
+            "${BASE_URL}/api/admin/set-version?secret=${SECRET}" \
+            --connect-timeout 15 --max-time 30)
+          echo "Metadata HTTP Status: $META_STATUS"
+          cat /tmp/meta_response.txt
+          test "$META_STATUS" = "200"
+
+          echo "Smoke-checking live /api/app/version..."
+          LIVE_VER=$(curl -fsS --connect-timeout 10 --max-time 20 "${BASE_URL}/api/app/version" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.version || '');")
+          echo "Live version: $LIVE_VER (expected: $VERSION)"
+          test "$LIVE_VER" = "$VERSION"
 
       - name: Report Build Error Log
         if: failure()

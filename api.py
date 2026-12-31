@@ -8139,6 +8139,109 @@ async def log_ad_event(request: Request):
     except Exception:
         return {"ok": False}
 
+
+@app.post("/api/qoe")
+async def log_qoe_event(request: Request):
+    """Lightweight playback QoE telemetry (TTFF, rebuffers, errors) for real-time reliability monitoring."""
+    try:
+        ev = await request.json()
+        if not isinstance(ev, dict):
+            return {"ok": False}
+        event_name = str(ev.get("event") or "").strip().lower()[:32]
+        if event_name not in ("start", "rebuffer", "error", "exit", "resolve_ok", "resolve_fail"):
+            return {"ok": False}
+        entry = {
+            "ts": int(time.time()),
+            "platform": str(ev.get("platform") or "web")[:16],
+            "event": event_name,
+            "subject_id": str(ev.get("subject_id") or "")[:32],
+            "quality": str(ev.get("quality") or "")[:16],
+            "source": str(ev.get("source") or "")[:32],
+            "mode": str(ev.get("mode") or "")[:16],
+            "ttff_ms": max(0, min(120000, int(ev.get("ttff_ms") or 0))),
+            "rebuffer_ms": max(0, min(300000, int(ev.get("rebuffer_ms") or 0))),
+            "error_code": str(ev.get("error_code") or "")[:40],
+            "app_version": str(ev.get("app_version") or "")[:24],
+        }
+        qoe_file = os.path.join(DATA_DIR, "qoe_events.jsonl")
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with _file_state_lock:
+            with open(qoe_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        return {"ok": True}
+    except Exception:
+        return {"ok": False}
+
+
+@app.get("/api/admin/qoe/stats", dependencies=[Depends(verify_admin_access)])
+def get_admin_qoe_stats(hours: int = 24):
+    """Aggregates qoe_events.jsonl for TTFF p50/p95, error rate, and rebuffer counts per platform."""
+    from collections import deque
+
+    window_hours = max(1, min(720, int(hours or 24)))
+    cutoff_ts = int(time.time()) - window_hours * 3600
+    qoe_file = os.path.join(DATA_DIR, "qoe_events.jsonl")
+    if not os.path.exists(qoe_file):
+        return {"window_hours": window_hours, "total_events": 0, "by_platform": []}
+
+    buckets: Dict[str, Dict[str, Any]] = {}
+    total_events = 0
+    try:
+        with open(qoe_file, "r", encoding="utf-8", errors="ignore") as f:
+            lines = deque(f, maxlen=50000)
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if int(ev.get("ts") or 0) < cutoff_ts:
+                continue
+            plat = str(ev.get("platform") or "unknown")[:16]
+            ename = str(ev.get("event") or "")[:32]
+            b = buckets.setdefault(
+                plat,
+                {"platform": plat, "events": {}, "ttffs": [], "rebuffer_ms": 0, "errors": {}},
+            )
+            b["events"][ename] = b["events"].get(ename, 0) + 1
+            total_events += 1
+            ttff = int(ev.get("ttff_ms") or 0)
+            if ename == "start" and ttff > 0:
+                b["ttffs"].append(ttff)
+            if ename == "rebuffer":
+                b["rebuffer_ms"] += int(ev.get("rebuffer_ms") or 0)
+            if ename in ("error", "resolve_fail"):
+                ec = str(ev.get("error_code") or "unknown")[:32]
+                b["errors"][ec] = b["errors"].get(ec, 0) + 1
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read QoE events: {e}")
+
+    def _pct(vals: List[int], p: float):
+        if not vals:
+            return None
+        s = sorted(vals)
+        idx = min(len(s) - 1, max(0, int(round((len(s) - 1) * p))))
+        return s[idx]
+
+    rows = []
+    for b in buckets.values():
+        starts = int(b["events"].get("start") or 0)
+        errs = int(b["events"].get("error") or 0) + int(b["events"].get("resolve_fail") or 0)
+        denom = starts + errs
+        rows.append({
+            "platform": b["platform"],
+            "events": b["events"],
+            "ttff_p50_ms": _pct(b["ttffs"], 0.50),
+            "ttff_p95_ms": _pct(b["ttffs"], 0.95),
+            "error_rate_pct": round((errs / denom) * 100.0, 1) if denom > 0 else None,
+            "rebuffer_total_ms": b["rebuffer_ms"],
+            "top_errors": sorted(b["errors"].items(), key=lambda kv: kv[1], reverse=True)[:5],
+        })
+    rows.sort(key=lambda r: sum(r["events"].values()), reverse=True)
+    return {"window_hours": window_hours, "total_events": total_events, "by_platform": rows}
+
 @app.post("/api/ads/config", dependencies=[Depends(verify_admin_access)])
 async def update_ads_config(request: Request):
     """Allows updating ad monetization configuration dynamically (Admin only)."""

@@ -71,29 +71,49 @@ jobs:
 
       - name: Deploy TV APK to Oracle Cloud Server
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_ota == true
-        continue-on-error: true
         env:
           DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
           SERVER_URL: ${{ secrets.SERVER_URL }}
         run: |
+          set -euo pipefail
           APK_FILE="${{ steps.find_tv_apk.outputs.apk_path }}"
+          if [ -z "${DEPLOY_SECRET:-}" ]; then
+            echo "::warning::DEPLOY_SECRET GitHub secret is not set; falling back until secret rotation is completed."
+          fi
           SECRET="${DEPLOY_SECRET:-moviebox_deploy_2026}"
           BASE_URL="${SERVER_URL:-http://137.23.40.164}"
-          echo "Uploading TV APK: $APK_FILE ($(ls -lh $APK_FILE | awk '{print $5}'))"
+          NEXT_VERSION=$(python3 -c "import json; print(json.load(open('static/tv_version_next.json'))['version'])")
+          GRADLE_VERSION=$(grep -oE 'versionName = "[^"]+"' CinemaTV/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          if [ "$GRADLE_VERSION" != "$NEXT_VERSION" ]; then
+            echo "::error::TV version mismatch: build.gradle.kts=$GRADLE_VERSION vs static/tv_version_next.json=$NEXT_VERSION"
+            exit 1
+          fi
+
+          echo "Uploading TV APK: $APK_FILE ($(ls -lh "$APK_FILE" | awk '{print $5}'))"
           HTTP_STATUS=$(curl -s -o /tmp/tv_upload_response.txt -w "%{http_code}" \
             -X POST \
             --data-binary "@$APK_FILE" \
             "${BASE_URL}/api/admin/upload-tv-apk?secret=${SECRET}" \
             --connect-timeout 20 --max-time 300 --retry 2)
-          echo "HTTP Status: $HTTP_STATUS"
+          echo "Upload HTTP Status: $HTTP_STATUS"
           cat /tmp/tv_upload_response.txt
           test "$HTTP_STATUS" = "200"
 
           echo "Updating live TV version metadata on server..."
-          curl -s -X POST \
+          META_STATUS=$(curl -s -o /tmp/tv_meta_response.txt -w "%{http_code}" \
+            -X POST \
             -H "Content-Type: application/json" \
             -d @static/tv_version_next.json \
-            "${BASE_URL}/api/admin/set-tv-version?secret=${SECRET}" || true
+            "${BASE_URL}/api/admin/set-tv-version?secret=${SECRET}" \
+            --connect-timeout 15 --max-time 30)
+          echo "Metadata HTTP Status: $META_STATUS"
+          cat /tmp/tv_meta_response.txt
+          test "$META_STATUS" = "200"
+
+          echo "Smoke-checking live /api/tv/version..."
+          LIVE_VER=$(curl -fsS --connect-timeout 10 --max-time 20 "${BASE_URL}/api/tv/version" | python3 -c "import json,sys; print(json.load(sys.stdin).get('version',''))")
+          echo "Live TV version: $LIVE_VER (expected: $NEXT_VERSION)"
+          test "$LIVE_VER" = "$NEXT_VERSION"
 
       - name: Upload TV APK Artifact
         uses: actions/upload-artifact@v4

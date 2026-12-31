@@ -11,7 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CONFIG } from '../config';
-import { api, MovieCard as MovieCardData, Feed, resolvePoster } from '../services/api';
+import { api, MovieCard as MovieCardData, Feed, CollectionItem, resolvePoster } from '../services/api';
 import { WatchProgressService, WatchProgressItem } from '../services/watchProgress';
 import { AdBannerPlaceholder } from '../components/ads/AdBannerPlaceholder';
 import { SponsoredCard } from '../components/ads/SponsoredCard';
@@ -21,7 +21,7 @@ import { SafeAdBanner } from '../components/SafeAdBanner';
 const { width } = Dimensions.get('window');
 const HERO_H = 430;
 
-const CATEGORIES = ['All', 'Movies', 'TV Series', 'Anime', 'Trending'] as const;
+const CATEGORIES = ['All', 'Movies', 'TV Series', 'Franchises', 'Anime', 'Trending'] as const;
 type Category = typeof CATEGORIES[number];
 
 const CACHE_KEY = 'cinescope_feed_cache_v1';
@@ -222,6 +222,8 @@ export default function HomeScreen() {
   const [continueWatching, setContinueWatching] = useState<WatchProgressItem[]>([]);
   const [regionPref, setRegionPref] = useState<string>('auto');
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [franchises, setFranchises] = useState<CollectionItem[]>([]);
+  const [seasonalCol, setSeasonalCol] = useState<CollectionItem | null>(null);
 
   // Reload continue watching every time screen is focused — deduplicate & backfill posters
   useFocusEffect(
@@ -324,6 +326,13 @@ export default function HomeScreen() {
       }
       loadFeed(true, pref);
     });
+    api.collections()
+      .then((res) => {
+        if (!mounted || !res) return;
+        setSeasonalCol(res.seasonal || null);
+        setFranchises(Array.isArray(res.franchises) ? res.franchises : []);
+      })
+      .catch(() => { });
     return () => { mounted = false; };
   }, []);
 
@@ -439,8 +448,27 @@ export default function HomeScreen() {
     });
   };
 
+  const handleRemoveContinueWatching = useCallback((subjectId: string) => {
+    setContinueWatching((prev) => prev.filter((it) => String(it.subject_id) !== String(subjectId)));
+    WatchProgressService.remove(subjectId).catch(() => { });
+  }, []);
+
   const allSections = useMemo(() => {
+    const seasonalRow = seasonalCol?.items?.length
+      ? [{ id: 'seasonal', title: `${seasonalCol.icon || '✨'} ${seasonalCol.title}`, icon: 'sparkles-outline', category: 'Trending', data: seasonalCol.items }]
+      : [];
+    const franchiseRows = franchises
+      .filter((f) => Array.isArray(f.preview) && f.preview.length > 0)
+      .slice(0, 8)
+      .map((f) => ({
+        id: `fr_${f.slug}`,
+        title: `${f.icon || '🎬'} ${f.title}`,
+        icon: 'albums-outline',
+        category: 'Franchises',
+        data: f.preview || [],
+      }));
     const raw = [
+      ...seasonalRow,
       { id: 'trending', title: 'Trending Now', icon: 'trending-up-outline', category: 'Trending', data: localizeCardList(feed?.trending || [], preferEnglish) },
       { id: 'top_rated', title: '⭐ Highest Rated', icon: 'star-outline', category: 'Trending', data: localizeCardList((feed as any)?.top_rated || [], preferEnglish) },
       { id: 'new_releases', title: '🆕 Brand New Releases', icon: 'sparkles-outline', category: 'Trending', data: localizeCardList((feed as any)?.new_releases || [], preferEnglish) },
@@ -462,22 +490,26 @@ export default function HomeScreen() {
       { id: 'bollywood', title: 'Bollywood Hits', icon: 'star-outline', category: 'Movies', data: feed?.bollywood || [] },
       { id: 'south_indian', title: 'South Indian Cinema', icon: 'flash-outline', category: 'Movies', data: feed?.south_indian || [] },
       { id: 'asian_drama', title: 'Asian & K-Drama', icon: 'heart-outline', category: 'TV Series', data: feed?.asian_drama || [] },
+      ...franchiseRows,
     ];
     // Reorder shelves so active region's preferred categories surface first
     return [...raw].sort((a, b) => {
+      if (a.id === 'seasonal') return -1;
+      if (b.id === 'seasonal') return 1;
       const ia = heroCats.indexOf(a.id);
       const ib = heroCats.indexOf(b.id);
       const pa = ia === -1 ? 99 : ia;
       const pb = ib === -1 ? 99 : ib;
       return pa - pb;
     });
-  }, [feed, preferEnglish, heroCats]);
+  }, [feed, preferEnglish, heroCats, franchises, seasonalCol]);
 
   const filteredSections = useMemo(() => {
     return allSections.filter(s => {
       if (!s.data || s.data.length === 0) return false;
-      if (selectedCategory === 'All') return !['anime_series', 'anime_movies', 'anime_classic', 'cartoons'].includes(s.id);
-      if (selectedCategory === 'Trending') return ['trending', 'top_rated', 'new_releases'].includes(s.id);
+      if (selectedCategory === 'All') return !['anime_series', 'anime_movies', 'anime_classic', 'cartoons'].includes(s.id) && !s.id.startsWith('fr_');
+      if (selectedCategory === 'Franchises') return s.id.startsWith('fr_') || s.id === 'seasonal';
+      if (selectedCategory === 'Trending') return ['seasonal', 'trending', 'top_rated', 'new_releases'].includes(s.id);
       if (selectedCategory === 'Movies') return ['cinema', 'hollywood', 'action', 'scifi', 'comedy', 'horror', 'bollywood', 'south_indian'].includes(s.id);
       if (selectedCategory === 'TV Series') return ['series', 'pakistani_dramas', 'indian_dramas', 'kdrama', 'asian_drama'].includes(s.id);
       if (selectedCategory === 'Anime') return ['anime_series', 'anime_movies', 'anime_classic', 'cartoons'].includes(s.id);
@@ -731,6 +763,17 @@ export default function HomeScreen() {
                           <Text style={styles.cwEpBadgeText}>{epLabel}</Text>
                         </View>
                       ) : null}
+                      <TouchableOpacity
+                        style={styles.cwRemoveBtn}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleRemoveContinueWatching(item.subject_id);
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel="Remove from Continue Watching"
+                      >
+                        <Ionicons name="close" size={13} color="#FFFFFF" />
+                      </TouchableOpacity>
                       {/* Watch Progress bar */}
                       <View style={styles.cwProgressTrack}>
                         <View style={[styles.cwProgressFill, { width: `${pct}%` }]} />
@@ -1274,5 +1317,19 @@ const styles = StyleSheet.create({
     color: '#080A0F',
     fontSize: 12,
     fontWeight: '800',
+  },
+  cwRemoveBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
   },
 });

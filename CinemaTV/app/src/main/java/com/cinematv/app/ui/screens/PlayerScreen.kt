@@ -121,6 +121,7 @@ import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.cinematv.app.data.local.UserPreferencesStore
 import com.cinematv.app.data.remote.CinemaApiService
 import com.cinematv.app.data.remote.TvAdManager
 import com.cinematv.app.data.remote.VastAdClient
@@ -163,9 +164,19 @@ fun PlayerScreen(
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSubStyleMenu by remember { mutableStateOf(false) }
+    val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     var subColorIndex by remember { mutableIntStateOf(0) } // 0=White,1=Yellow,2=Cyan,3=Green
     var subBgIndex by remember { mutableIntStateOf(0) } // 0=Transparent,1=Semi-Black,2=Solid Black
     var subSizeIndex by remember { mutableIntStateOf(1) } // 0=Small,1=Medium,2=Large
+    var subOffsetMs by remember { mutableIntStateOf(0) } // -5000..+5000 ms (0.5s steps)
+    LaunchedEffect(prefsStore) {
+        prefsStore.subtitlePrefsFlow.collect { sp ->
+            subColorIndex = sp.colorIndex
+            subBgIndex = sp.bgIndex
+            subSizeIndex = sp.sizeIndex
+            subOffsetMs = sp.offsetMs
+        }
+    }
     var showPauseAd by remember { mutableStateOf(false) }
     var wasPauseAdVisible by remember { mutableStateOf(false) }
     val pauseResumeFocus = remember { FocusRequester() }
@@ -1631,11 +1642,11 @@ fun PlayerScreen(
         }
 
         // Synchronized external WebVTT/SRT subtitle overlay (fallback to embedded cues when external empty)
-        val activeCueLines = remember(activeSub?.url, state.subtitleCues, currentPositionMs, embeddedSubtitleText) {
+        val activeCueLines = remember(activeSub?.url, state.subtitleCues, currentPositionMs, subOffsetMs, embeddedSubtitleText) {
             if (activeSub == null) {
                 ""
             } else if (state.subtitleCues.isNotEmpty()) {
-                val pos = currentPositionMs
+                val pos = (currentPositionMs - subOffsetMs.toLong()).coerceAtLeast(0L)
                 val cues = state.subtitleCues
                 var lo = 0
                 var hi = cues.lastIndex
@@ -1731,19 +1742,31 @@ fun PlayerScreen(
             val colorNames = listOf("White", "Yellow", "Cyan", "Green")
             val bgNames = listOf("Transparent", "Semi-Black", "Solid Black")
             val sizeNames = listOf("Small", "Medium", "Large")
+            val offsetLabel = if (subOffsetMs == 0) "0.0s" else "${if (subOffsetMs > 0) "+" else ""}${subOffsetMs / 1000.0}s"
             PickerOverlay(
-                title = "Subtitle Style",
+                title = "Subtitle Style & Sync",
                 items = listOf(
                     "Color: ${colorNames[subColorIndex]}" to false,
                     "Background: ${bgNames[subBgIndex]}" to false,
                     "Size: ${sizeNames[subSizeIndex]}" to false,
+                    "Delay +0.5s ($offsetLabel)" to false,
+                    "Delay −0.5s ($offsetLabel)" to false,
+                    "Reset Delay (0.0s)" to false,
                 ),
                 onSelect = { index ->
                     when (index) {
                         0 -> subColorIndex = (subColorIndex + 1) % colorNames.size
                         1 -> subBgIndex = (subBgIndex + 1) % bgNames.size
                         2 -> subSizeIndex = (subSizeIndex + 1) % sizeNames.size
+                        3 -> subOffsetMs = (subOffsetMs + 500).coerceAtMost(5000)
+                        4 -> subOffsetMs = (subOffsetMs - 500).coerceAtLeast(-5000)
+                        5 -> subOffsetMs = 0
                     }
+                    val c = subColorIndex
+                    val b = subBgIndex
+                    val s = subSizeIndex
+                    val o = subOffsetMs
+                    playerUiScope.launch { prefsStore.saveSubtitlePrefs(c, b, s, o) }
                 },
                 onDismiss = { showSubStyleMenu = false },
                 modifier = Modifier.align(Alignment.CenterEnd),

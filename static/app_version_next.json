@@ -1,9 +1,9 @@
 {
-  "version": "1.7.4",
-  "version_code": 71,
+  "version": "1.7.5",
+  "version_code": 72,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.4/MovieVerse.apk",
-  "changelog": "MovieVerse v1.7.4 — Fixed VAST Overlay, Status Bar Spacing & Region Posters:\n• 🎬 VAST Pre-Roll & Exit Video Fixes — Pre-fetches ad on open, hides underlying video surface during ad playback, waits for decoded video frames before ticking, and respects safe-area insets\n• 📱 Player Layout Fix — Added proper Android status bar top padding so player controls never overlap the clock/battery icons\n• 🌍 Region-Aware Rotating Posters — Includes v1.7.3 Auto / EN / PK / IN / KR / ME hero switcher and 6-hour rotating spotlight",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.5/MovieVerse.apk",
+  "changelog": "MovieVerse v1.7.5 — Franchises, Seasonal Picks & Continue Watching Controls:\n• 🎬 Franchises Tab & Seasonal Picks — Browse curated movie marathons and holiday collections directly inside the app\n• ✖️ Continue Watching Controls — Remove individual titles from Continue Watching with one tap\n• 🌍 Region-Aware Posters & Fixed VAST Overlay — Includes all v1.7.4 pre-roll timing, status-bar spacing & rotating hero fixes",
   "force_update": true
 }

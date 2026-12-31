@@ -79,7 +79,7 @@
         rel="stylesheet">
     <!-- Plyr Modern Cinema Player CSS -->
     <link rel="stylesheet" href="https://cdn.plyr.io/3.7.8/plyr.css" />
-    <link rel="stylesheet" href="/static/style.css?v=7.6.6">
+    <link rel="stylesheet" href="/static/style.css?v=7.6.7">
 </head>
 
 <body>
@@ -1644,6 +1644,14 @@
                                                     style="display:none;" onchange="handleLocalSubtitleUpload(event)">
                                             </label>
                                         </div>
+                                        <div class="settings-sub-offset-row" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-bottom:1px solid rgba(255,255,255,0.08);font-size:11px;color:#cbd5e1;">
+                                            <span>Timing Offset</span>
+                                            <div style="display:flex;align-items:center;gap:6px;">
+                                                <button type="button" class="btn-sub-tool" style="padding:2px 8px;" onclick="adjustSubtitleOffset(-0.5, event)">−0.5s</button>
+                                                <span id="subOffsetValue" style="min-width:38px;text-align:center;font-weight:700;color:#fff;">0.0s</span>
+                                                <button type="button" class="btn-sub-tool" style="padding:2px 8px;" onclick="adjustSubtitleOffset(0.5, event)">+0.5s</button>
+                                            </div>
+                                        </div>
                                         <div class="settings-options-list" id="settingsSubsOptions"></div>
                                     </div>
 
@@ -2243,7 +2251,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.4.7"></script>
+    <script defer src="/static/app.js?v=8.4.8"></script>
     <!-- Monetag Service Worker Registration: upload your real sw.js and uncomment when ready -->
 </body>
 

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.4",
-  "version_code": 31,
+  "version": "1.5.5",
+  "version_code": 32,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "CinemaTV v1.5.4 — Real-Chromium VAST Resolver & Transparent Subtitles:\n• 🎬 Improved Video Ad Fill — Adds an offscreen Chromium WebView XML fetcher (zero external ad JS) with fallback diagnostics\n• 💬 Transparent Auto-Adjusting Subtitles — Removed grey box behind captions and lifts subtitles automatically when player controls appear\n• ⚡ Speed & Reliability — Includes all v1.5.1–v1.5.3 parallel CDN racing, friendly No Connection UI & scrollable audio picker",
+  "changelog": "CinemaTV v1.5.5 — Subtitle Sync & Style Memory + VAST Fix:\n• 💬 Subtitle Style Memory & Sync Offset — Persists Color, Background, Size & ±0.5s Delay across app restarts\n• 🎬 Real-Chromium VAST Resolver — Includes v1.5.4 offscreen WebView XML fetcher with working pre-roll & exit ads\n• ⚡ Speed & Reliability — Includes parallel CDN racing, transparent auto-adjusting subtitles & friendly No Connection UI",
   "force_update": true
 }
