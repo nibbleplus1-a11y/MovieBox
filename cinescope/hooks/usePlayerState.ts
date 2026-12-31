@@ -3,7 +3,7 @@ import { Animated, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { api, BASE, resolveSportStreams, StreamData, StreamSource } from '../services/api';
+import { api, BASE, resolveSportStreams, setStreamProxyBase, StreamData, StreamSource } from '../services/api';
 import { WatchProgressService } from '../services/watchProgress';
 
 export type BottomSheetType = 'none' | 'audio' | 'quality' | 'speed' | 'episodes' | 'servers' | 'subtitles';
@@ -469,6 +469,9 @@ export function usePlayerState() {
         };
         backendPromise.then((data) => {
           backendData = data;
+          if (data?.proxy_base_url !== undefined) {
+            setStreamProxyBase(data.proxy_base_url);
+          }
           if (deviceWon) {
             if (loadTokenRef.current === token && data) {
               setStreamData((prev) => {

@@ -469,7 +469,12 @@ class CinemaRepository(
             val resp = withTimeoutOrNull(45_000L) {
                 runCatching { api.getStreams(subjectId, season, episode, validDetailPath) }.getOrNull()
             }
-            if (resp != null) stRespRef.set(resp)
+            if (resp != null) {
+                stRespRef.set(resp)
+                if (resp.proxyBaseUrl != null) {
+                    CinemaApiService.updateStreamProxyBase(resp.proxyBaseUrl)
+                }
+            }
             val mapped = mapStreams(resp)
             val doneNow = finishedCount.incrementAndGet()
             if (mapped.isNotEmpty() || doneNow >= 2) {

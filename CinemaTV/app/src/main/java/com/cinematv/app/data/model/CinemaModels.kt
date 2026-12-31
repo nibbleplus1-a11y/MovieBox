@@ -201,7 +201,8 @@ data class StreamResponseDto(
     val streams: List<StreamSourceDto> = emptyList(),
     val dubs: List<DubDto> = emptyList(),
     @SerializedName("resolved_subject_id") val resolvedSubjectId: String? = null,
-    @SerializedName("resolved_language") val resolvedLanguage: String? = null
+    @SerializedName("resolved_language") val resolvedLanguage: String? = null,
+    @SerializedName("proxy_base_url") val proxyBaseUrl: String? = null
 )
 
 data class CaptionDto(

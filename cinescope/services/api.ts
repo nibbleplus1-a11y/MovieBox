@@ -116,7 +116,18 @@ export interface StreamData {
   fallback_servers?: FallbackServer[];
   dubs?: { subject_id: string; lang_name: string }[];
   detail_path?: string;
+  proxy_base_url?: string;
 }
+
+let streamProxyBase = '';
+export const setStreamProxyBase = (base?: string) => {
+  const clean = (base || '').trim().replace(/\/+$/, '');
+  if (clean && /^https?:\/\//i.test(clean)) {
+    streamProxyBase = clean;
+  } else if (base !== undefined) {
+    streamProxyBase = '';
+  }
+};
 
 export interface SearchResult {
   subject_id: string;
@@ -208,7 +219,8 @@ export const api = {
       return streamUrl;
     }
     const ref = (!referer || referer.includes('aoneroom.com')) ? 'https://sflix.film/' : referer;
-    return `${BASE}/api/proxy/stream?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(ref)}`;
+    const proxyBase = streamProxyBase || BASE;
+    return `${proxyBase}/api/proxy/stream?url=${encodeURIComponent(streamUrl)}&referer=${encodeURIComponent(ref)}`;
   },
 
   proxyCaptionUrl: (captionUrl: string) => {

@@ -153,9 +153,18 @@ interface CinemaApiService {
             }
         }
 
+        @Volatile
+        var streamProxyBaseUrl: String = ""
+
+        fun updateStreamProxyBase(raw: String?) {
+            val clean = raw?.trim()?.trimEnd('/').orEmpty()
+            streamProxyBaseUrl = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else ""
+        }
+
         fun buildProxyStreamUrl(streamUrl: String, referer: String = "https://sflix.film/"): String {
             val safeRef = if (referer.contains("aoneroom.com") || referer.contains("movie-box.co")) "https://sflix.film/" else referer
-            return "${BASE_URL}api/proxy/stream?url=${URLEncoder.encode(streamUrl, "UTF-8")}&referer=${URLEncoder.encode(safeRef, "UTF-8")}"
+            val base = streamProxyBaseUrl.ifBlank { BASE_URL.trimEnd('/') }
+            return "$base/api/proxy/stream?url=${URLEncoder.encode(streamUrl, "UTF-8")}&referer=${URLEncoder.encode(safeRef, "UTF-8")}"
         }
     }
 }
