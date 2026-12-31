@@ -2157,8 +2157,46 @@ class MovieBoxEngine:
         raw = str(d.get("lanName") or d.get("language") or d.get("lanCode") or d.get("langCode") or "").strip()
         if not raw:
             return "", ""
-        code = str(d.get("lanCode") or d.get("langCode") or d.get("language") or raw).strip().lower()
-        return raw, code
+        raw_clean = re.sub(r"\s+", " ", raw).strip(" -–—[]()")
+        raw_no_dub = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", raw_clean, flags=re.IGNORECASE)
+        raw_no_dub = re.sub(r"\s+", " ", raw_no_dub).strip(" -–—[]()")
+        code_src = str(d.get("lanCode") or d.get("langCode") or raw_no_dub or raw_clean).strip().lower()
+        code_src = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", code_src, flags=re.IGNORECASE)
+        code_src = re.sub(r"\s+", " ", code_src).strip(" -–—[]()")
+        _CANON_CODE = {
+            "hindi": "hi", "hin": "hi", "hi": "hi",
+            "english": "en", "eng": "en", "en": "en",
+            "urdu": "ur", "urd": "ur", "ur": "ur",
+            "tamil": "ta", "tam": "ta", "ta": "ta",
+            "telugu": "te", "tel": "te", "te": "te",
+            "malayalam": "ml", "mal": "ml", "ml": "ml",
+            "kannada": "kn", "kan": "kn", "kn": "kn",
+            "bengali": "bn", "ben": "bn", "bn": "bn",
+            "marathi": "mr", "mar": "mr", "mr": "mr",
+            "punjabi": "pa", "pun": "pa", "pan": "pa", "pa": "pa",
+            "gujarati": "gu", "guj": "gu", "gu": "gu",
+            "korean": "ko", "kor": "ko", "ko": "ko",
+            "japanese": "ja", "jpn": "ja", "ja": "ja",
+            "chinese": "zh", "chi": "zh", "zho": "zh", "zh": "zh",
+            "spanish": "es", "espanol": "es", "español": "es", "spa": "es", "es": "es",
+            "spanish (latin)": "esla", "spanishlatam": "esla", "spanish latam": "esla", "latino": "esla", "esla": "esla",
+            "french": "fr", "fre": "fr", "fra": "fr", "fr": "fr",
+            "german": "de", "ger": "de", "deu": "de", "de": "de",
+            "arabic": "ar", "ara": "ar", "ar": "ar",
+            "russian": "ru", "rus": "ru", "ru": "ru",
+            "italian": "it", "ita": "it", "it": "it",
+            "portuguese": "pt", "portugues": "pt", "português": "pt", "por": "pt", "pt": "pt",
+            "portuguese (brazil)": "ptbr", "ptbr": "ptbr",
+            "indonesian": "id", "ind": "id", "id": "id",
+            "turkish": "tr", "tur": "tr", "tr": "tr",
+            "thai": "th", "tha": "th", "th": "th",
+            "vietnamese": "vi", "vie": "vi", "vi": "vi",
+            "persian": "fa", "per": "fa", "fas": "fa", "fa": "fa",
+            "filipino": "fil", "tgl": "fil", "fil": "fil",
+        }
+        code = _CANON_CODE.get(code_src) or _CANON_CODE.get(raw_no_dub.lower()) or code_src
+        disp = raw_no_dub or raw_clean
+        return disp, code
 
     def discover_all_audio_versions(self, subject_id: str, data: Optional[Dict[str, Any]] = None, detail_path: Optional[str] = None, verify_streams: bool = True) -> List[Dict[str, Any]]:
         """
@@ -2576,8 +2614,32 @@ class MovieBoxEngine:
                     published_dubs[k] = v
 
         # Build clean final list: Original Audio first, then verified other dubs
-        orig_entries = [d for d in published_dubs.values() if _parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio"]
-        other_entries = [d for d in published_dubs.values() if not (_parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio")]
+        # Deduplicate exact same (canonical language, is_original) pairs keeping verified / valid detail_path / main_id
+        def _dub_rank(d: Dict[str, Any]) -> tuple:
+            return (
+                1 if d.get("verification_status") == "verified" else 0,
+                1 if _is_valid_mb_slug(d.get("detail_path")) else 0,
+                1 if str(d.get("subject_id")) == main_id else 0,
+            )
+
+        dedup_by_lang: Dict[Tuple[str, bool], Dict[str, Any]] = {}
+        for d in published_dubs.values():
+            is_orig = _parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio"
+            raw_l = str(d.get("language") or "").strip().lower()
+            norm_lbl, norm_code = self._normalize_dub_lang({"language": raw_l, "lanName": d.get("lang_name")})
+            eff_code = norm_code or raw_l or ("orig" if is_orig else str(d.get("subject_id")))
+            d_copy = dict(d)
+            if not is_orig and eff_code:
+                d_copy["language"] = eff_code
+            elif is_orig and norm_code and norm_code not in ("original audio", "unknown"):
+                d_copy["language"] = norm_code
+            key = (eff_code, is_orig)
+            prev = dedup_by_lang.get(key)
+            if prev is None or _dub_rank(d_copy) > _dub_rank(prev):
+                dedup_by_lang[key] = d_copy
+
+        orig_entries = [d for d in dedup_by_lang.values() if _parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio"]
+        other_entries = [d for d in dedup_by_lang.values() if not (_parse_bool_flag(d.get("original")) is True or d.get("lang_name") == "Original Audio")]
         other_entries.sort(key=lambda x: str(x.get("lang_name", "")))
 
         final_dubs = orig_entries[:1] + other_entries
@@ -3851,6 +3913,17 @@ async def dashboard():
     return HTMLResponse("<h1>MovieBox 1080p Engine Active</h1><p>Visit <a href='/docs'>/docs</a> for Swagger documentation.</p>")
 
 _STREAM_PROXY_CLIENT: Optional[httpx.AsyncClient] = None
+
+_STREAM_PROXY_BASE = os.getenv("STREAM_PROXY_BASE", "").strip().rstrip("/")
+
+@app.get("/api/config/playback")
+def get_playback_config():
+    return {
+        "proxy_base_url": _STREAM_PROXY_BASE,
+        "split_proxy_enabled": bool(_STREAM_PROXY_BASE),
+        "default_referer": "https://sflix.film/",
+        "recommended_proxy_max_mb": 1200,
+    }
 
 def get_stream_proxy_client() -> httpx.AsyncClient:
     global _STREAM_PROXY_CLIENT
@@ -6885,7 +6958,7 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
         if not streams:
             response.headers["Cache-Control"] = "no-store"
 
-        # Deduplicate dubs ONLY by subject_id so all distinct audio versions (Original + Dubs) appear
+    # Deduplicate dubs by subject_id AND canonical (language, original) while keeping the best playable entry
         if dubs:
             _LANG_NAMES = {
                 "hi": "Hindi", "ur": "Urdu", "en": "English", "ta": "Tamil",
@@ -6893,29 +6966,48 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 "ko": "Korean", "ja": "Japanese", "zh": "Chinese", "es": "Spanish",
                 "fr": "French", "de": "German", "ar": "Arabic", "ru": "Russian",
                 "pt": "Portuguese", "ptbr": "Portuguese (Brazil)", "id": "Indonesian",
+                "tr": "Turkish", "th": "Thai", "vi": "Vietnamese", "fa": "Persian",
+                "fil": "Filipino", "it": "Italian", "mr": "Marathi", "gu": "Gujarati",
+                "kn": "Kannada", "esla": "Spanish (Latin)",
             }
             _NAME_TO_CODE = {v.lower(): k for k, v in _LANG_NAMES.items()}
-            clean_dubs = []
+            clean_by_key: Dict[Tuple[str, bool], Dict[str, Any]] = {}
             seen_dub_sids = set()
             for d in dubs:
                 d_sid = str(d.get("subject_id") or "")
                 if not d_sid or d_sid in seen_dub_sids:
                     continue
-                d_code = str(d.get("language") or "").lower().strip()
-                d_code_clean = d_code.replace(" dub", "").strip()
-                if d_code_clean in _NAME_TO_CODE:
-                    d_code = _NAME_TO_CODE[d_code_clean]
-                d_name = str(d.get("lang_name") or d.get("language") or "Audio").strip()
-                if d.get("original") and d_code in _LANG_NAMES and d_name.lower() in ("original", "original audio"):
+                is_orig = bool(d.get("original"))
+                raw_code = str(d.get("language") or "").lower().strip()
+                raw_code = re.sub(r"\b(dubbed|dub|audio|version|track)\b", "", raw_code).strip(" -–—[]()")
+                d_code = _NAME_TO_CODE.get(raw_code, raw_code)
+                d_name = re.sub(r"\s+", " ", str(d.get("lang_name") or d.get("language") or "Audio")).strip()
+                if is_orig and d_code in _LANG_NAMES and d_name.lower() in ("original", "original audio"):
                     d_name = f"{_LANG_NAMES[d_code]} (Original)"
+                elif not is_orig and d_code in _LANG_NAMES and d_name.lower() in (raw_code, d_code, f"{_LANG_NAMES[d_code].lower()} dub"):
+                    d_name = f"{_LANG_NAMES[d_code]} Dub"
                 seen_dub_sids.add(d_sid)
                 d_copy = dict(d)
                 d_copy["lang_name"] = d_name
                 d_copy["language"] = d_code or d_name
                 if streams and d_sid in (str(subject_id), str(resolved_subject_id or "")):
                     d_copy["verification_status"] = "verified"
-                clean_dubs.append(d_copy)
-            dubs = clean_dubs
+                # Keep distinct non-standard entries by subject_id if language is unknown
+                lang_key = (d_code if d_code and d_code != "unknown" else d_sid, is_orig)
+                prev = clean_by_key.get(lang_key)
+                cur_rank = (
+                    1 if d_copy.get("verification_status") == "verified" else 0,
+                    1 if d_sid in (str(subject_id), str(resolved_subject_id or "")) else 0,
+                    1 if _is_valid_mb_slug(d_copy.get("detail_path")) else 0,
+                )
+                prev_rank = (
+                    1 if prev and prev.get("verification_status") == "verified" else 0,
+                    1 if prev and str(prev.get("subject_id")) in (str(subject_id), str(resolved_subject_id or "")) else 0,
+                    1 if prev and _is_valid_mb_slug(prev.get("detail_path")) else 0,
+                )
+                if prev is None or cur_rank > prev_rank:
+                    clean_by_key[lang_key] = d_copy
+            dubs = list(clean_by_key.values())
 
         return {
             "subject_id": subject_id,
@@ -6930,14 +7022,15 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
             "count": len(streams),
             "streams": streams,
             "dubs": dubs,
-            "title": title,
+            "title": str(title).strip() if title else title,
             "cover": cover,
             "coming_soon": is_coming_soon,
             "trailer_url": trailer_url,
             "imdb_id": imdb_id,
             "fallback_servers": fallback_servers,
             "token": token_str,
-            "detail_path": resolved_detail_path or ""
+            "detail_path": resolved_detail_path or "",
+            "proxy_base_url": _STREAM_PROXY_BASE
         }
     except HTTPException:
         raise

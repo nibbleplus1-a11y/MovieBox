@@ -293,6 +293,21 @@ fun DetailScreen(
                             Text(playLabel, fontWeight = FontWeight.Bold)
                         }
 
+                        if (resume != null && (resume.resumePositionMs > 15_000L || detail.isSeries)) {
+                            Button(
+                                onClick = { onPlay(detail, playSeason, playEpisode, 0L) },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = CinemaColors.GlassSurface,
+                                    contentColor = CinemaColors.TextPrimary,
+                                    focusedContainerColor = CinemaColors.ElevatedCard,
+                                    focusedContentColor = CinemaColors.ElectricCyan,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                            ) {
+                                Text("Start Over")
+                            }
+                        }
+
                         Button(
                             onClick = { viewModel.toggleWatchlist() },
                             colors = ButtonDefaults.colors(

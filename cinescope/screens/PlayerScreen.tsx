@@ -101,6 +101,20 @@ export default function PlayerScreen() {
     subtitlesList,
     activeSubtitle,
     isSearchingOnlineSubs,
+    subOffsetSec,
+    adjustSubOffset,
+    subSdhFilter,
+    toggleSubSdhFilter,
+    autoplayNext,
+    toggleAutoplayNext,
+    showNextCountdown,
+    nextCountdownSec,
+    cancelNextCountdown,
+    playNextNow,
+    skipIntroDismissed,
+    skipIntro,
+    restartFromStart,
+    jumpToTime,
     inStreamAudioTracks,
     activeAudioTrackIndex,
     isAudioDescriptionEnabled,
@@ -573,9 +587,36 @@ export default function PlayerScreen() {
             onResetTimer={resetControlsTimer}
             onTrackLayout={(w) => setTrackWidth(w)}
             onDownload={handleDownloadCurrent}
+            onRestartFromStart={restartFromStart}
             scaleMode={scaleMode}
             onCycleScaleMode={cycleScaleMode}
           />
+        )}
+
+        {/* SKIP INTRO PILL (TV Series intro window) */}
+        {!vastPrerollAd && !useIframe && !loading && !error && isSeriesType && !skipIntroDismissed && currentTime >= 5 && currentTime <= 180 && (duration <= 0 || duration > 240) && (
+          <TouchableOpacity
+            style={styles.skipIntroPill}
+            onPress={skipIntro}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.skipIntroText}>Skip Intro ›</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* AUTO-PLAY NEXT EPISODE COUNTDOWN */}
+        {showNextCountdown && !vastPrerollAd && (
+          <View style={styles.nextEpOverlay}>
+            <Text style={styles.nextEpText}>Next Episode in {nextCountdownSec}s</Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <TouchableOpacity style={styles.nextEpPlayBtn} onPress={playNextNow}>
+                <Text style={styles.nextEpBtnText}>Play Now</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.nextEpCancelBtn} onPress={cancelNextCountdown}>
+                <Text style={styles.nextEpBtnText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         )}
 
         {/* YOUTUBE-STYLE IN-PLAYER VAST 3.0 VIDEO PRE-ROLL */}
@@ -638,6 +679,10 @@ export default function PlayerScreen() {
         subtitlesList={subtitlesList}
         activeSubtitle={activeSubtitle}
         isSearchingOnlineSubs={isSearchingOnlineSubs}
+        subOffsetSec={subOffsetSec}
+        subSdhFilter={subSdhFilter}
+        autoplayNext={autoplayNext}
+        duration={duration}
         inStreamAudioTracks={inStreamAudioTracks}
         activeAudioTrackIndex={activeAudioTrackIndex}
         isAudioDescriptionEnabled={isAudioDescriptionEnabled}
@@ -652,6 +697,11 @@ export default function PlayerScreen() {
         onSetSheetSeason={setSheetSeason}
         onSelectSubtitle={selectSubtitle}
         onSearchOnlineSubs={searchOnlineSubs}
+        onAdjustSubOffset={adjustSubOffset}
+        onToggleSubSdhFilter={toggleSubSdhFilter}
+        onToggleAutoplayNext={toggleAutoplayNext}
+        onRestartFromStart={restartFromStart}
+        onJumpToTime={jumpToTime}
       />
 
       {/* PRE-ROLL AD MODAL (Before Movie Starts) */}
@@ -809,4 +859,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
   },
+  skipIntroPill: {
+    position: 'absolute',
+    right: 14,
+    bottom: 58,
+    backgroundColor: 'rgba(15,23,42,0.88)',
+    borderColor: 'rgba(255,255,255,0.35)',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    zIndex: 30,
+  },
+  skipIntroText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  nextEpOverlay: {
+    position: 'absolute',
+    right: 16,
+    bottom: 62,
+    backgroundColor: 'rgba(15,23,42,0.94)',
+    borderColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    zIndex: 35,
+  },
+  nextEpText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  nextEpPlayBtn: { backgroundColor: '#e50914', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  nextEpCancelBtn: { backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  nextEpBtnText: { color: '#fff', fontSize: 12, fontWeight: '700' },
 });

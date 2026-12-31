@@ -1,6 +1,7 @@
 package com.cinematv.app.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -20,12 +21,14 @@ class UserPreferencesStore(private val context: Context) {
     private val subBgKey = intPreferencesKey("sub_bg_idx")
     private val subSizeKey = intPreferencesKey("sub_size_idx")
     private val subOffsetMsKey = intPreferencesKey("sub_offset_ms")
+    private val subSdhFilterKey = booleanPreferencesKey("sub_sdh_filter")
 
     data class SubtitlePrefs(
         val colorIndex: Int = 0,
         val bgIndex: Int = 0,
         val sizeIndex: Int = 1,
         val offsetMs: Int = 0,
+        val sdhFilter: Boolean = false,
     )
 
     val subtitlePrefsFlow: Flow<SubtitlePrefs> = context.cinemaDataStore.data.map { prefs ->
@@ -34,15 +37,17 @@ class UserPreferencesStore(private val context: Context) {
             bgIndex = (prefs[subBgKey] ?: 0).coerceIn(0, 2),
             sizeIndex = (prefs[subSizeKey] ?: 1).coerceIn(0, 2),
             offsetMs = (prefs[subOffsetMsKey] ?: 0).coerceIn(-5000, 5000),
+            sdhFilter = prefs[subSdhFilterKey] ?: false,
         )
     }
 
-    suspend fun saveSubtitlePrefs(colorIndex: Int, bgIndex: Int, sizeIndex: Int, offsetMs: Int) {
+    suspend fun saveSubtitlePrefs(colorIndex: Int, bgIndex: Int, sizeIndex: Int, offsetMs: Int, sdhFilter: Boolean = false) {
         context.cinemaDataStore.edit { prefs ->
             prefs[subColorKey] = colorIndex.coerceIn(0, 3)
             prefs[subBgKey] = bgIndex.coerceIn(0, 2)
             prefs[subSizeKey] = sizeIndex.coerceIn(0, 2)
             prefs[subOffsetMsKey] = offsetMs.coerceIn(-5000, 5000)
+            prefs[subSdhFilterKey] = sdhFilter
         }
     }
 

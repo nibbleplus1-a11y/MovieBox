@@ -476,31 +476,57 @@ export default function DetailScreen() {
             </View>
           </View>
 
-          {/* Play button */}
+          {/* Play / Resume + Start Over buttons */}
           {!(d as any)?.coming_soon ? (
-            <TouchableOpacity
-              style={S.playBtn}
-              onPress={() => {
-                const targetSeason = isSeries ? (savedProgress?.season || selectedSeason || 1) : 0;
-                const targetEpisode = isSeries ? (savedProgress?.episode || 1) : 0;
-                const targetSeek = savedProgress?.currentTime || 0;
-                playNow(undefined, undefined, targetSeason, targetEpisode, targetSeek);
-              }}
-              activeOpacity={0.88}
-            >
-              <LinearGradient colors={['#E50914', '#B20710']} style={S.playGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                <Ionicons name="play" size={18} color="#FFF" />
-                <Text style={S.playText}>
-                  {isSeries
-                    ? (savedProgress && (savedProgress.season > 0 || savedProgress.episode > 0)
-                      ? `Resume S${savedProgress.season || selectedSeason} • E${savedProgress.episode || 1}`
-                      : `Play S${selectedSeason} • E1`)
-                    : (savedProgress && savedProgress.currentTime > 15
-                      ? `Resume (${formatDuration(savedProgress.currentTime)})`
-                      : 'Watch Now')}
-                </Text>
-              </LinearGradient>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 10 }}>
+              <TouchableOpacity
+                style={[S.playBtn, { flex: 1, marginBottom: 0 }]}
+                onPress={() => {
+                  const targetSeason = isSeries ? (savedProgress?.season || selectedSeason || 1) : 0;
+                  const targetEpisode = isSeries ? (savedProgress?.episode || 1) : 0;
+                  const targetSeek = savedProgress?.currentTime || 0;
+                  playNow(undefined, undefined, targetSeason, targetEpisode, targetSeek);
+                }}
+                activeOpacity={0.88}
+              >
+                <LinearGradient colors={['#E50914', '#B20710']} style={S.playGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                  <Ionicons name="play" size={18} color="#FFF" />
+                  <Text style={S.playText}>
+                    {isSeries
+                      ? (savedProgress && (savedProgress.season > 0 || savedProgress.episode > 0)
+                        ? `Resume S${savedProgress.season || selectedSeason} • E${savedProgress.episode || 1}`
+                        : `Play S${selectedSeason} • E1`)
+                      : (savedProgress && savedProgress.currentTime > 15
+                        ? `Resume (${formatDuration(savedProgress.currentTime)})`
+                        : 'Watch Now')}
+                  </Text>
+                </LinearGradient>
+              </TouchableOpacity>
+              {savedProgress && (savedProgress.currentTime > 15 || (isSeries && (savedProgress.season > 0 || savedProgress.episode > 0))) && (
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#111420',
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: 'rgba(255,255,255,0.14)',
+                    paddingHorizontal: 14,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexDirection: 'row',
+                    gap: 6,
+                  }}
+                  onPress={() => {
+                    const targetSeason = isSeries ? (savedProgress?.season || selectedSeason || 1) : 0;
+                    const targetEpisode = isSeries ? (savedProgress?.episode || 1) : 0;
+                    playNow(undefined, undefined, targetSeason, targetEpisode, 0);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="refresh" size={16} color="#FFF" />
+                  <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 13 }}>Start Over</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           ) : (
             <View style={S.csBar}>
               <Ionicons name="time-outline" size={15} color="#8B5CF6" />

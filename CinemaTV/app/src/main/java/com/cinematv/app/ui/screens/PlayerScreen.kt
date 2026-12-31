@@ -164,17 +164,21 @@ fun PlayerScreen(
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSubStyleMenu by remember { mutableStateOf(false) }
+    var showJumpMenu by remember { mutableStateOf(false) }
+    var skipIntroDismissed by remember(subjectId, season, episode) { mutableStateOf(false) }
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
     var subColorIndex by remember { mutableIntStateOf(0) } // 0=White,1=Yellow,2=Cyan,3=Green
     var subBgIndex by remember { mutableIntStateOf(0) } // 0=Transparent,1=Semi-Black,2=Solid Black
     var subSizeIndex by remember { mutableIntStateOf(1) } // 0=Small,1=Medium,2=Large
     var subOffsetMs by remember { mutableIntStateOf(0) } // -5000..+5000 ms (0.5s steps)
+    var subSdhFilter by remember { mutableStateOf(false) }
     LaunchedEffect(prefsStore) {
         prefsStore.subtitlePrefsFlow.collect { sp ->
             subColorIndex = sp.colorIndex
             subBgIndex = sp.bgIndex
             subSizeIndex = sp.sizeIndex
             subOffsetMs = sp.offsetMs
+            subSdhFilter = sp.sdhFilter
         }
     }
     var showPauseAd by remember { mutableStateOf(false) }
@@ -1688,8 +1692,8 @@ fun PlayerScreen(
         }
 
         // Synchronized external WebVTT/SRT subtitle overlay (fallback to embedded cues when external empty)
-        val activeCueLines = remember(activeSub?.url, state.subtitleCues, currentPositionMs, subOffsetMs, embeddedSubtitleText) {
-            if (activeSub == null) {
+        val activeCueLines = remember(activeSub?.url, state.subtitleCues, currentPositionMs, subOffsetMs, subSdhFilter, embeddedSubtitleText) {
+            val rawCue = if (activeSub == null) {
                 ""
             } else if (state.subtitleCues.isNotEmpty()) {
                 val pos = (currentPositionMs - subOffsetMs.toLong()).coerceAtLeast(0L)
@@ -1718,6 +1722,47 @@ fun PlayerScreen(
                 activeTexts.joinToString("\n")
             } else {
                 embeddedSubtitleText
+            }
+            if (!subSdhFilter || rawCue.isBlank()) {
+                rawCue
+            } else {
+                rawCue
+                    .replace(Regex("♪[^♪]*♪"), "")
+                    .replace(Regex("\\[[^\\]]*]"), "")
+                    .replace(Regex("\\([^)]*\\)"), "")
+                    .replace(Regex("[♪♫]+"), "")
+                    .replace(Regex("(?m)^\\s*[-–—]?\\s*[A-Z][A-Z0-9\\s.'-]{1,20}:\\s*"), "")
+                    .replace(Regex("[ \\t]{2,}"), " ")
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+            }
+        }
+
+        // Skip Intro pill for TV Series during the opening window (5s..180s)
+        val isSeriesPlayback = type.equals("Series", ignoreCase = true) || type.equals("TV Series", ignoreCase = true) || season > 0
+        if (isSeriesPlayback && !skipIntroDismissed && !state.loading && state.error == null && !showPreroll && !showPostroll && !showPauseAd && currentPositionMs in 5_000L..180_000L && (durationMs <= 0L || durationMs > 240_000L)) {
+            Button(
+                onClick = {
+                    skipIntroDismissed = true
+                    val target = if (durationMs > 2_000L) (currentPositionMs + 85_000L).coerceAtMost(durationMs - 2_000L) else currentPositionMs + 85_000L
+                    exoPlayer.seekTo(target)
+                    exoPlayer.play()
+                },
+                colors = ButtonDefaults.colors(
+                    containerColor = Color(0xDD0F172A),
+                    contentColor = Color.White,
+                    focusedContainerColor = CinemaColors.ElectricCyan,
+                    focusedContentColor = Color(0xFF0A0D14),
+                ),
+                border = ButtonDefaults.border(border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)))),
+                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 44.dp, bottom = if (showControls) 146.dp else 44.dp),
+            ) {
+                Text("Skip Intro ›", fontWeight = FontWeight.Bold)
             }
         }
 
@@ -1798,6 +1843,7 @@ fun PlayerScreen(
                     "Delay +0.5s ($offsetLabel)" to false,
                     "Delay −0.5s ($offsetLabel)" to false,
                     "Reset Delay (0.0s)" to false,
+                    "Clean SDH: ${if (subSdhFilter) "On" else "Off"}" to subSdhFilter,
                 ),
                 onSelect = { index ->
                     when (index) {
@@ -1807,14 +1853,46 @@ fun PlayerScreen(
                         3 -> subOffsetMs = (subOffsetMs + 500).coerceAtMost(5000)
                         4 -> subOffsetMs = (subOffsetMs - 500).coerceAtLeast(-5000)
                         5 -> subOffsetMs = 0
+                        6 -> subSdhFilter = !subSdhFilter
                     }
                     val c = subColorIndex
                     val b = subBgIndex
                     val s = subSizeIndex
                     val o = subOffsetMs
-                    playerUiScope.launch { prefsStore.saveSubtitlePrefs(c, b, s, o) }
+                    val sdh = subSdhFilter
+                    playerUiScope.launch { prefsStore.saveSubtitlePrefs(c, b, s, o, sdh) }
                 },
                 onDismiss = { showSubStyleMenu = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
+
+        if (showJumpMenu) {
+            val dur = durationMs
+            val jumpTargets = buildList<Pair<String, Long>> {
+                add("Start Over (0:00)" to 0L)
+                add("Forward +5 min" to (currentPositionMs + 5 * 60_000L))
+                add("Forward +15 min" to (currentPositionMs + 15 * 60_000L))
+                add("Forward +30 min" to (currentPositionMs + 30 * 60_000L))
+                add("Back −5 min" to (currentPositionMs - 5 * 60_000L).coerceAtLeast(0L))
+                if (dur > 60_000L) {
+                    add("Jump to 25% (${formatMs(dur / 4)})" to (dur / 4))
+                    add("Jump to 50% (${formatMs(dur / 2)})" to (dur / 2))
+                    add("Jump to 75% (${formatMs((dur * 3) / 4)})" to ((dur * 3) / 4))
+                }
+            }
+            PickerOverlay(
+                title = "Jump to Time",
+                items = jumpTargets.map { it.first to false },
+                onSelect = { index ->
+                    val rawTarget = jumpTargets[index].second
+                    val clamped = if (dur > 2_000L) rawTarget.coerceIn(0L, dur - 2_000L) else rawTarget.coerceAtLeast(0L)
+                    if (clamped == 0L) skipIntroDismissed = false
+                    exoPlayer.seekTo(clamped)
+                    exoPlayer.play()
+                    showJumpMenu = false
+                },
+                onDismiss = { showJumpMenu = false },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
         }
@@ -1823,6 +1901,8 @@ fun PlayerScreen(
             PickerOverlay(
                 title = "More Options",
                 items = listOf(
+                    "Start Over (0:00)" to false,
+                    "Jump to Time…" to false,
                     (if (tvUpscaleEnhanced) "Upscale: On" else "Upscale: Off") to tvUpscaleEnhanced,
                     "Subtitle Style" to false,
                     (if (streamReported) "✓ Stream Reported" else "Report Broken Stream") to streamReported,
@@ -1830,9 +1910,15 @@ fun PlayerScreen(
                 onSelect = { index ->
                     showMoreMenu = false
                     when (index) {
-                        0 -> tvUpscaleEnhanced = !tvUpscaleEnhanced
-                        1 -> showSubStyleMenu = true
-                        2 -> if (!streamReported) {
+                        0 -> {
+                            skipIntroDismissed = false
+                            exoPlayer.seekTo(0L)
+                            exoPlayer.play()
+                        }
+                        1 -> showJumpMenu = true
+                        2 -> tvUpscaleEnhanced = !tvUpscaleEnhanced
+                        3 -> showSubStyleMenu = true
+                        4 -> if (!streamReported) {
                             streamReported = true
                             viewModel.reportCurrentStream(
                                 subjectId = subjectId,

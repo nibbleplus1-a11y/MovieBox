@@ -280,6 +280,50 @@ export const buildPlayerHTML = (
     window._subBlobUrl = null;
     window._subReqId = 0;
     window._lastSubUrl = '';
+    window._subOffsetSec = 0;
+    window._subSdhFilter = false;
+    window._applySubPrefsToTrack = function() {
+      try {
+        var tracks = v.querySelectorAll('track');
+        for (var k = 0; k < tracks.length; k++) {
+          var t = tracks[k].track;
+          if (!t || !t.cues) continue;
+          t.mode = 'showing';
+          for (var i = 0; i < t.cues.length; i++) {
+            var c = t.cues[i];
+            if (typeof c._mvOrigStart !== 'number') {
+              c._mvOrigStart = c.startTime;
+              c._mvOrigEnd = c.endTime;
+              c._mvOrigText = c.text;
+            }
+            c.snapToLines = false;
+            c.line = 88;
+            c.position = 50;
+            c.align = 'center';
+            c.startTime = Math.max(0, c._mvOrigStart + (window._subOffsetSec || 0));
+            c.endTime = Math.max(c.startTime + 0.1, c._mvOrigEnd + (window._subOffsetSec || 0));
+            if (window._subSdhFilter) {
+              var cleaned = String(c._mvOrigText || '')
+                .replace(/♪[^♪]*♪/g, '')
+                .replace(/\[[^\]]*\]/g, '')
+                .replace(/\([^)]*\)/g, '')
+                .replace(/[♪♫]+/g, '')
+                .replace(/(^|\n)\s*[-–—]?\s*[A-Z][A-Z0-9\s.'-]{1,20}:\s*/g, '$1')
+                .replace(/[ \t]{2,}/g, ' ')
+                .trim();
+              c.text = cleaned;
+            } else {
+              c.text = c._mvOrigText;
+            }
+          }
+        }
+      } catch (e) {}
+    };
+    window.setSubtitlePrefs = function(offsetSec, sdhClean) {
+      window._subOffsetSec = Math.max(-5, Math.min(5, Number(offsetSec) || 0));
+      window._subSdhFilter = Boolean(sdhClean);
+      window._applySubPrefsToTrack();
+    };
     window.setSubtitleTrack = function(url, label) {
       try {
         url = url || '';
@@ -315,6 +359,10 @@ export const buildPlayerHTML = (
 
           function adjustCues() {
             try {
+              if (window._applySubPrefsToTrack) {
+                window._applySubPrefsToTrack();
+                return;
+              }
               var t = track.track;
               if (!t) return;
               t.mode = 'showing';

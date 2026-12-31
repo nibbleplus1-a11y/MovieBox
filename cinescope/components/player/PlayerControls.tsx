@@ -39,6 +39,7 @@ interface PlayerControlsProps {
   onResetTimer: () => void;
   onTrackLayout: (width: number) => void;
   onDownload?: () => void;
+  onRestartFromStart?: () => void;
   scaleMode?: 'contain' | 'cover' | 'fill';
   onCycleScaleMode?: () => void;
 }
@@ -71,6 +72,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
   onResetTimer,
   onTrackLayout,
   onDownload,
+  onRestartFromStart,
   scaleMode = 'contain',
   onCycleScaleMode,
 }) => {
@@ -293,6 +295,26 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({
                     />
                     <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact, { color: '#38bdf8' }]}>
                       {isFullscreen ? 'Download' : 'DL'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {onRestartFromStart && (
+                  <TouchableOpacity
+                    style={[styles.trayActionBtn, !isFullscreen && styles.trayActionBtnCompact]}
+                    onPress={() => {
+                      onRestartFromStart();
+                      onResetTimer();
+                    }}
+                  >
+                    <Ionicons
+                      name="refresh"
+                      size={isFullscreen ? 12 : 10}
+                      color="#cbd5e1"
+                      style={{ marginRight: 3 }}
+                    />
+                    <Text style={[styles.trayActionText, !isFullscreen && styles.trayActionTextCompact]}>
+                      0:00
                     </Text>
                   </TouchableOpacity>
                 )}

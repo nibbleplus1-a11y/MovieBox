@@ -3084,7 +3084,7 @@ function initPlyr() {
     plyrInstance.on('progress', updateUnifiedPlayerTimeline);
 
     plyrInstance.on('ended', () => {
-        if (currentEpisode > 0) {
+        if (currentEpisode > 0 && _autoplayNextEnabled) {
             startNextEpisodeCountdown();
         }
     });
@@ -3784,7 +3784,8 @@ function getProxyStreamUrl(stream) {
     const sidParam = currentPlayingSubjectId ? `&subject_id=${encodeURIComponent(currentPlayingSubjectId)}` : '';
     // Use sflix.film as Referer — bcdnxw.hakunaymatata.com rejects movie-box.co with HTTP 429
     const ref = 'https://sflix.film/';
-    return `/api/proxy/stream?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(ref)}${sidParam}`;
+    const base = (window._mvProxyBaseUrl || '').replace(/\/+$/, '');
+    return `${base}/api/proxy/stream?url=${encodeURIComponent(stream.url)}&referer=${encodeURIComponent(ref)}${sidParam}`;
 }
 
 function getEffectiveStreamUrl(stream) {
@@ -4362,6 +4363,14 @@ async function quickPlay(subjectId, title, startTime = 0) {
         }).catch(() => { });
 
         const streamData = streamRes || { streams: [] };
+        if (streamData.proxy_base_url) {
+            window._mvProxyBaseUrl = String(streamData.proxy_base_url).replace(/\/+$/, '');
+        } else if (window._mvProxyBaseUrl === undefined) {
+            window._mvProxyBaseUrl = '';
+            fetch('/api/config/playback').then(r => r.json()).then(cfg => {
+                if (cfg && cfg.proxy_base_url) window._mvProxyBaseUrl = String(cfg.proxy_base_url).replace(/\/+$/, '');
+            }).catch(() => { });
+        }
 
         // Cache fetched detail for fast re-use in openDetailsModal
         if (detail && detail.title) _setCachedDetail(subjectId, detail);
@@ -5256,6 +5265,12 @@ function updateUnifiedPlayerTimeline() {
         progressEl.style.width = `${pct}%`;
     }
 
+    const skipBtn = document.getElementById('skipIntroBtn');
+    if (skipBtn) {
+        const showSkip = currentEpisode > 0 && !window._skipIntroDismissed && cur >= 5 && cur <= 180 && (dur <= 0 || dur > 240);
+        skipBtn.style.display = showSkip ? 'block' : 'none';
+    }
+
     const bufferEl = document.getElementById('playerProgressBuffer');
     if (bufferEl) {
         let bufEnd = 0;
@@ -5676,7 +5691,7 @@ function bindPlaybackQoEListeners(video) {
     });
 }
 
-// ─── SUBTITLE SYNC OFFSET (-5.0s .. +5.0s, persisted in localStorage) ───────
+// ─── SUBTITLE SYNC OFFSET (-5.0s .. +5.0s), SDH FILTER, AUTO-NEXT, START OVER & JUMP ────
 let _subOffsetSec = (() => {
     try {
         const v = parseFloat(localStorage.getItem('mv_sub_offset_sec') || '0');
@@ -5684,9 +5699,132 @@ let _subOffsetSec = (() => {
     } catch { return 0; }
 })();
 
+let _subSdhFilter = (() => {
+    try { return localStorage.getItem('mv_sub_sdh_filter') === '1'; } catch { return false; }
+})();
+
+let _autoplayNextEnabled = (() => {
+    try { return localStorage.getItem('mv_autoplay_next') !== '0'; } catch { return true; }
+})();
+
+window._skipIntroDismissed = false;
+
+function _cleanSdhText(raw) {
+    if (!raw) return '';
+    let s = String(raw).replace(/<[^>]+>/g, '');
+    if (!_subSdhFilter) return s.trim();
+    s = s
+        .replace(/♪[^♪]*♪/g, '')
+        .replace(/\[[^\]]*\]/g, '')
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[♪♫]+/g, '')
+        .replace(/(^|\n)\s*[-–—]?\s*[A-Z][A-Z0-9\s.'-]{1,20}:\s*/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+    return s;
+}
+
 function _renderSubOffsetLabel() {
     const el = document.getElementById('subOffsetValue');
     if (el) el.textContent = `${_subOffsetSec > 0 ? '+' : ''}${_subOffsetSec.toFixed(1)}s`;
+    const sdhBtn = document.getElementById('subSdhFilterBtn');
+    if (sdhBtn) {
+        sdhBtn.textContent = _subSdhFilter ? 'On ✓' : 'Off';
+        sdhBtn.style.background = _subSdhFilter ? 'rgba(229, 9, 20, 0.28)' : '';
+        sdhBtn.style.borderColor = _subSdhFilter ? 'rgba(229, 9, 20, 0.55)' : '';
+    }
+    const autoBtn = document.getElementById('settingsValAutoNext');
+    if (autoBtn) autoBtn.textContent = _autoplayNextEnabled ? 'On' : 'Off';
+}
+
+function toggleSubSdhFilter(ev) {
+    if (ev) ev.stopPropagation();
+    _subSdhFilter = !_subSdhFilter;
+    try { localStorage.setItem('mv_sub_sdh_filter', _subSdhFilter ? '1' : '0'); } catch { }
+    _renderSubOffsetLabel();
+    try { updateSubtitlesFromVideoTime(); } catch { }
+    showToast(`SDH filter: ${_subSdhFilter ? 'On' : 'Off'}`, 'info');
+}
+
+function toggleAutoplayNext(ev) {
+    if (ev) ev.stopPropagation();
+    _autoplayNextEnabled = !_autoplayNextEnabled;
+    try { localStorage.setItem('mv_autoplay_next', _autoplayNextEnabled ? '1' : '0'); } catch { }
+    _renderSubOffsetLabel();
+    showToast(`Auto-Play Next: ${_autoplayNextEnabled ? 'On' : 'Off'}`, 'info');
+}
+
+function skipIntroJump(ev) {
+    if (ev) ev.stopPropagation();
+    window._skipIntroDismissed = true;
+    const skipBtn = document.getElementById('skipIntroBtn');
+    if (skipBtn) skipBtn.style.display = 'none';
+    const video = getCinemaVideoElement();
+    const cur = (plyrInstance && !isNaN(plyrInstance.currentTime)) ? plyrInstance.currentTime : (video ? video.currentTime : 0);
+    const dur = (plyrInstance && !isNaN(plyrInstance.duration) && plyrInstance.duration > 0) ? plyrInstance.duration : (video ? video.duration : 0);
+    const target = dur > 0 ? Math.min(dur - 2, cur + 85) : cur + 85;
+    if (plyrInstance) plyrInstance.currentTime = target;
+    else if (video) video.currentTime = target;
+    showToast('Skipped intro (+85s)', 'info');
+}
+
+function _parseTimeInput(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(t)) return Number(t);
+    const parts = t.split(':').map(p => Number(p.trim()));
+    if (parts.some(p => !Number.isFinite(p) || p < 0)) return NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return NaN;
+}
+
+function restartPlaybackFromStart(ev) {
+    if (ev) ev.stopPropagation();
+    const menu = document.getElementById('playerUnifiedSettingsMenu');
+    if (menu) menu.classList.remove('open');
+    const promptBox = document.getElementById('resumePromptBox');
+    if (promptBox) promptBox.style.display = 'none';
+    pendingResumeTimestamp = 0;
+    window._skipIntroDismissed = false;
+    const video = getCinemaVideoElement();
+    if (plyrInstance) {
+        plyrInstance.currentTime = 0;
+        plyrInstance.play().catch(() => { });
+    } else if (video) {
+        video.currentTime = 0;
+        video.play().catch(() => { });
+    }
+    updateUnifiedPlayerTimeline();
+    showToast('Restarted from 0:00', 'info');
+}
+
+function promptJumpToTime(ev) {
+    if (ev) ev.stopPropagation();
+    const menu = document.getElementById('playerUnifiedSettingsMenu');
+    if (menu) menu.classList.remove('open');
+    const video = getCinemaVideoElement();
+    const dur = (plyrInstance && !isNaN(plyrInstance.duration) && plyrInstance.duration > 0)
+        ? plyrInstance.duration
+        : (video && isFinite(video.duration) && video.duration > 0 ? video.duration : 0);
+    const hint = dur > 0 ? `0:00 – ${formatTime(dur)}` : 'e.g. 12:30, 1:05:20, or 90';
+    const raw = window.prompt(`Jump to timestamp (${hint}):`, '');
+    if (raw === null) return;
+    const targetSec = _parseTimeInput(raw);
+    if (!Number.isFinite(targetSec) || targetSec < 0) {
+        showToast('Enter a valid time like 12:30, 1:05:20, or seconds.', 'warning');
+        return;
+    }
+    const clamped = dur > 0 ? Math.min(Math.max(0, dur - 1), targetSec) : targetSec;
+    if (plyrInstance) {
+        plyrInstance.currentTime = clamped;
+        plyrInstance.play().catch(() => { });
+    } else if (video) {
+        video.currentTime = clamped;
+        video.play().catch(() => { });
+    }
+    updateUnifiedPlayerTimeline();
+    showToast(`Jumped to ${formatTime(clamped)}`, 'info');
 }
 
 function _applyOffsetToTrack(textTrack) {
@@ -5720,6 +5858,7 @@ function playInCinemaModal(encodedStream, seekToTime = 0, fallbackServer = null)
         try { stream = JSON.parse(decodeURIComponent(encodedStream)); } catch { }
     }
     currentPlayingStream = stream;
+    window._skipIntroDismissed = false;
     _renderSubOffsetLabel();
 
     const modal = document.getElementById('playerModal');
@@ -6203,7 +6342,7 @@ function attachSubtitleCueListener(textTrack) {
         for (let i = 0; i < textTrack.activeCues.length; i++) {
             const cue = textTrack.activeCues[i];
             if (cue && cue.text) {
-                const clean = cue.text.replace(/<[^>]+>/g, '').trim();
+                const clean = _cleanSdhText(cue.text);
                 clean.split('\n').forEach(line => {
                     const l = line.trim();
                     if (l && !seenLines.has(l.toLowerCase())) {
@@ -6244,7 +6383,7 @@ function updateSubtitlesFromVideoTime() {
     for (let i = 0; i < cues.length; i++) {
         const cue = cues[i];
         if (cue && cue.text) {
-            const clean = cue.text.replace(/<[^>]+>/g, '').trim();
+            const clean = _cleanSdhText(cue.text);
             clean.split('\n').forEach(line => {
                 const l = line.trim();
                 if (l && !seenLines.has(l.toLowerCase())) {

@@ -10,6 +10,7 @@ import {
   Dimensions,
   ActivityIndicator,
   Switch,
+  TextInput,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { EdgeInsets } from 'react-native-safe-area-context';
@@ -36,6 +37,10 @@ interface PlayerBottomSheetProps {
   subtitlesList?: SubtitleItem[];
   activeSubtitle?: SubtitleItem | null;
   isSearchingOnlineSubs?: boolean;
+  subOffsetSec?: number;
+  subSdhFilter?: boolean;
+  autoplayNext?: boolean;
+  duration?: number;
   inStreamAudioTracks?: InStreamAudioTrack[];
   activeAudioTrackIndex?: number;
   isAudioDescriptionEnabled?: boolean;
@@ -50,6 +55,11 @@ interface PlayerBottomSheetProps {
   onSetSheetSeason: (season: number) => void;
   onSelectSubtitle?: (sub: SubtitleItem | null) => void;
   onSearchOnlineSubs?: () => void;
+  onAdjustSubOffset?: (delta: number) => void;
+  onToggleSubSdhFilter?: () => void;
+  onToggleAutoplayNext?: () => void;
+  onRestartFromStart?: () => void;
+  onJumpToTime?: (seconds: number) => void;
 }
 
 export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
@@ -72,6 +82,10 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
   subtitlesList = [],
   activeSubtitle = null,
   isSearchingOnlineSubs = false,
+  subOffsetSec = 0,
+  subSdhFilter = false,
+  autoplayNext = true,
+  duration = 0,
   inStreamAudioTracks = [],
   activeAudioTrackIndex = 0,
   isAudioDescriptionEnabled = false,
@@ -86,7 +100,34 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
   onSetSheetSeason,
   onSelectSubtitle,
   onSearchOnlineSubs,
+  onAdjustSubOffset,
+  onToggleSubSdhFilter,
+  onToggleAutoplayNext,
+  onRestartFromStart,
+  onJumpToTime,
 }) => {
+  const [jumpText, setJumpText] = React.useState('');
+  const [jumpErr, setJumpErr] = React.useState('');
+  const parseJump = (raw: string): number => {
+    const clean = raw.trim();
+    if (!clean) return NaN;
+    if (/^\d+(?:\.\d+)?$/.test(clean)) return Number(clean);
+    const parts = clean.split(':').map((p) => Number(p.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return NaN;
+  };
+  const handleJumpSubmit = () => {
+    const sec = parseJump(jumpText);
+    if (!Number.isFinite(sec) || sec < 0) {
+      setJumpErr('Use 12:30, 1:05:20, or seconds');
+      return;
+    }
+    setJumpErr('');
+    setJumpText('');
+    onJumpToTime && onJumpToTime(sec);
+  };
   const windowHeight = Dimensions.get('window').height;
   // Dynamic height ensures flex child never collapses in landscape fullscreen or portrait
   const sheetHeight = isFullscreen
@@ -313,9 +354,52 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                 </ScrollView>
               )}
 
-              {/* SPEED LIST */}
+              {/* SPEED, START OVER, JUMP & AUTO-NEXT */}
               {bottomSheet === 'speed' && (
-                <View style={styles.sheetList}>
+                <ScrollView style={styles.sheetList} contentContainerStyle={{ paddingBottom: 24 }}>
+                  {(onRestartFromStart || onJumpToTime || onToggleAutoplayNext) && (
+                    <View style={styles.quickActionCard}>
+                      <Text style={styles.sectionHeader}>PLAYBACK TOOLS</Text>
+                      <View style={styles.quickActionRow}>
+                        {onRestartFromStart && (
+                          <TouchableOpacity style={styles.quickToolBtn} onPress={onRestartFromStart}>
+                            <Ionicons name="refresh" size={16} color="#fff" />
+                            <Text style={styles.quickToolText}>Start Over</Text>
+                          </TouchableOpacity>
+                        )}
+                        {onToggleAutoplayNext && (
+                          <TouchableOpacity
+                            style={[styles.quickToolBtn, autoplayNext && styles.quickToolBtnActive]}
+                            onPress={onToggleAutoplayNext}
+                          >
+                            <Ionicons name="play-skip-forward" size={16} color={autoplayNext ? '#e50914' : '#cbd5e1'} />
+                            <Text style={styles.quickToolText}>Auto-Next: {autoplayNext ? 'On' : 'Off'}</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                      {onJumpToTime && (
+                        <View style={{ marginTop: 10 }}>
+                          <View style={styles.jumpInputRow}>
+                            <TextInput
+                              value={jumpText}
+                              onChangeText={(t) => { setJumpText(t); if (jumpErr) setJumpErr(''); }}
+                              placeholder={duration > 0 ? 'Jump to e.g. 12:30 or 1:05:20' : 'Jump to mm:ss or hh:mm:ss'}
+                              placeholderTextColor="#64748b"
+                              style={styles.jumpInput}
+                              keyboardType="numbers-and-punctuation"
+                              returnKeyType="go"
+                              onSubmitEditing={handleJumpSubmit}
+                            />
+                            <TouchableOpacity style={styles.jumpGoBtn} onPress={handleJumpSubmit}>
+                              <Text style={styles.jumpGoText}>Go</Text>
+                            </TouchableOpacity>
+                          </View>
+                          {jumpErr ? <Text style={styles.jumpErrText}>{jumpErr}</Text> : null}
+                        </View>
+                      )}
+                    </View>
+                  )}
+                  <Text style={styles.sectionHeader}>SPEED</Text>
                   {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((sp) => {
                     const isSelected = playbackSpeed === sp;
                     return (
@@ -344,7 +428,7 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
                       </TouchableOpacity>
                     );
                   })}
-                </View>
+                </ScrollView>
               )}
 
               {/* SERVERS LIST */}
@@ -418,6 +502,32 @@ export const PlayerBottomSheet: React.FC<PlayerBottomSheetProps> = ({
               {/* SUBTITLES LIST & ONLINE SEARCH */}
               {bottomSheet === 'subtitles' && (
                 <View style={{ flex: 1 }}>
+                  {(onAdjustSubOffset || onToggleSubSdhFilter) && (
+                    <View style={styles.subPrefsRow}>
+                      {onAdjustSubOffset && (
+                        <View style={styles.subOffsetControls}>
+                          <Text style={styles.subPrefLabel}>Sync</Text>
+                          <TouchableOpacity style={styles.subStepBtn} onPress={() => onAdjustSubOffset(-0.5)}>
+                            <Text style={styles.subStepText}>−0.5s</Text>
+                          </TouchableOpacity>
+                          <Text style={styles.subOffsetValue}>
+                            {subOffsetSec > 0 ? `+${subOffsetSec.toFixed(1)}s` : `${subOffsetSec.toFixed(1)}s`}
+                          </Text>
+                          <TouchableOpacity style={styles.subStepBtn} onPress={() => onAdjustSubOffset(0.5)}>
+                            <Text style={styles.subStepText}>+0.5s</Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                      {onToggleSubSdhFilter && (
+                        <TouchableOpacity
+                          style={[styles.subSdhBtn, subSdhFilter && styles.subSdhBtnActive]}
+                          onPress={onToggleSubSdhFilter}
+                        >
+                          <Text style={styles.subStepText}>Clean SDH: {subSdhFilter ? 'On' : 'Off'}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
                   {onSearchOnlineSubs && (
                     <View style={styles.subSearchHeader}>
                       <TouchableOpacity
@@ -724,5 +834,85 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     marginBottom: 8,
     marginTop: 4,
+  },
+  quickActionCard: {
+    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    padding: 12,
+    marginBottom: 10,
+  },
+  quickActionRow: { flexDirection: 'row', gap: 8 },
+  quickToolBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#1e2030',
+    borderRadius: 10,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  quickToolBtnActive: {
+    backgroundColor: 'rgba(229,9,20,0.14)',
+    borderColor: 'rgba(229,9,20,0.45)',
+  },
+  quickToolText: { color: '#f8fafc', fontSize: 12, fontWeight: '700' },
+  jumpInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  jumpInput: {
+    flex: 1,
+    backgroundColor: '#0b0d14',
+    color: '#fff',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
+  jumpGoBtn: {
+    backgroundColor: '#e50914',
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  jumpGoText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  jumpErrText: { color: '#f87171', fontSize: 11, marginTop: 4 },
+  subPrefsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
+    flexWrap: 'wrap',
+  },
+  subOffsetControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  subPrefLabel: { color: '#94a3b8', fontSize: 12, fontWeight: '700' },
+  subOffsetValue: { color: '#fff', fontSize: 12, fontWeight: '800', minWidth: 38, textAlign: 'center' },
+  subStepBtn: {
+    backgroundColor: '#1e2030',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  subStepText: { color: '#f8fafc', fontSize: 11, fontWeight: '700' },
+  subSdhBtn: {
+    backgroundColor: '#1e2030',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  subSdhBtnActive: {
+    backgroundColor: 'rgba(229,9,20,0.2)',
+    borderColor: 'rgba(229,9,20,0.5)',
   },
 });

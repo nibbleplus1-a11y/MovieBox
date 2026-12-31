@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { Animated, Alert } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { api, BASE, resolveSportStreams, StreamData, StreamSource } from '../services/api';
@@ -262,6 +263,14 @@ export function usePlayerState() {
   const [subtitlesList, setSubtitlesList] = useState<SubtitleItem[]>([]);
   const [activeSubtitle, setActiveSubtitle] = useState<SubtitleItem | null>(null);
   const [isSearchingOnlineSubs, setIsSearchingOnlineSubs] = useState<boolean>(false);
+  const [subOffsetSec, setSubOffsetSec] = useState<number>(0);
+  const [subSdhFilter, setSubSdhFilter] = useState<boolean>(false);
+  const [autoplayNext, setAutoplayNext] = useState<boolean>(true);
+  const [showNextCountdown, setShowNextCountdown] = useState<boolean>(false);
+  const [nextCountdownSec, setNextCountdownSec] = useState<number>(5);
+  const [skipIntroDismissed, setSkipIntroDismissed] = useState<boolean>(false);
+  const nextEpTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const nextEpTargetRef = useRef<{ season: number; episode: number } | null>(null);
   const [inStreamAudioTracks, setInStreamAudioTracks] = useState<InStreamAudioTrack[]>([]);
   const [activeAudioTrackIndex, setActiveAudioTrackIndex] = useState<number>(0);
   const [isAudioDescriptionEnabled, setIsAudioDescriptionEnabled] = useState<boolean>(false);
@@ -282,6 +291,20 @@ export function usePlayerState() {
       }).catch(() => { });
     }
   }, [currentId]);
+
+  useEffect(() => {
+    AsyncStorage.multiGet(['mv_sub_offset_sec', 'mv_sub_sdh_filter', 'mv_autoplay_next'])
+      .then((pairs) => {
+        const off = parseFloat(pairs[0]?.[1] || '0');
+        if (Number.isFinite(off)) setSubOffsetSec(Math.max(-5, Math.min(5, off)));
+        if (pairs[1]?.[1] === '1') setSubSdhFilter(true);
+        if (pairs[2]?.[1] === '0') setAutoplayNext(false);
+      })
+      .catch(() => { });
+    return () => {
+      if (nextEpTimerRef.current) clearInterval(nextEpTimerRef.current);
+    };
+  }, []);
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const lastSaveTimeRef = useRef<number>(0);
   const hasAppliedInitialSeekRef = useRef<boolean>(false);
@@ -630,6 +653,73 @@ export function usePlayerState() {
     }
   };
 
+  const jumpToTime = (seconds: number) => {
+    const safe = Math.max(0, Number(seconds) || 0);
+    const clamped = duration > 0 ? Math.min(Math.max(0, duration - 1), safe) : safe;
+    sendVideoCommand(`if(window.videoEl){ window.videoEl.currentTime = ${clamped}; window.videoEl.play().catch(function(){}); }`);
+    setCurrentTime(clamped);
+    setHasEnded(false);
+    setBottomSheet('none');
+    resetControlsTimer();
+  };
+
+  const restartFromStart = () => {
+    if (nextEpTimerRef.current) {
+      clearInterval(nextEpTimerRef.current);
+      nextEpTimerRef.current = null;
+    }
+    setShowNextCountdown(false);
+    setSkipIntroDismissed(false);
+    jumpToTime(0);
+  };
+
+  const skipIntro = () => {
+    setSkipIntroDismissed(true);
+    const target = duration > 0 ? Math.min(duration - 2, currentTime + 85) : currentTime + 85;
+    jumpToTime(target);
+  };
+
+  const adjustSubOffset = (delta: number) => {
+    setSubOffsetSec((prev) => {
+      const next = Math.max(-5, Math.min(5, Math.round((prev + delta) * 2) / 2));
+      AsyncStorage.setItem('mv_sub_offset_sec', String(next)).catch(() => { });
+      sendVideoCommand(`if(window.setSubtitlePrefs) window.setSubtitlePrefs(${next}, ${subSdhFilter ? 'true' : 'false'}); true;`);
+      return next;
+    });
+  };
+
+  const toggleSubSdhFilter = () => {
+    setSubSdhFilter((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem('mv_sub_sdh_filter', next ? '1' : '0').catch(() => { });
+      sendVideoCommand(`if(window.setSubtitlePrefs) window.setSubtitlePrefs(${subOffsetSec}, ${next ? 'true' : 'false'}); true;`);
+      return next;
+    });
+  };
+
+  const toggleAutoplayNext = () => {
+    setAutoplayNext((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem('mv_autoplay_next', next ? '1' : '0').catch(() => { });
+      return next;
+    });
+  };
+
+  const cancelNextCountdown = () => {
+    if (nextEpTimerRef.current) {
+      clearInterval(nextEpTimerRef.current);
+      nextEpTimerRef.current = null;
+    }
+    nextEpTargetRef.current = null;
+    setShowNextCountdown(false);
+  };
+
+  const playNextNow = () => {
+    const target = nextEpTargetRef.current;
+    cancelNextCountdown();
+    if (target) switchEpisode(target.season, target.episode);
+  };
+
   const changeSpeed = (speed: number) => {
     setPlaybackSpeed(speed);
     sendVideoCommand(`if(window.videoEl) window.videoEl.playbackRate = ${speed};`);
@@ -750,6 +840,8 @@ export function usePlayerState() {
   };
 
   const switchEpisode = (se: number, ep: number) => {
+    cancelNextCountdown();
+    setSkipIntroDismissed(false);
     setCurrentSeason(se);
     setCurrentEpisode(ep);
     setSheetSeason(se);
@@ -795,13 +887,13 @@ export function usePlayerState() {
   const selectSubtitle = useCallback((sub: SubtitleItem | null) => {
     setActiveSubtitle(sub);
     if (sub) {
-      sendVideoCommand(`if(window.setSubtitleTrack) window.setSubtitleTrack('${sub.url}', '${sub.language}');`);
+      sendVideoCommand(`if(window.setSubtitlePrefs) window.setSubtitlePrefs(${subOffsetSec}, ${subSdhFilter ? 'true' : 'false'}); if(window.setSubtitleTrack) window.setSubtitleTrack('${sub.url}', '${sub.language}');`);
     } else {
       sendVideoCommand(`if(window.setSubtitleTrack) window.setSubtitleTrack(null);`);
     }
     setBottomSheet('none');
     resetControlsTimer();
-  }, [sendVideoCommand, resetControlsTimer]);
+  }, [sendVideoCommand, resetControlsTimer, subOffsetSec, subSdhFilter]);
 
   // FIX P1 #3: handle 'ended' + auto-advance; FIX P2 #12: sync isPlaying from WebView events
   const handleWebViewMessage = useCallback(
@@ -897,16 +989,38 @@ export function usePlayerState() {
                 progress: 100,
               });
             }
-            if (isSeriesType && seasonsData.length > 0) {
+            if (isSeriesType && seasonsData.length > 0 && autoplayNext) {
               const curSeason = seasonsData.find(s => Number(s.season) === Number(currentSeason));
               const hasNextEp = curSeason?.episodes.some(e => Number(e.episode) === Number(currentEpisode) + 1);
+              let target: { season: number; episode: number } | null = null;
               if (hasNextEp) {
-                setTimeout(() => switchEpisode(currentSeason, currentEpisode + 1), 1200);
+                target = { season: currentSeason, episode: currentEpisode + 1 };
               } else {
                 const nextSeason = seasonsData.find(s => Number(s.season) === Number(currentSeason) + 1);
                 if (nextSeason?.episodes.length) {
-                  setTimeout(() => switchEpisode(currentSeason + 1, 1), 1200);
+                  target = { season: currentSeason + 1, episode: 1 };
                 }
+              }
+              if (target) {
+                if (nextEpTimerRef.current) clearInterval(nextEpTimerRef.current);
+                nextEpTargetRef.current = target;
+                setNextCountdownSec(5);
+                setShowNextCountdown(true);
+                let left = 5;
+                nextEpTimerRef.current = setInterval(() => {
+                  left -= 1;
+                  setNextCountdownSec(left);
+                  if (left <= 0) {
+                    if (nextEpTimerRef.current) {
+                      clearInterval(nextEpTimerRef.current);
+                      nextEpTimerRef.current = null;
+                    }
+                    const go = nextEpTargetRef.current;
+                    nextEpTargetRef.current = null;
+                    setShowNextCountdown(false);
+                    if (go) switchEpisode(go.season, go.episode);
+                  }
+                }, 1000);
               }
             }
             break;
@@ -1017,6 +1131,10 @@ export function usePlayerState() {
     isFullscreen, bottomSheet, setBottomSheet,
     seasonsData, sheetSeason, setSheetSeason,
     subtitlesList, activeSubtitle, isSearchingOnlineSubs,
+    subOffsetSec, adjustSubOffset, subSdhFilter, toggleSubSdhFilter,
+    autoplayNext, toggleAutoplayNext,
+    showNextCountdown, nextCountdownSec, cancelNextCountdown, playNextNow,
+    skipIntroDismissed, skipIntro, restartFromStart, jumpToTime,
     inStreamAudioTracks, activeAudioTrackIndex,
     isAudioDescriptionEnabled, toggleAudioDescription,
     trackWidth, setTrackWidth,
