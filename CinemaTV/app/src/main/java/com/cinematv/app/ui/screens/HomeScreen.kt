@@ -14,15 +14,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,10 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.cinematv.app.data.model.CinemaItem
 import com.cinematv.app.ui.components.CinemaErrorView
@@ -106,6 +116,7 @@ fun HomeScreen(
     }
 
     var heroIndex by remember(state.heroItems.size) { mutableIntStateOf(0) }
+    var showCwManager by remember { mutableStateOf(false) }
     LaunchedEffect(state.heroItems) {
         if (state.heroItems.size > 1) {
             while (true) {
@@ -184,6 +195,55 @@ fun HomeScreen(
                     }
                 },
             )
+            if (shelf.id == "continue_watching" && shelf.items.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "cw_manage_toggle") {
+                        Button(
+                            onClick = { showCwManager = !showCwManager },
+                            colors = ButtonDefaults.colors(
+                                containerColor = Color(0xFF1A2233),
+                                contentColor = CinemaColors.TextSecondary,
+                                focusedContainerColor = CinemaColors.PrimeBlue,
+                                focusedContentColor = Color.White,
+                            ),
+                            shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                        ) {
+                            Text(
+                                text = if (showCwManager) "Done Removing" else "Manage Continue Watching",
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    if (showCwManager) {
+                        items(shelf.items, key = { "rm_${it.id}" }) { cwItem ->
+                            Button(
+                                onClick = { viewModel.removeFromContinueWatching(cwItem.id) },
+                                colors = ButtonDefaults.colors(
+                                    containerColor = Color(0xFF2B161B),
+                                    contentColor = Color(0xFFFCA5A5),
+                                    focusedContainerColor = Color(0xFFE50914),
+                                    focusedContentColor = Color.White,
+                                ),
+                                shape = ButtonDefaults.shape(RoundedCornerShape(999.dp)),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove",
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = cwItem.title.take(22),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (!state.hasCatalogContent) {

@@ -20,6 +20,39 @@ class UserPreferencesStore(private val context: Context) {
     private val subBgKey = intPreferencesKey("sub_bg_idx")
     private val subSizeKey = intPreferencesKey("sub_size_idx")
     private val subOffsetMsKey = intPreferencesKey("sub_offset_ms")
+    private val syncTokenKey = stringPreferencesKey("sync_bearer_token")
+    private val syncDisplayNameKey = stringPreferencesKey("sync_display_name")
+    private val syncEmailKey = stringPreferencesKey("sync_email")
+
+    data class SyncSession(
+        val token: String = "",
+        val displayName: String = "",
+        val email: String = "",
+    )
+
+    val syncSessionFlow: Flow<SyncSession> = context.cinemaDataStore.data.map { prefs ->
+        SyncSession(
+            token = prefs[syncTokenKey].orEmpty(),
+            displayName = prefs[syncDisplayNameKey].orEmpty(),
+            email = prefs[syncEmailKey].orEmpty(),
+        )
+    }
+
+    suspend fun saveSyncSession(token: String, displayName: String, email: String) {
+        context.cinemaDataStore.edit { prefs ->
+            prefs[syncTokenKey] = token
+            prefs[syncDisplayNameKey] = displayName
+            prefs[syncEmailKey] = email
+        }
+    }
+
+    suspend fun clearSyncSession() {
+        context.cinemaDataStore.edit { prefs ->
+            prefs.remove(syncTokenKey)
+            prefs.remove(syncDisplayNameKey)
+            prefs.remove(syncEmailKey)
+        }
+    }
 
     data class SubtitlePrefs(
         val colorIndex: Int = 0,
@@ -88,6 +121,18 @@ class UserPreferencesStore(private val context: Context) {
             val current = parseList(prefs[historyKey]).toMutableList()
             current.removeAll { it.id == subjectId }
             prefs[historyKey] = gson.toJson(current)
+        }
+    }
+
+    suspend fun replaceWatchlist(items: List<CinemaItem>) {
+        context.cinemaDataStore.edit { prefs ->
+            prefs[watchlistKey] = gson.toJson(items.take(100))
+        }
+    }
+
+    suspend fun replaceContinueWatching(items: List<CinemaItem>) {
+        context.cinemaDataStore.edit { prefs ->
+            prefs[historyKey] = gson.toJson(items.take(15))
         }
     }
 

@@ -22,6 +22,7 @@ import { PreRollAdModal } from '../components/ads/PreRollAdModal';
 import { VastVideoOverlay } from '../components/ads/VastVideoOverlay';
 import { VastFetcherWebView } from '../components/ads/VastFetcherWebView';
 import { resolveVastIfEligible, VastAd } from '../services/vastService';
+import { reportQoE } from '../services/qoeService';
 import { api, MovieCard as MovieCardData } from '../services/api';
 import { downloadManager } from '../services/downloadService';
 import { DownloadFloatingBar } from '../components/downloads/DownloadFloatingBar';
@@ -38,6 +39,7 @@ export default function PlayerScreen() {
   // Debounce back-press to prevent accidental double-tap app close
   const lastBackPressRef = useRef<number>(0);
   const watchStartRef = useRef<number>(Date.now());
+  const qoeStartedRef = useRef<boolean>(false);
 
   const [similarMovies, setSimilarMovies] = useState<MovieCardData[]>([]);
   const [showPrerollAd, setShowPrerollAd] = useState<boolean>(false);
@@ -240,8 +242,35 @@ export default function PlayerScreen() {
   useEffect(() => {
     setPrerollShown(false);
     watchStartRef.current = Date.now();
+    qoeStartedRef.current = false;
     resetViewingSessionAdState();
   }, [currentId, currentSeason, currentEpisode]);
+
+  // Lightweight Mobile QoE telemetry (TTFF on first play + errors)
+  useEffect(() => {
+    if (isPlaying && !qoeStartedRef.current && !loading) {
+      qoeStartedRef.current = true;
+      reportQoE({
+        event: 'start',
+        subject_id: String(currentId || ''),
+        quality: String(activeStream?.quality || ''),
+        source: String(activeStream?.source || 'direct').slice(0, 32),
+        mode: useIframe ? 'iframe' : isOffline ? 'offline' : 'webview',
+        ttff_ms: Math.max(0, Date.now() - watchStartRef.current),
+      });
+    }
+  }, [isPlaying, loading, currentId, activeStream, useIframe, isOffline]);
+
+  useEffect(() => {
+    if (error && !loading) {
+      reportQoE({
+        event: 'error',
+        subject_id: String(currentId || ''),
+        error_code: String(error).slice(0, 36),
+        mode: isOffline ? 'offline' : 'webview',
+      });
+    }
+  }, [error, loading, currentId, isOffline]);
 
   const onSelectMovie = (m: MovieCardData) => {
     navigation.replace('Player', {

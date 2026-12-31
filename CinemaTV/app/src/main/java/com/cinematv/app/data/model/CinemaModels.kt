@@ -337,3 +337,47 @@ data class SportResolveResponseDto(
     val count: Int = 0,
     val streams: List<SportResolvedStreamDto> = emptyList()
 )
+
+data class CollectionItemDto(
+    val slug: String = "",
+    val title: String = "",
+    val icon: String = "🎬",
+    val description: String = "",
+    val count: Int = 0,
+    val banner: String = "",
+    val preview: List<CardDto> = emptyList(),
+    val items: List<CardDto> = emptyList(),
+)
+
+data class CollectionsResponseDto(
+    val seasonal: CollectionItemDto? = null,
+    val franchises: List<CollectionItemDto> = emptyList(),
+)
+
+data class TvPairingCreateDto(
+    val code: String = "",
+    @SerializedName("poll_token") val pollToken: String = "",
+    @SerializedName("expires_in") val expiresIn: Int = 600,
+)
+
+data class SyncUserDto(
+    val id: String = "",
+    val email: String = "",
+    @SerializedName("display_name") val displayName: String = "",
+    @SerializedName("has_parental_pin") val hasParentalPin: Boolean = false,
+)
+
+data class TvPairingPollDto(
+    val status: String = "pending",
+    val token: String = "",
+    val user: SyncUserDto? = null,
+)
+
+data class SyncStateDto(
+    val watchlist: List<Map<String, Any>> = emptyList(),
+    @SerializedName("continue_watching") val continueWatching: List<Map<String, Any>> = emptyList(),
+    @SerializedName("preferred_audio_lang") val preferredAudioLang: String = "en",
+    @SerializedName("subtitle_offset_sec") val subtitleOffsetSec: Double = 0.0,
+    @SerializedName("active_profile_id") val activeProfileId: String = "main",
+    @SerializedName("has_parental_pin") val hasParentalPin: Boolean = false,
+)

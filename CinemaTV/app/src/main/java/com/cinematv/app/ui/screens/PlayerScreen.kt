@@ -208,6 +208,30 @@ fun PlayerScreen(
 
     // Native ExoPlayer VAST 3.0 pre-roll & post-roll state (non-blocking: main ExoPlayer buffers underneath)
     val playerUiScope = rememberCoroutineScope()
+    val qoeApi = remember { CinemaApiService.create() }
+    val qoeOpenMs = remember(subjectId, season, episode) { System.currentTimeMillis() }
+    var qoeStartedOnce by remember(subjectId, season, episode) { mutableStateOf(false) }
+    var qoeRebufferStartMs by remember(subjectId, season, episode) { mutableLongStateOf(0L) }
+    fun emitTvQoe(event: String, ttffMs: Long = 0L, rebufferMs: Long = 0L, errorCode: String = "") {
+        playerUiScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                qoeApi.logQoeEvent(
+                    mapOf(
+                        "platform" to "tv",
+                        "event" to event,
+                        "subject_id" to subjectId,
+                        "quality" to state.activeStream?.quality.orEmpty(),
+                        "source" to "moviebox",
+                        "mode" to "exoplayer",
+                        "ttff_ms" to ttffMs.coerceIn(0L, 120_000L),
+                        "rebuffer_ms" to rebufferMs.coerceIn(0L, 300_000L),
+                        "error_code" to errorCode.take(40),
+                        "app_version" to com.cinematv.app.BuildConfig.VERSION_NAME,
+                    )
+                )
+            }
+        }
+    }
     var showPreroll by remember { mutableStateOf(false) }
     var activeVastPreroll by remember { mutableStateOf<VastAdResult?>(null) }
     var prerollSkipAllowed by remember { mutableStateOf(false) }
@@ -437,7 +461,19 @@ fun PlayerScreen(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = (playbackState == Player.STATE_BUFFERING)
+                if (playbackState == Player.STATE_BUFFERING && qoeStartedOnce && qoeRebufferStartMs == 0L) {
+                    qoeRebufferStartMs = System.currentTimeMillis()
+                }
                 if (playbackState == Player.STATE_READY) {
+                    val nowMs = System.currentTimeMillis()
+                    if (!qoeStartedOnce) {
+                        qoeStartedOnce = true
+                        emitTvQoe("start", ttffMs = (nowMs - qoeOpenMs).coerceAtLeast(0L))
+                    } else if (qoeRebufferStartMs > 0L) {
+                        val reb = (nowMs - qoeRebufferStartMs).coerceAtLeast(0L)
+                        qoeRebufferStartMs = 0L
+                        if (reb >= 300L) emitTvQoe("rebuffer", rebufferMs = reb)
+                    }
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     if (pendingRestoreMs > 0L) {
                         if (kotlin.math.abs(exoPlayer.currentPosition - pendingRestoreMs) > 3_000L) {
@@ -496,6 +532,7 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                emitTvQoe("error", errorCode = "exo_${error.errorCode}")
                 viewModel.switchToProxyFallback()
             }
         }

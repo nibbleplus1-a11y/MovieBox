@@ -1,9 +1,9 @@
 {
-  "version": "1.7.5",
-  "version_code": 72,
+  "version": "1.7.6",
+  "version_code": 73,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.5/MovieVerse.apk",
-  "changelog": "MovieVerse v1.7.5 — Franchises, Seasonal Picks & Continue Watching Controls:\n• 🎬 Franchises Tab & Seasonal Picks — Browse curated movie marathons and holiday collections directly inside the app\n• ✖️ Continue Watching Controls — Remove individual titles from Continue Watching with one tap\n• 🌍 Region-Aware Posters & Fixed VAST Overlay — Includes all v1.7.4 pre-roll timing, status-bar spacing & rotating hero fixes",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.6/MovieVerse.apk",
+  "changelog": "MovieVerse v1.7.6 — Account Sync, TV Pairing, Kids PIN & QoE:\n• 🔐 Accounts & Cross-Device Sync — Sign in inside Settings to merge Watchlist & Continue Watching across Phone, Web & TV\n• 📺 Link Android TV — Approve the 6-digit pairing code shown on CinemaTV right from your phone\n• 🔒 Kids Mode & Parental PIN — Optional 4-digit PIN lock + playback health QoE telemetry",
   "force_update": true
 }

@@ -118,6 +118,12 @@ class HomeViewModel(private val repository: CinemaRepository) : ViewModel() {
         }
     }
 
+    fun removeFromContinueWatching(subjectId: String) {
+        viewModelScope.launch {
+            repository.removeFromContinueWatching(subjectId)
+        }
+    }
+
     init {
         load()
     }

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.5",
-  "version_code": 32,
+  "version": "1.5.6",
+  "version_code": 33,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "CinemaTV v1.5.5 — Subtitle Sync & Style Memory + VAST Fix:\n• 💬 Subtitle Style Memory & Sync Offset — Persists Color, Background, Size & ±0.5s Delay across app restarts\n• 🎬 Real-Chromium VAST Resolver — Includes v1.5.4 offscreen WebView XML fetcher with working pre-roll & exit ads\n• ⚡ Speed & Reliability — Includes parallel CDN racing, transparent auto-adjusting subtitles & friendly No Connection UI",
+  "changelog": "CinemaTV v1.5.6 — Franchises, CW Remove, QoE Telemetry & TV Pairing:\n• 🎬 Franchises & Seasonal Collections — New holiday and movie marathon rows directly on Home\n• ✖️ Manage Continue Watching — D-pad friendly button row to remove individual unfinished titles\n• 🔗 TV Account Pairing & QoE — Link your TV to your MovieVerse account with a 6-digit code + automatic playback health telemetry",
   "force_update": true
 }
