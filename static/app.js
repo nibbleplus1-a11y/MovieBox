@@ -4253,6 +4253,10 @@ async function quickPlay(subjectId, title, startTime = 0) {
     const errorState = document.getElementById('playerErrorState');
     if (loadingState) loadingState.style.display = 'flex';
     if (errorState) errorState.style.display = 'none';
+    const resetAltBtn = document.getElementById('playerErrorAltDubBtn');
+    if (resetAltBtn) { resetAltBtn.style.display = 'none'; resetAltBtn.onclick = null; }
+    const resetErrTxt = document.getElementById('playerErrorText');
+    if (resetErrTxt) resetErrTxt.textContent = 'All available streaming mirrors failed to respond with a playable stream.';
 
     const chipsWrap = document.getElementById('playerProbeChips');
     if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip healthy"><span class="chip-dot"></span>Loading Stream…</span>';
@@ -4473,6 +4477,12 @@ async function quickPlay(subjectId, title, startTime = 0) {
                 }, 4000);
             }
 
+            // Reset any prior alt-dub recovery button
+            const prevAltBtn = document.getElementById('playerErrorAltDubBtn');
+            if (prevAltBtn) { prevAltBtn.style.display = 'none'; prevAltBtn.onclick = null; }
+            const prevErrTxt = document.getElementById('playerErrorText');
+            if (prevErrTxt) prevErrTxt.textContent = 'All available streaming mirrors failed to respond with a playable stream.';
+
             // When ad finishes or is dismissed, ensure playback is rolling and hide loading
             adDonePromise.then(() => {
                 if (loadingState) loadingState.style.display = 'none';
@@ -4488,7 +4498,42 @@ async function quickPlay(subjectId, title, startTime = 0) {
             if (chipsWrap) chipsWrap.innerHTML = '<span class="probe-chip failed"><span class="chip-dot"></span>S1 Unavailable</span>';
             if (loadingState) loadingState.style.display = 'none';
             if (errorState) errorState.style.display = 'flex';
-            showToast(`No verified S1 stream found for "${title}". Try a different title.`, 'error');
+            const altBtn = document.getElementById('playerErrorAltDubBtn');
+            const errTxt = document.getElementById('playerErrorText');
+            if (altBtn) { altBtn.style.display = 'none'; altBtn.onclick = null; }
+            if (errTxt) errTxt.textContent = `No playable stream is currently available for "${title}".`;
+
+            // Offer one-click switch to a playable alternate language (e.g. English Original when [Hindi] dub has 0 streams)
+            const altCandidates = (activeDubsList || [])
+                .filter(d => d && d.subject_id && String(d.subject_id) !== String(subjectId) && d.verification_status !== 'unavailable')
+                .sort((a, b) => (b.original ? 1 : 0) - (a.original ? 1 : 0))
+                .slice(0, 2);
+            if (altBtn && altCandidates.length > 0) {
+                (async () => {
+                    for (const alt of altCandidates) {
+                        try {
+                            const dp = alt.detail_path ? `&detail_path=${encodeURIComponent(alt.detail_path)}` : '';
+                            const r = await fetch(`/api/stream/${encodeURIComponent(alt.subject_id)}?se=${targetSe}&ep=${targetEp}${dp}`);
+                            if (!r.ok) continue;
+                            const j = await r.json();
+                            const playableAlt = (j && Array.isArray(j.streams) ? j.streams : []).filter(s => !isNoticeStream(s));
+                            if (playableAlt.length > 0) {
+                                const label = alt.lang_name || alt.language || (alt.original ? 'Original Audio' : 'Alternate Audio');
+                                if (errTxt) errTxt.textContent = `"${title}" is unavailable right now, but ${label} is ready to play.`;
+                                altBtn.textContent = `▶ Play ${label} instead`;
+                                altBtn.style.display = 'inline-flex';
+                                altBtn.onclick = () => {
+                                    altBtn.style.display = 'none';
+                                    const cleanTitle = (alt.original && typeof title === 'string') ? title.replace(/\s*\[[^\]]*\]\s*$/, '').trim() || title : title;
+                                    quickPlay(alt.subject_id, cleanTitle, startTime);
+                                };
+                                break;
+                            }
+                        } catch { }
+                    }
+                })();
+            }
+            showToast(`No verified S1 stream found for "${title}". Checking alternate audio…`, 'warning');
         }
     } catch (err) {
         if (loadingState) loadingState.style.display = 'none';
@@ -7786,6 +7831,10 @@ async function playDetailEpisode(subjectId, seasonNum, episodeNum, seekTime = 0)
     const errorState = document.getElementById('playerErrorState');
     if (loadingState) loadingState.style.display = 'flex';
     if (errorState) errorState.style.display = 'none';
+    const resetAltBtn = document.getElementById('playerErrorAltDubBtn');
+    if (resetAltBtn) { resetAltBtn.style.display = 'none'; resetAltBtn.onclick = null; }
+    const resetErrTxt = document.getElementById('playerErrorText');
+    if (resetErrTxt) resetErrTxt.textContent = 'All available streaming mirrors failed to respond with a playable stream.';
 
     // Open watch page immediately so user sees loading state
     const modal = document.getElementById('playerModal');

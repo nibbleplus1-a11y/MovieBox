@@ -20,6 +20,7 @@ import { PlayerDashboard } from '../components/player/PlayerDashboard';
 import { PlayerAdModal } from '../components/ads/PlayerAdModal';
 import { PreRollAdModal } from '../components/ads/PreRollAdModal';
 import { VastVideoOverlay } from '../components/ads/VastVideoOverlay';
+import { VastFetcherWebView } from '../components/ads/VastFetcherWebView';
 import { resolveVastIfEligible, VastAd } from '../services/vastService';
 import { api, MovieCard as MovieCardData } from '../services/api';
 import { downloadManager } from '../services/downloadService';
@@ -656,6 +657,9 @@ export default function PlayerScreen() {
           </View>
         </Modal>
       ) : null}
+
+      {/* Invisible Chromium WebView bridge for plain VAST 3.0 XML fetch */}
+      <VastFetcherWebView />
 
       {/* NON-BLOCKING BACKGROUND DOWNLOAD FLOATING INDICATOR (Hidden in Fullscreen) */}
       {!isFullscreen && <DownloadFloatingBar bottomOffset={insets.bottom + 16} />}

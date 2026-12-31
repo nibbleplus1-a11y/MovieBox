@@ -1235,6 +1235,7 @@
                     <p class="error-state-sub" id="playerErrorText">All available streaming mirrors failed to respond
                         with a playable stream.</p>
                     <div class="error-state-actions">
+                        <button id="playerErrorAltDubBtn" class="btn btn-primary btn-sm" style="display:none;"></button>
                         <button class="btn btn-primary btn-sm" onclick="retryStreamServers()">🔄 Retry
                             Connection</button>
                         <button class="btn btn-secondary btn-sm"
@@ -2239,7 +2240,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js"></script>
     <!-- Plyr Library JS -->
     <script defer src="https://cdn.plyr.io/3.7.8/plyr.polyfilled.js"></script>
-    <script defer src="/static/app.js?v=8.4.5"></script>
+    <script defer src="/static/app.js?v=8.4.6"></script>
     <!-- Monetag Service Worker Registration: upload your real sw.js and uncomment when ready -->
 </body>
 

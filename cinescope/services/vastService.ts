@@ -177,7 +177,24 @@ export function fireVastPixels(urls?: string[]): void {
   });
 }
 
-async function fetchWithTimeout(url: string, timeoutMs: number): Promise<string | null> {
+export interface VastWebViewFetchResult {
+  ok: boolean;
+  status: number;
+  body: string;
+  err: string;
+}
+
+type VastWebViewFetcherFn = (url: string, timeoutMs: number) => Promise<VastWebViewFetchResult>;
+let activeWebViewFetcher: VastWebViewFetcherFn | null = null;
+
+export function registerVastWebViewFetcher(fn: VastWebViewFetcherFn): () => void {
+  activeWebViewFetcher = fn;
+  return () => {
+    if (activeWebViewFetcher === fn) activeWebViewFetcher = null;
+  };
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<{ body: string | null; reason: string }> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -188,13 +205,16 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<string 
         Referer: 'https://movieverse.click/',
         Origin: 'https://movieverse.click',
         Accept: 'application/xml, text/xml, */*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
       },
       signal: ctrl.signal,
     });
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
+    if (!res.ok) return { body: null, reason: `h${res.status}` };
+    const text = await res.text();
+    if (!text.trim()) return { body: null, reason: 'empty' };
+    return { body: text, reason: 'ok' };
+  } catch (e: any) {
+    return { body: null, reason: e?.name === 'AbortError' ? 'to' : 'io' };
   } finally {
     clearTimeout(timer);
   }
@@ -232,43 +252,80 @@ export async function resolveVastIfEligible(kind: 'preroll' | 'exit'): Promise<V
     const defaultSkip = Math.max(5, Number(vp.skip_delay_seconds || 5));
     const defaultDur = Math.max(1, Number(vp.duration_seconds || 15));
 
-    // Direct phone fetch first so networks see real device IP / geo / UA.
-    const impressions: string[] = [];
-    const errors: string[] = [];
-    const clickTracking: string[] = [];
-    const tracking: Record<string, string[]> = {};
-    let currentUrl = tags[0];
+    // Try real Chromium WebView fetch first (real TLS/JA3, sec-ch-ua, Sec-Fetch-*), then RN fetch.
+    const modes: boolean[] = activeWebViewFetcher ? [true, false] : [false];
+    let lastReason = 'empty';
 
-    for (let hop = 0; hop < 3; hop += 1) {
-      const xml = await fetchWithTimeout(currentUrl, timeoutMs);
-      if (!xml) break;
-      const parsed = parseVastXml(xml, defaultSkip, defaultDur);
-      if (!parsed) break;
-      impressions.push(...parsed.impressions);
-      errors.push(...parsed.errors);
-      clickTracking.push(...parsed.clickTracking);
-      Object.entries(parsed.tracking).forEach(([k, arr]) => {
-        tracking[k] = (tracking[k] || []).concat(arr);
-      });
-      if (parsed.wrapperUrl) {
-        currentUrl = parsed.wrapperUrl;
-        continue;
+    for (const useWebView of modes) {
+      const prefix = useWebView ? 'wv' : '';
+      for (const startTag of tags) {
+        const impressions: string[] = [];
+        const errors: string[] = [];
+        const clickTracking: string[] = [];
+        const tracking: Record<string, string[]> = {};
+        let currentUrl = startTag;
+
+        for (let hop = 0; hop < 3; hop += 1) {
+          let xml: string | null = null;
+          if (useWebView && activeWebViewFetcher) {
+            const wv = await activeWebViewFetcher(currentUrl, timeoutMs);
+            if (!wv.ok) {
+              lastReason = `${prefix}${wv.err || `h${wv.status}`}`;
+              break;
+            }
+            xml = wv.body.trim() || null;
+            if (!xml) {
+              lastReason = `${prefix}empty`;
+              break;
+            }
+          } else {
+            const f = await fetchWithTimeout(currentUrl, timeoutMs);
+            if (!f.body) {
+              lastReason = `${prefix}${f.reason}`;
+              break;
+            }
+            xml = f.body;
+          }
+
+          if (!/<Ad\b/i.test(xml)) {
+            lastReason = `${prefix}empty`;
+            break;
+          }
+          const parsed = parseVastXml(xml, defaultSkip, defaultDur);
+          if (!parsed) {
+            lastReason = `${prefix}parse`;
+            break;
+          }
+          impressions.push(...parsed.impressions);
+          errors.push(...parsed.errors);
+          clickTracking.push(...parsed.clickTracking);
+          Object.entries(parsed.tracking).forEach(([k, arr]) => {
+            tracking[k] = (tracking[k] || []).concat(arr);
+          });
+          if (parsed.wrapperUrl) {
+            currentUrl = parsed.wrapperUrl;
+            lastReason = `${prefix}wrap`;
+            continue;
+          }
+          if (parsed.videoUrl) {
+            await AsyncStorage.setItem(storageKey, String(Date.now())).catch(() => {});
+            return {
+              videoUrl: parsed.videoUrl,
+              clickUrl: parsed.clickUrl,
+              skipOffsetSec: parsed.skipOffsetSec,
+              durationSec: parsed.durationSec,
+              adTitle: parsed.adTitle,
+              impressions: impressions.slice(0, 8),
+              tracking,
+              errors: errors.slice(0, 4),
+              clickTracking: clickTracking.slice(0, 6),
+            };
+          }
+          lastReason = `${prefix}nomedia`;
+          break;
+        }
       }
-      if (parsed.videoUrl) {
-        await AsyncStorage.setItem(storageKey, String(Date.now())).catch(() => {});
-        return {
-          videoUrl: parsed.videoUrl,
-          clickUrl: parsed.clickUrl,
-          skipOffsetSec: parsed.skipOffsetSec,
-          durationSec: parsed.durationSec,
-          adTitle: parsed.adTitle,
-          impressions: impressions.slice(0, 8),
-          tracking,
-          errors: errors.slice(0, 4),
-          clickTracking: clickTracking.slice(0, 6),
-        };
-      }
-      break;
+      if (useWebView && lastReason === 'wvempty') break;
     }
 
     // Fallback: backend SSRF-safe resolver.
@@ -297,7 +354,8 @@ export async function resolveVastIfEligible(kind: 'preroll' | 'exit'): Promise<V
       clearTimeout(srvTimer);
     }
 
-    logAdEvent({ event: 'ad_no_fill', placement: kind === 'exit' ? 'mobile_vast_exit' : 'mobile_vast_preroll' });
+    const basePlacement = kind === 'exit' ? 'mobile_vast_exit' : 'mobile_vast_preroll';
+    logAdEvent({ event: 'ad_no_fill', placement: `${basePlacement}_${lastReason.slice(0, 12)}` });
     return null;
   } catch {
     return null;

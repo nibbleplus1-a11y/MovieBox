@@ -1,5 +1,6 @@
 package com.cinematv.app.data.remote
 
+import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -93,6 +94,7 @@ object VastAdClient {
         timeoutMs: Long = 3500L,
         defaultSkipSec: Int = 5,
         defaultDurationSec: Int = 15,
+        webViewContext: Context? = null,
     ): VastResolveOutcome = withContext(Dispatchers.IO) {
         val validTags = tagCandidates.map { it.trim() }.filter { isHttp(it) }.distinct()
         if (validTags.isEmpty()) return@withContext VastResolveOutcome(null, "notag")
@@ -104,92 +106,112 @@ object VastAdClient {
             .followRedirects(true)
             .build()
 
-        var lastReason = "empty"
-        for (startTag in validTags) {
-            val impressions = mutableListOf<String>()
-            val errors = mutableListOf<String>()
-            val clickTracking = mutableListOf<String>()
-            val tracking = mutableMapOf<String, MutableList<String>>()
-            var currentUrl = startTag
+        suspend fun fetchViaOkHttp(url: String): Pair<String?, String> = runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", TV_UA)
+                .header("Referer", "https://movieverse.click/")
+                .header("Origin", "https://movieverse.click")
+                .header("Accept", "application/xml, text/xml, */*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Pair(null, "h${resp.code}")
+                } else {
+                    val body = resp.body?.string()?.trim().orEmpty()
+                    if (body.isEmpty()) Pair(null, "empty") else Pair(body, "ok")
+                }
+            }
+        }.getOrElse { err ->
+            val code = if (err is SocketTimeoutException) "timeout" else "io"
+            Pair(null, code)
+        }
 
-            for (hop in 0 until 3) {
-                val fetch = runCatching {
-                    val req = Request.Builder()
-                        .url(currentUrl)
-                        .header("User-Agent", TV_UA)
-                        .header("Referer", "https://movieverse.click/")
-                        .header("Origin", "https://movieverse.click")
-                        .header("Accept", "application/xml, text/xml, */*;q=0.8")
-                        .header("Accept-Language", "en-US,en;q=0.9")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            Pair(null, "h${resp.code}")
+        // Try real Chromium WebView fetch first (if context provided) so ad servers see Chromium TLS/sec-ch-ua.
+        val modes: List<Boolean> = if (webViewContext != null) listOf(true, false) else listOf(false)
+        var lastReason = "empty"
+
+        for (useWebView in modes) {
+            val prefix = if (useWebView) "wv" else ""
+            for (startTag in validTags) {
+                val impressions = mutableListOf<String>()
+                val errors = mutableListOf<String>()
+                val clickTracking = mutableListOf<String>()
+                val tracking = mutableMapOf<String, MutableList<String>>()
+                var currentUrl = startTag
+
+                for (hop in 0 until 3) {
+                    val fetch = if (useWebView && webViewContext != null) {
+                        val r = VastWebViewFetcher.fetchText(webViewContext, currentUrl, perReqMs)
+                        if (!r.ok) {
+                            Pair(null, r.err.ifBlank { "h${r.status}" })
                         } else {
-                            val body = resp.body?.string()?.trim().orEmpty()
+                            val body = r.body.trim()
                             if (body.isEmpty()) Pair(null, "empty") else Pair(body, "ok")
                         }
+                    } else {
+                        fetchViaOkHttp(currentUrl)
                     }
-                }.getOrElse { err ->
-                    val code = when (err) {
-                        is SocketTimeoutException -> "timeout"
-                        else -> "io"
+
+                    val xml = fetch.first
+                    if (xml == null) {
+                        lastReason = "$prefix${fetch.second}"
+                        break
                     }
-                    Pair(null, code)
+
+                    if (!xml.contains("<Ad", ignoreCase = true)) {
+                        lastReason = "${prefix}empty"
+                        break
+                    }
+
+                    val parsed = parseWithDom(xml, defaultSkipSec, defaultDurationSec)
+                        ?: parseWithRegex(xml, defaultSkipSec, defaultDurationSec)
+
+                    if (parsed == null) {
+                        lastReason = "${prefix}parse"
+                        break
+                    }
+
+                    impressions.addAll(parsed.impressions)
+                    errors.addAll(parsed.errors)
+                    clickTracking.addAll(parsed.clickTracking)
+                    parsed.tracking.forEach { (k, v) ->
+                        tracking.getOrPut(k) { mutableListOf() }.addAll(v)
+                    }
+
+                    if (parsed.wrapperUrl != null && isHttp(parsed.wrapperUrl)) {
+                        currentUrl = parsed.wrapperUrl
+                        lastReason = "${prefix}wrap"
+                        continue
+                    }
+
+                    val videoUrl = parsed.videoUrl
+                    if (videoUrl == null) {
+                        lastReason = "$prefix${parsed.failReason ?: "nomedia"}"
+                        break
+                    }
+
+                    return@withContext VastResolveOutcome(
+                        ad = VastAdResult(
+                            videoUrl = videoUrl,
+                            clickUrl = parsed.clickUrl,
+                            skipOffsetSec = parsed.skipOffsetSec,
+                            durationSec = parsed.durationSec,
+                            adTitle = parsed.adTitle,
+                            impressions = impressions.take(8),
+                            tracking = tracking.mapValues { it.value.take(6) },
+                            errors = errors.take(4),
+                            clickTracking = clickTracking.take(6),
+                        ),
+                        reason = if (useWebView) "wvok" else "ok",
+                    )
                 }
-
-                val xml = fetch.first
-                if (xml == null) {
-                    lastReason = fetch.second
-                    break
-                }
-
-                if (!xml.contains("<Ad", ignoreCase = true)) {
-                    lastReason = "empty"
-                    break
-                }
-
-                val parsed = parseWithDom(xml, defaultSkipSec, defaultDurationSec)
-                    ?: parseWithRegex(xml, defaultSkipSec, defaultDurationSec)
-
-                if (parsed == null) {
-                    lastReason = "parse"
-                    break
-                }
-
-                impressions.addAll(parsed.impressions)
-                errors.addAll(parsed.errors)
-                clickTracking.addAll(parsed.clickTracking)
-                parsed.tracking.forEach { (k, v) ->
-                    tracking.getOrPut(k) { mutableListOf() }.addAll(v)
-                }
-
-                if (parsed.wrapperUrl != null && isHttp(parsed.wrapperUrl)) {
-                    currentUrl = parsed.wrapperUrl
-                    lastReason = "wrapfail"
-                    continue
-                }
-
-                val videoUrl = parsed.videoUrl
-                if (videoUrl == null) {
-                    lastReason = parsed.failReason ?: "nomedia"
-                    break
-                }
-
-                return@withContext VastResolveOutcome(
-                    ad = VastAdResult(
-                        videoUrl = videoUrl,
-                        clickUrl = parsed.clickUrl,
-                        skipOffsetSec = parsed.skipOffsetSec,
-                        durationSec = parsed.durationSec,
-                        adTitle = parsed.adTitle,
-                        impressions = impressions.take(8),
-                        tracking = tracking.mapValues { it.value.take(6) },
-                        errors = errors.take(4),
-                        clickTracking = clickTracking.take(6),
-                    ),
-                    reason = "ok",
-                )
+            }
+            // If WebView succeeded in talking to HilltopAds and explicitly returned empty <VAST/>,
+            // don't waste an extra 3s retrying OkHttp on the same IP unless another tag exists.
+            if (useWebView && lastReason == "wvempty") {
+                break
             }
         }
         VastResolveOutcome(null, lastReason)

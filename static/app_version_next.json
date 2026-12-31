@@ -1,9 +1,9 @@
 {
-  "version": "1.7.1",
-  "version_code": 68,
+  "version": "1.7.2",
+  "version_code": 69,
   "download_url": "https://movieverse.click/download/app",
   "cdn_download_url": "https://movieverse.click/download/app",
-  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.1/MovieVerse.apk",
-  "changelog": "MovieVerse v1.7.1 — Cleaner Sponsor Experience & Native Video Ads:\n• 🎬 YouTube-Style In-Player Video Ads — Smooth HTML5 video pre-roll & exit ads with strict skip timer and fail-open watchdog\n• 🛡️ Cleaner Sponsor Cards — Removed auto-loading smartlink WebViews from pre-roll and player modals\n• ⚡ Playback & Stability — Preserves all v1.7.0 fast CDN racing, dub switching, subtitle fixes & in-app feedback",
+  "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/v1.7.2/MovieVerse.apk",
+  "changelog": "MovieVerse v1.7.2 — Real-Chromium VAST Resolver & Cleaner Sponsor Cards:\n• 🎬 Improved Video Ad Fill — Uses an invisible Chromium WebView fetch bridge (zero external ad JS) with fallback diagnostics\n• 🛡️ Cleaner Sponsor Cards — Removed auto-loading smartlink WebViews from pre-roll and player modals\n• ⚡ Playback & Stability — Preserves all v1.7.0 fast CDN racing, dub switching, subtitle fixes & in-app feedback",
   "force_update": true
 }
