@@ -29,7 +29,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 import httpx
 import collections_service
-import sync_service
 
 try:
     from curl_cffi import requests as cr
@@ -8865,102 +8864,6 @@ def _scrub_poisoned_slug_cache():
                     app_cache.cache.pop(bk, None)
     except Exception:
         pass
-
-# ─── ACCOUNTS, CROSS-DEVICE SYNC, KIDS PIN & TV PAIRING ──────────────────────
-def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
-    if not authorization:
-        return None
-    scheme, _, param = authorization.partition(" ")
-    if scheme.lower() == "bearer" and param.strip():
-        return param.strip()
-    return authorization.strip() or None
-
-
-def _require_sync_user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
-    tok = _extract_bearer_token(authorization)
-    user = sync_service.get_user_by_token(tok)
-    if not user:
-        raise HTTPException(status_code=401, detail="Sign in required.")
-    return user
-
-
-@app.post("/api/auth/register")
-async def api_auth_register(request: Request):
-    body = await request.json()
-    res, err = sync_service.register_user(
-        email=str(body.get("email") or ""),
-        password=str(body.get("password") or ""),
-        display_name=str(body.get("display_name") or ""),
-        device_label=str(body.get("device_label") or "web"),
-    )
-    if err:
-        raise HTTPException(status_code=400, detail=err)
-    return res
-
-
-@app.post("/api/auth/login")
-async def api_auth_login(request: Request):
-    body = await request.json()
-    res, err = sync_service.login_user(
-        email=str(body.get("email") or ""),
-        password=str(body.get("password") or ""),
-        device_label=str(body.get("device_label") or "web"),
-    )
-    if err:
-        raise HTTPException(status_code=401, detail=err)
-    return res
-
-
-@app.post("/api/auth/logout")
-async def api_auth_logout(authorization: Optional[str] = Header(None)):
-    sync_service.revoke_token(_extract_bearer_token(authorization))
-    return {"ok": True}
-
-
-@app.get("/api/auth/me")
-def api_auth_me(user: Dict[str, Any] = Depends(_require_sync_user)):
-    return {"user": user}
-
-
-@app.get("/api/sync/state")
-def api_sync_get(user: Dict[str, Any] = Depends(_require_sync_user)):
-    return sync_service.get_sync_state(user["id"])
-
-
-@app.put("/api/sync/state")
-async def api_sync_put(request: Request, user: Dict[str, Any] = Depends(_require_sync_user)):
-    patch = await request.json()
-    if not isinstance(patch, dict):
-        raise HTTPException(status_code=400, detail="Invalid sync payload.")
-    return sync_service.save_sync_state(user["id"], patch)
-
-
-@app.post("/api/sync/pin")
-async def api_sync_pin(request: Request, user: Dict[str, Any] = Depends(_require_sync_user)):
-    body = await request.json()
-    action = str(body.get("action") or "verify").strip().lower()
-    ok, msg = sync_service.manage_parental_pin(user["id"], action, str(body.get("pin") or ""))
-    return {"ok": ok, "message": msg}
-
-
-@app.post("/api/auth/pair/create")
-def api_auth_pair_create():
-    return sync_service.create_tv_pairing()
-
-
-@app.post("/api/auth/pair/approve")
-async def api_auth_pair_approve(request: Request, user: Dict[str, Any] = Depends(_require_sync_user)):
-    body = await request.json()
-    ok, msg = sync_service.approve_tv_pairing(user["id"], str(body.get("code") or ""))
-    if not ok:
-        raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg}
-
-
-@app.get("/api/auth/pair/poll")
-def api_auth_pair_poll(poll_token: str = Query("")):
-    return sync_service.poll_tv_pairing(poll_token)
-
 
 @app.on_event("startup")
 def _warm_feed_on_startup():

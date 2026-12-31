@@ -3,12 +3,7 @@ package com.cinematv.app.data.remote
 import com.cinematv.app.data.model.AdConfigDto
 import com.cinematv.app.data.model.CaptionsResponseDto
 import com.cinematv.app.data.model.CollectionsResponseDto
-import com.cinematv.app.data.model.SyncStateDto
-import com.cinematv.app.data.model.TvPairingCreateDto
-import com.cinematv.app.data.model.TvPairingPollDto
 import com.cinematv.app.data.model.TvVersionDto
-import retrofit2.http.Header
-import retrofit2.http.PUT
 import com.cinematv.app.data.model.DetailResponseDto
 import com.cinematv.app.data.model.EpisodesResponseDto
 import com.cinematv.app.data.model.FeedResponseDto
@@ -85,21 +80,6 @@ interface CinemaApiService {
 
     @GET("api/collections")
     suspend fun getCollections(): CollectionsResponseDto
-
-    @POST("api/auth/pair/create")
-    suspend fun createTvPairing(): TvPairingCreateDto
-
-    @GET("api/auth/pair/poll")
-    suspend fun pollTvPairing(@Query("poll_token") pollToken: String): TvPairingPollDto
-
-    @GET("api/sync/state")
-    suspend fun getSyncState(@Header("Authorization") bearer: String): SyncStateDto
-
-    @PUT("api/sync/state")
-    suspend fun putSyncState(
-        @Header("Authorization") bearer: String,
-        @Body payload: Map<String, @JvmSuppressWildcards Any>,
-    ): SyncStateDto
 
     companion object {
         const val BASE_URL = "https://movieverse.click/"

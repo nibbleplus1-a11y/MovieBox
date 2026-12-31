@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,94 +47,10 @@ class CinemaRepository(
 
     val watchlistFlow: Flow<List<CinemaItem>> = prefs.watchlistFlow
     val continueWatchingFlow: Flow<List<CinemaItem>> = prefs.continueWatchingFlow
-    val syncSessionFlow: Flow<UserPreferencesStore.SyncSession> = prefs.syncSessionFlow
 
     suspend fun toggleWatchlist(item: CinemaItem): Boolean = prefs.toggleWatchlist(item)
 
     suspend fun removeFromContinueWatching(subjectId: String) = prefs.removeFromContinueWatching(subjectId)
-
-    suspend fun createTvPairing() = runCatching { api.createTvPairing() }.getOrNull()
-
-    suspend fun pollTvPairing(pollToken: String) = runCatching { api.pollTvPairing(pollToken) }.getOrNull()
-
-    suspend fun saveSyncSession(token: String, displayName: String, email: String) =
-        prefs.saveSyncSession(token, displayName, email)
-
-    suspend fun clearSyncSession() = prefs.clearSyncSession()
-
-    suspend fun syncNowWithCloud(explicitToken: String = ""): Pair<Boolean, String> {
-        val tok = explicitToken.ifBlank { prefs.syncSessionFlow.first().token }
-        if (tok.isBlank()) return false to "TV is not linked to an account yet."
-        val bearer = "Bearer $tok"
-        return runCatching {
-            val remote = api.getSyncState(bearer)
-            val localWl = prefs.watchlistFlow.first()
-            val localCw = prefs.continueWatchingFlow.first()
-
-            fun mapToItem(m: Map<String, Any>): CinemaItem? {
-                val sid = (m["subject_id"] ?: m["id"])?.toString()?.trim().orEmpty()
-                if (sid.isEmpty()) return null
-                val durMs = (((m["duration"] as? Number)?.toDouble() ?: 0.0) * 1000.0).toLong()
-                val curMs = (((m["currentTime"] as? Number)?.toDouble() ?: 0.0) * 1000.0).toLong()
-                val prog = ((m["progress"] as? Number)?.toFloat() ?: 0f) / 100f
-                val ratio = when {
-                    prog > 0f -> prog.coerceIn(0f, 1f)
-                    durMs > 0L -> (curMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-                    else -> 0f
-                }
-                return CinemaItem(
-                    id = sid,
-                    title = (m["title"]?.toString() ?: "Movie").take(120),
-                    posterUrl = (m["cover"]?.toString() ?: ""),
-                    backdropUrl = (m["cover"]?.toString() ?: ""),
-                    year = "",
-                    rating = "",
-                    genre = "",
-                    type = m["type"]?.toString() ?: "Movie",
-                    progressRatio = ratio,
-                    resumePositionMs = curMs,
-                    resumeSeason = (m["season"] as? Number)?.toInt() ?: 0,
-                    resumeEpisode = (m["episode"] as? Number)?.toInt() ?: 0,
-                )
-            }
-
-            fun itemToMap(it: CinemaItem): Map<String, Any> = mapOf(
-                "subject_id" to it.id,
-                "title" to it.title,
-                "cover" to it.posterUrl,
-                "type" to it.type,
-                "season" to it.resumeSeason,
-                "episode" to it.resumeEpisode,
-                "currentTime" to (it.resumePositionMs / 1000.0),
-                "progress" to (it.progressRatio * 100.0),
-                "savedAt" to System.currentTimeMillis(),
-            )
-
-            val wlMap = linkedMapOf<String, CinemaItem>()
-            localWl.forEach { wlMap[it.id] = it }
-            remote.watchlist.mapNotNull(::mapToItem).forEach { wlMap.putIfAbsent(it.id, it) }
-            val mergedWl = wlMap.values.toList().take(100)
-
-            val cwMap = linkedMapOf<String, CinemaItem>()
-            localCw.forEach { cwMap[it.id] = it }
-            remote.continueWatching.mapNotNull(::mapToItem).forEach { cwMap.putIfAbsent(it.id, it) }
-            val mergedCw = cwMap.values.toList().take(15)
-
-            prefs.replaceWatchlist(mergedWl)
-            prefs.replaceContinueWatching(mergedCw)
-
-            api.putSyncState(
-                bearer,
-                mapOf(
-                    "watchlist" to mergedWl.map(::itemToMap),
-                    "continue_watching" to mergedCw.map(::itemToMap),
-                ),
-            )
-            true to "Synced Watchlist (${mergedWl.size}) & Continue Watching (${mergedCw.size})"
-        }.getOrElse { err ->
-            false to (err.message?.takeIf { it.isNotBlank() } ?: "Sync failed.")
-        }
-    }
 
     suspend fun getCollectionsShelves(): List<CinemaShelf> = runCatching {
         val cols = api.getCollections()

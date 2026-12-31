@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,38 +81,6 @@ fun FeedbackScreen(
     var statusMessage by remember { mutableStateOf("") }
 
     val firstFocus = remember(contentFocusRequester) { contentFocusRequester ?: FocusRequester() }
-    val syncSession by repository.syncSessionFlow.collectAsState(initial = com.cinematv.app.data.local.UserPreferencesStore.SyncSession())
-    var pairingCode by remember { mutableStateOf("") }
-    var pairingPollToken by remember { mutableStateOf("") }
-    var pairingStatus by remember { mutableStateOf("") }
-    var pairingBusy by remember { mutableStateOf(false) }
-
-    LaunchedEffect(pairingPollToken) {
-        if (pairingPollToken.isBlank()) return@LaunchedEffect
-        repeat(40) {
-            kotlinx.coroutines.delay(3000L)
-            val poll = repository.pollTvPairing(pairingPollToken) ?: return@repeat
-            when (poll.status) {
-                "approved" -> {
-                    val user = poll.user
-                    if (poll.token.isNotBlank() && user != null) {
-                        repository.saveSyncSession(poll.token, user.displayName, user.email)
-                        pairingCode = ""
-                        pairingPollToken = ""
-                        val (_, syncMsg) = repository.syncNowWithCloud(poll.token)
-                        pairingStatus = "Linked to ${user.displayName.ifBlank { user.email }} · $syncMsg"
-                        return@LaunchedEffect
-                    }
-                }
-                "expired" -> {
-                    pairingStatus = "Code expired — press Link TV for a new code."
-                    pairingCode = ""
-                    pairingPollToken = ""
-                    return@LaunchedEffect
-                }
-            }
-        }
-    }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(100L)
         runCatching { firstFocus.requestFocus() }
@@ -399,130 +366,6 @@ fun FeedbackScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Cross-Device Account & TV 6-Digit Pairing Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(CinemaColors.DeepSurface)
-                    .border(BorderStroke(1.dp, CinemaColors.GlassBorder), RoundedCornerShape(14.dp))
-                    .padding(18.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Cross-Device Sync (Phone · Web · TV)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = CinemaColors.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (syncSession.token.isNotBlank()) {
-                        Text(
-                            text = "Linked as ${syncSession.displayName.ifBlank { syncSession.email }}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CinemaColors.EmeraldBadge,
-                        )
-                        if (pairingStatus.isNotBlank()) {
-                            Text(
-                                text = pairingStatus,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinemaColors.TextSecondary,
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = {
-                                    if (pairingBusy) return@Button
-                                    pairingBusy = true
-                                    scope.launch {
-                                        val (_, msg) = repository.syncNowWithCloud()
-                                        pairingBusy = false
-                                        pairingStatus = msg
-                                    }
-                                },
-                                enabled = !pairingBusy,
-                                colors = ButtonDefaults.colors(
-                                    containerColor = CinemaColors.PrimeBlue,
-                                    contentColor = Color.White,
-                                    focusedContainerColor = Color.White,
-                                    focusedContentColor = CinemaColors.ObsidianBg,
-                                ),
-                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                            ) {
-                                Text(if (pairingBusy) "Syncing..." else "Sync Now", fontWeight = FontWeight.Bold)
-                            }
-                            Button(
-                                onClick = {
-                                    pairingStatus = ""
-                                    scope.launch { repository.clearSyncSession() }
-                                },
-                                colors = ButtonDefaults.colors(
-                                    containerColor = CinemaColors.ElevatedCard,
-                                    contentColor = Color.White,
-                                    focusedContainerColor = Color(0xFFE50914),
-                                    focusedContentColor = Color.White,
-                                ),
-                                shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                            ) {
-                                Text("Unlink TV Account", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = "Generate a 6-digit code and enter it in MovieVerse Settings on your phone or browser to sync Watchlist & Continue Watching.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CinemaColors.TextSecondary,
-                        )
-                        if (pairingCode.isNotBlank()) {
-                            Text(
-                                text = "TV Code: ${pairingCode.chunked(3).joinToString(" ")}",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = CinemaColors.ElectricCyan,
-                                fontWeight = FontWeight.Black,
-                            )
-                        }
-                        if (pairingStatus.isNotBlank()) {
-                            Text(
-                                text = pairingStatus,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CinemaColors.TextPrimary,
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                if (pairingBusy) return@Button
-                                pairingBusy = true
-                                scope.launch {
-                                    val pair = repository.createTvPairing()
-                                    pairingBusy = false
-                                    if (pair != null && pair.code.isNotBlank()) {
-                                        pairingCode = pair.code
-                                        pairingPollToken = pair.pollToken
-                                        pairingStatus = "Waiting for approval from your signed-in phone or browser..."
-                                    } else {
-                                        pairingStatus = "Could not create pairing code — check connection."
-                                    }
-                                }
-                            },
-                            enabled = !pairingBusy,
-                            colors = ButtonDefaults.colors(
-                                containerColor = CinemaColors.ElevatedCard,
-                                contentColor = Color.White,
-                                focusedContainerColor = CinemaColors.PrimeBlue,
-                                focusedContentColor = Color.White,
-                            ),
-                            shape = ButtonDefaults.shape(RoundedCornerShape(10.dp)),
-                        ) {
-                            Text(
-                                text = if (pairingBusy) "Generating..." else if (pairingCode.isNotBlank()) "Refresh Pairing Code" else "Link TV Account",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
                 }
             }
         }

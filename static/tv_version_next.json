@@ -1,8 +1,8 @@
 {
-  "version": "1.5.6",
-  "version_code": 33,
+  "version": "1.5.7",
+  "version_code": 34,
   "download_url": "https://movieverse.click/download/tv",
   "fallback_url": "https://github.com/nibbleplus1-a11y/MovieBox/releases/download/tv-latest/MovieVerse-TV.apk",
-  "changelog": "CinemaTV v1.5.6 — Franchises, CW Remove, QoE Telemetry & TV Pairing:\n• 🎬 Franchises & Seasonal Collections — New holiday and movie marathon rows directly on Home\n• ✖️ Manage Continue Watching — D-pad friendly button row to remove individual unfinished titles\n• 🔗 TV Account Pairing & QoE — Link your TV to your MovieVerse account with a 6-digit code + automatic playback health telemetry",
+  "changelog": "CinemaTV v1.5.7 — Franchises, CW Remove & Playback Telemetry:\n• 🎬 Franchises & Seasonal Collections — Curated holiday and movie marathon rows directly on Home\n• ✖️ Manage Continue Watching — D-pad friendly button row to remove individual unfinished titles\n• 📊 Playback QoE & Subtitle Memory — Automatic playback health diagnostics + persistent subtitle style & ±0.5s sync delay",
   "force_update": true
 }
