@@ -3594,7 +3594,7 @@ class MovieBoxEngine:
                 })
 
         _VERIFIED_PAKISTANI_DRAMAS = [
-            {"title": "Dar E Nijaat [Urdu]", "subject_id": "4646055293233816640", "subject_type": 2, "detail_path": "dar-e-nijaat-urdu-e3uWnRUYcx5", "cover": "https://pbcdnw.aoneroom.com/image/2026/07/16/7d1064646fac8ebcfc102677e7e97669.jpg", "rating": "6.6", "genre": "Drama", "year": "2026", "type": "TV Series"},
+            {"title": "Dar-e-Nijaat", "subject_id": "3244859583424358904", "subject_type": 2, "detail_path": "dar-e-nijaat-EIGiJCsuHR3", "cover": "https://pbcdnw.aoneroom.com/image/2026/07/16/7d1064646fac8ebcfc102677e7e97669.jpg", "rating": "6.6", "genre": "Drama", "year": "2026", "type": "TV Series"},
             {"title": "Hurmat [Urdu]", "subject_id": "1449535422308280064", "subject_type": 2, "detail_path": "hurmat-urdu-oc4uWY1T4J1", "cover": "https://pbcdnw.aoneroom.com/image/2026/10/21/4265cd366053ac2be1f3c61e0f1f5ff8.jpeg", "rating": "7.0", "genre": "Drama", "year": "2026", "type": "TV Series"},
             {"title": "Mitti De Baway", "subject_id": "9221458411492110864", "subject_type": 2, "detail_path": "mitti-de-baway-QiUmNyoncZa", "cover": "https://pbcdnw.aoneroom.com/image/2026/08/26/e7b8eaf4049e09b4a3406034e960d4c2.jpg", "rating": "6.1", "genre": "Drama,Romance", "year": "2023", "type": "TV Series"},
             {"title": "Kabhi Main Kabhi Tum", "subject_id": "4498440180868731576", "subject_type": 2, "detail_path": "kabhi-main-kabhi-tum-0SFCJ12Uim5", "cover": "https://pbcdnw.aoneroom.com/image/2026/01/26/f28021302e6bcb6d2736467f1d5cb61a.jpg", "rating": "9.0", "genre": "Drama", "year": "2024", "type": "TV Series"},
