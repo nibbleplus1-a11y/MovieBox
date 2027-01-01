@@ -4361,7 +4361,7 @@ def _search_cinemeta_fallback(query: str, limit: int = 20) -> List[Dict[str, Any
     def _fetch_cat(cat: str):
         try:
             url = f"https://v3-cinemeta.strem.io/catalog/{cat}/top/search={encoded}.json"
-            r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=3.5)
+            r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=3.5, follow_redirects=True)
             if r.status_code == 200:
                 return cat, (r.json().get("metas", []) or [])
         except Exception:
@@ -4791,12 +4791,14 @@ def get_detail(subject_id: str, response: Response, title: Optional[str] = Query
             for cat in ("movie", "series"):
                 try:
                     c_url = f"https://v3-cinemeta.strem.io/meta/{cat}/{subject_id}.json"
-                    c_resp = httpx.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                    c_resp = httpx.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5, follow_redirects=True)
                     if c_resp.status_code == 200:
                         c_meta = c_resp.json().get("meta", {})
                         if c_meta and c_meta.get("name"):
                             m_is_ser = (cat == "series" or c_meta.get("type") == "series")
                             c_genres = c_meta.get("genres", [])
+                            c_dir = c_meta.get("director")
+                            c_cast = c_meta.get("cast")
                             res = {
                                 "subject_id": subject_id,
                                 "original_subject_id": subject_id,
@@ -4812,19 +4814,24 @@ def get_detail(subject_id: str, response: Response, title: Optional[str] = Query
                                 "imdb_rating": str(c_meta.get("imdbRating") or "7.5"),
                                 "content_rating": c_meta.get("certification") or c_meta.get("ageRating") or c_meta.get("rated"),
                                 "genre": ", ".join(c_genres) if isinstance(c_genres, list) else str(c_meta.get("genre", "Drama")),
+                                "country": c_meta.get("country") or None,
+                                "director": ", ".join(c_dir) if isinstance(c_dir, list) else (str(c_dir) if c_dir else None),
+                                "cast": ", ".join(c_cast[:6]) if isinstance(c_cast, list) else (str(c_cast) if c_cast else None),
                                 "cover": normalize_cover(c_meta.get("poster")),
                                 "backdrop": normalize_cover(c_meta.get("background") or c_meta.get("poster")),
                                 "detail_path": None,
                                 "dubs": [],
                                 "seasons": []
                             }
-                            # Also harvest any available dubs for this title from MovieBox
+                            # Also harvest any available dubs for this exact title from MovieBox
                             try:
                                 mbox_hits = engine.search(c_meta.get("name"), per_page=10)
                                 tt_dubs = []
                                 for hit in mbox_hits:
                                     h_sid = str(hit.get("subject_id") or "")
                                     if not h_sid or h_sid.startswith("tt"):
+                                        continue
+                                    if not _is_sibling_title_match(c_meta.get("name") or "", hit.get("title") or ""):
                                         continue
                                     d_list = engine.discover_all_audio_versions(h_sid, data=hit, detail_path=hit.get("detail_path"))
                                     if d_list and len(d_list) > len(tt_dubs):
@@ -4934,7 +4941,7 @@ def _enrich_seasons_with_thumbs(season_list: List[Dict[str, Any]], title: Option
         thumb_map = app_cache.get(thumb_cache_key)
         if thumb_map is None:
             thumb_map = {}
-            cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5)
+            cr = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{ep_imdb}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5, follow_redirects=True)
             if cr.status_code == 200:
                 for v in (cr.json().get("meta", {}).get("videos") or []):
                     se_n = int(v.get("season") or 0)
@@ -4990,7 +4997,7 @@ def get_episodes(subject_id: str, response: Response, _bust: Optional[str] = Que
             if cached is not None:
                 return {"subject_id": subject_id, "seasons": cached}
         try:
-            r = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{subject_id}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+            r = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{subject_id}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=6, follow_redirects=True)
             if r.status_code == 200:
                 videos = r.json().get("meta", {}).get("videos") or []
                 by_season: Dict[int, List[Dict[str, Any]]] = {}
@@ -5099,7 +5106,7 @@ def resolve_imdb_id(title: str, year: Optional[str] = None, is_series: bool = Fa
     cat = "series" if is_series else "movie"
     try:
         url = f"https://v3-cinemeta.strem.io/catalog/{cat}/top/search={urllib.parse.quote(clean_title)}.json"
-        r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+        r = httpx.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5, follow_redirects=True)
         metas = r.json().get("metas", [])
         if metas:
             matching_metas = [m for m in metas if is_title_match(clean_title, m.get("name") or "")]
@@ -6492,12 +6499,14 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                 for cat in ("movie", "series"):
                     try:
                         c_url = f"https://v3-cinemeta.strem.io/meta/{cat}/{sid}.json"
-                        c_resp = httpx.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                        c_resp = httpx.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5, follow_redirects=True)
                         if c_resp.status_code == 200:
                             c_meta = c_resp.json().get("meta", {})
                             if c_meta and c_meta.get("name"):
                                 m_is_ser = (cat == "series" or c_meta.get("type") == "series")
                                 c_genres = c_meta.get("genres", [])
+                                c_dir = c_meta.get("director")
+                                c_cast = c_meta.get("cast")
                                 det = {
                                     "subject_id": sid,
                                     "original_subject_id": sid,
@@ -6512,6 +6521,9 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                                     "duration_formatted": c_meta.get("runtime", "2h"),
                                     "imdb_rating": str(c_meta.get("imdbRating") or "7.5"),
                                     "genre": ", ".join(c_genres) if isinstance(c_genres, list) else str(c_meta.get("genre", "Drama")),
+                                    "country": c_meta.get("country") or None,
+                                    "director": ", ".join(c_dir) if isinstance(c_dir, list) else (str(c_dir) if c_dir else None),
+                                    "cast": ", ".join(c_cast[:6]) if isinstance(c_cast, list) else (str(c_cast) if c_cast else None),
                                     "cover": normalize_cover(c_meta.get("poster")),
                                     "backdrop": normalize_cover(c_meta.get("background") or c_meta.get("poster")),
                                     "detail_path": None,
