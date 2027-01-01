@@ -2873,7 +2873,8 @@ class MovieBoxEngine:
             "seasons": seasons_res
         }
         if res.get("title"):
-            app_cache.set(cache_key, res, ttl=1800)
+            is_series_det = (res.get("subject_type") == 2 or res.get("type") in ("Series", "TV Series"))
+            app_cache.set(cache_key, res, ttl=300 if is_series_det else 1800)
             if dubs:
                 dub_batch: Dict[str, Any] = {f"unified_dubs_v2:{main_id}": dubs}
                 parent_batch: Dict[str, str] = {}
@@ -2890,13 +2891,14 @@ class MovieBoxEngine:
                     app_cache.set_many(parent_batch, ttl=7200)
         return res
 
-    def get_episodes(self, subject_id: str) -> List[Dict[str, Any]]:
+    def get_episodes(self, subject_id: str, force_refresh: bool = False) -> List[Dict[str, Any]]:
         if not subject_id or subject_id == "None":
             return []
         cache_key = f"episodes:{subject_id}"
-        cached = app_cache.get(cache_key)
-        if cached is not None:
-            return cached
+        if not force_refresh:
+            cached = app_cache.get(cache_key)
+            if cached is not None:
+                return cached
         url = f"/wefeed-mobile-bff/subject-api/season-info?subjectId={subject_id}"
         res = self.api_request("GET", url)
         seasons = res.get("data", {}).get("seasons", [])
@@ -2920,7 +2922,7 @@ class MovieBoxEngine:
                 "episodes": ep_list,
                 "resolutions": s.get("resolutions", [])
             })
-        app_cache.set(cache_key, season_list, ttl=1800)
+        app_cache.set(cache_key, season_list, ttl=300)
         return season_list
 
     def get_streams(self, subject_id: str, season: int = 0, episode: int = 0, detail_path: Optional[str] = None, client_ip: Optional[str] = None, allow_details_fallback: bool = True) -> List[Dict[str, Any]]:
@@ -4973,14 +4975,20 @@ def _enrich_seasons_with_thumbs(season_list: List[Dict[str, Any]], title: Option
         return season_list
 
 @app.get("/episodes/{subject_id}")
-def get_episodes(subject_id: str):
+def get_episodes(subject_id: str, response: Response, _bust: Optional[str] = Query(None)):
+    add_cache_headers(response, max_age=120, stale_while_revalidate=60)
     if not subject_id or subject_id == "None":
         return {"subject_id": subject_id, "seasons": []}
+    if _bust:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        app_cache.delete(f"episodes:{subject_id}")
+        app_cache.delete(f"details:{subject_id}")
     if subject_id.startswith("tt"):
         cache_key = f"episodes:{subject_id}"
-        cached = app_cache.get(cache_key)
-        if cached is not None:
-            return {"subject_id": subject_id, "seasons": cached}
+        if not _bust:
+            cached = app_cache.get(cache_key)
+            if cached is not None:
+                return {"subject_id": subject_id, "seasons": cached}
         try:
             r = httpx.get(f"https://v3-cinemeta.strem.io/meta/series/{subject_id}.json", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
             if r.status_code == 200:
@@ -5014,7 +5022,7 @@ def get_episodes(subject_id: str):
         except Exception:
             pass
         return {"subject_id": subject_id, "seasons": []}
-    season_list = engine.get_episodes(subject_id)
+    season_list = engine.get_episodes(subject_id, force_refresh=bool(_bust))
     if season_list:
         det_cached = app_cache.get(f"details:{subject_id}") or app_cache.get(f"card:{subject_id}") or {}
         season_list = _enrich_seasons_with_thumbs(
