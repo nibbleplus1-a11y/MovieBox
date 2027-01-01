@@ -309,6 +309,7 @@ data class PlayerUiState(
     val activeSubtitle: SubtitleOption? = null,
     val subtitleCues: List<SubtitleCue> = emptyList(),
     val useProxy: Boolean = false,
+    val qualityLocked: Boolean = false,
     val resolvedLanguage: String? = null,
     val dubs: List<DubTrack> = emptyList(),
     val activeDubId: String = "",
@@ -457,7 +458,22 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
     }
 
     fun selectQuality(option: StreamOption) {
-        _uiState.value = _uiState.value.copy(activeStream = option, useProxy = false)
+        failedDirectUrls.remove(option.url)
+        _uiState.value = _uiState.value.copy(
+            activeStream = option,
+            useProxy = false,
+            qualityLocked = true,
+        )
+    }
+
+    fun selectAutoQuality() {
+        val best = pickBestStream(_uiState.value.streams) ?: return
+        failedDirectUrls.clear()
+        _uiState.value = _uiState.value.copy(
+            activeStream = best,
+            useProxy = false,
+            qualityLocked = false,
+        )
     }
 
     fun selectSubtitle(sub: SubtitleOption?) {
@@ -495,6 +511,7 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
                     subtitles = newSubs,
                     activeSubtitle = keepSub,
                     useProxy = false,
+                    qualityLocked = false,
                     resolvedLanguage = dub.label,
                     activeDubId = dub.subjectId,
                     dubs = if (bundle.dubs.isNotEmpty()) bundle.dubs else _uiState.value.dubs
@@ -536,9 +553,23 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         repository.prewarmPlayback(subjectId, nx.season, nx.episode, cur.detailPath)
     }
 
-    fun switchToProxyFallback(): Boolean {
+    fun switchToProxyFallback(fromError: Boolean = false): Boolean {
         val cur = _uiState.value
         val active = cur.activeStream ?: return false
+        val canProxy = !active.url.contains("/api/torrent/stream/") && !active.url.contains("/api/sports/")
+
+        // Respect manual quality lock: never downgrade on buffering stalls.
+        // On a hard PlaybackException, retry the SAME quality via proxy before falling back.
+        if (cur.qualityLocked) {
+            if (!fromError) return false
+            if (!cur.useProxy && canProxy) {
+                failedDirectUrls.add(active.url)
+                _uiState.value = cur.copy(useProxy = true)
+                return true
+            }
+            // Both direct and proxy threw a hard error — fall through and unlock so playback can recover
+        }
+
         if (!cur.useProxy) {
             failedDirectUrls.add(active.url)
         }
@@ -556,10 +587,9 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
             )
             .firstOrNull()
         if (nextDirect != null) {
-            _uiState.value = cur.copy(activeStream = nextDirect, useProxy = false)
+            _uiState.value = cur.copy(activeStream = nextDirect, useProxy = false, qualityLocked = false)
             return true
         }
-        val canProxy = !active.url.contains("/api/torrent/stream/") && !active.url.contains("/api/sports/")
         if (!cur.useProxy && canProxy) {
             _uiState.value = cur.copy(useProxy = true)
             return true
@@ -569,7 +599,8 @@ class PlayerViewModel(private val repository: CinemaRepository) : ViewModel() {
         if (next != null) {
             _uiState.value = cur.copy(
                 activeStream = next,
-                useProxy = !next.url.contains("/api/torrent/stream/") && !next.url.contains("/api/sports/")
+                useProxy = !next.url.contains("/api/torrent/stream/") && !next.url.contains("/api/sports/"),
+                qualityLocked = false,
             )
             return true
         }

@@ -537,7 +537,7 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 emitTvQoe("error", errorCode = "exo_${error.errorCode}")
-                viewModel.switchToProxyFallback()
+                viewModel.switchToProxyFallback(fromError = true)
             }
         }
         exoPlayer.addListener(listener)
@@ -633,17 +633,18 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-failover or step down bitrate if buffering stalls (>18s on initial large-moov start, >10s mid-play/Live)
-    LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.loading, showPreroll, showPauseAd) {
-        if (isBuffering && !state.loading && !showPreroll && !showPauseAd && activeStream != null) {
+    // Auto-failover or step down bitrate if buffering stalls (>18s on initial large-moov start, >10s mid-play/Live).
+    // Never downgrade when the user explicitly locked a quality in the Video Quality menu.
+    LaunchedEffect(isBuffering, activeStream?.url, state.useProxy, state.qualityLocked, state.loading, showPreroll, showPauseAd) {
+        if (isBuffering && !state.qualityLocked && !state.loading && !showPreroll && !showPauseAd && activeStream != null) {
             val stallBudgetMs = when {
                 subjectId.startsWith("sport_") -> 10_000L
                 currentPositionMs < 2_000L -> 18_000L
                 else -> 10_000L
             }
             delay(stallBudgetMs)
-            if (isBuffering && !state.loading && !showPreroll && !showPauseAd) {
-                viewModel.switchToProxyFallback()
+            if (isBuffering && !state.qualityLocked && !state.loading && !showPreroll && !showPauseAd) {
+                viewModel.switchToProxyFallback(fromError = false)
             }
         }
     }
@@ -1949,11 +1950,20 @@ fun PlayerScreen(
         }
 
         if (showQualityMenu) {
+            val qualityItems = listOf("Auto (Smart)" to !state.qualityLocked) +
+                state.streams.map { opt ->
+                    val label = if (opt == activeStream && state.qualityLocked) "${opt.quality} (Locked)" else opt.quality
+                    label to (opt == activeStream && state.qualityLocked)
+                }
             PickerOverlay(
                 title = "Video Quality",
-                items = state.streams.map { it.quality to (it == activeStream) },
+                items = qualityItems,
                 onSelect = { index ->
-                    viewModel.selectQuality(state.streams[index])
+                    if (index == 0) {
+                        viewModel.selectAutoQuality()
+                    } else {
+                        viewModel.selectQuality(state.streams[index - 1])
+                    }
                     showQualityMenu = false
                 },
                 onDismiss = { showQualityMenu = false },
