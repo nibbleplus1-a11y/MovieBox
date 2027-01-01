@@ -2891,6 +2891,11 @@ class MovieBoxEngine:
                     app_cache.set_many(parent_batch, ttl=7200)
         return res
 
+    # Exact same-audio duplicate series uploads (e.g., Urdu drama uploaded twice where one copy lags behind).
+    _SERIES_SAME_AUDIO_ALIASES: Dict[str, Tuple[str, str]] = {
+        "4646055293233816640": ("3244859583424358904", "dar-e-nijaat-EIGiJCsuHR3"),
+    }
+
     def get_episodes(self, subject_id: str, force_refresh: bool = False) -> List[Dict[str, Any]]:
         if not subject_id or subject_id == "None":
             return []
@@ -2902,10 +2907,36 @@ class MovieBoxEngine:
         url = f"/wefeed-mobile-bff/subject-api/season-info?subjectId={subject_id}"
         res = self.api_request("GET", url)
         seasons = res.get("data", {}).get("seasons", [])
-        season_list = []
+        by_season: Dict[int, Dict[str, Any]] = {}
         for s in seasons:
             se_num = int(s.get("se") or 1)
             max_ep = int(s.get("maxEp") or 1)
+            by_season[se_num] = {
+                "max_ep": max_ep,
+                "resolutions": s.get("resolutions", []),
+            }
+
+        alias_info = self._SERIES_SAME_AUDIO_ALIASES.get(str(subject_id))
+        if alias_info:
+            try:
+                alias_seasons = self.get_episodes(alias_info[0], force_refresh=force_refresh)
+                for a_s in (alias_seasons or []):
+                    a_se = int(a_s.get("season") or 1)
+                    a_max = int(a_s.get("episode_count") or len(a_s.get("episodes") or []) or 0)
+                    if a_max <= 0:
+                        continue
+                    prev = by_season.get(a_se)
+                    if prev is None or a_max > prev["max_ep"]:
+                        by_season[a_se] = {
+                            "max_ep": a_max,
+                            "resolutions": (prev or {}).get("resolutions") or a_s.get("resolutions", []),
+                        }
+            except Exception:
+                pass
+
+        season_list = []
+        for se_num in sorted(by_season.keys()):
+            max_ep = by_season[se_num]["max_ep"]
             ep_list = [
                 {
                     "season": se_num,
@@ -2920,7 +2951,7 @@ class MovieBoxEngine:
                 "season_number": se_num,
                 "episode_count": max_ep,
                 "episodes": ep_list,
-                "resolutions": s.get("resolutions", [])
+                "resolutions": by_season[se_num]["resolutions"]
             })
         app_cache.set(cache_key, season_list, ttl=300)
         return season_list
@@ -6728,6 +6759,26 @@ async def get_streams(request: Request, subject_id: str, response: Response, se:
                     return True
                 return "english" in cl
             return cc == req_audio_code or (req_audio_label and req_audio_label.lower() in cl)
+
+        # Exact same-audio duplicate series fallback (e.g., Dar E Nijaat [Urdu] -> Dar-e-Nijaat for Ep 43)
+        alias_info = engine._SERIES_SAME_AUDIO_ALIASES.get(str(subject_id))
+        if len(streams) == 0 and alias_info and not is_coming_soon and not strict_mode:
+            alias_sid, alias_dp = alias_info
+            try:
+                alias_streams = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        _bg_executor,
+                        lambda: engine.get_streams(alias_sid, season=local_se, episode=local_ep, detail_path=alias_dp, client_ip=client_ip),
+                    ),
+                    timeout=8.0,
+                )
+                if isinstance(alias_streams, list) and len(alias_streams) > 0:
+                    streams = alias_streams
+                    resolved_subject_id = alias_sid
+                    resolved_language = req_audio_label or "Urdu"
+                    detail_path = alias_dp
+            except Exception:
+                pass
 
         if len(streams) == 0 and not is_coming_soon and not strict_mode and time.monotonic() < fallback_deadline:
             if not dubs or len(dubs) <= 1:
