@@ -20,7 +20,10 @@
     "direct_link": "https://asiafilm.org/4/c59f31c3db10b336a8c574304c2e9b41",
     "native_banner_enabled": true,
     "banner_key": "f3918f5d4e57ad6e121654525d08f492",
-    "banner_keys": []
+    "banner_keys": [
+      { "key": "f3918f5d4e57ad6e121654525d08f492", "w": 320, "h": 50 },
+      { "key": "f0e357bf1de8238de83f95bd8dd9cd6f", "w": 300, "h": 250 }
+    ]
   },
   "hilltopads": {
     "enabled": true,

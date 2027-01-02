@@ -78,6 +78,15 @@
       var fbUrl = (params.get('fallback') || '').trim();
       var card = document.getElementById('fallbackCard');
       if (card) {
+        if (_mvSize[1] === 250) {
+          card.style.width = '300px';
+          card.style.height = '250px';
+          card.style.flexDirection = 'column';
+          card.style.justifyContent = 'center';
+          card.style.textAlign = 'center';
+          card.style.padding = '20px';
+          document.body.style.minHeight = '250px';
+        }
         if (/^https?:\/\//i.test(fbUrl)) {
           card.href = fbUrl;
         } else if (slot === '2') {

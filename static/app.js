@@ -687,13 +687,7 @@ const AdEngine = {
         };
 
         if (slotId === 'inFeedAdContainer') {
-            const seen = new Set();
-            const unique = active.filter((item) => {
-                if (seen.has(item.key)) return false;
-                seen.add(item.key);
-                return true;
-            });
-            el.innerHTML = unique.map((item, idx) => buildIframe(item, idx + 1, idx % 2 === 1 ? 'secondary' : 'primary')).join('');
+            el.innerHTML = buildIframe(active[0], 1, 'primary');
             this._logEvent('ad_impression', 'web_infeed_banner');
             return;
         }
