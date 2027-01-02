@@ -50,6 +50,7 @@ export const VastVideoOverlay: React.FC<VastVideoOverlayProps> = ({
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [started, setStarted] = useState(false);
+  const [forceSkip, setForceSkip] = useState(false);
 
   const fireOnce = (key: string, urls?: string[]) => {
     if (!urls?.length || firedRef.current.has(key)) return;
@@ -60,18 +61,32 @@ export const VastVideoOverlay: React.FC<VastVideoOverlayProps> = ({
   const finish = (skipped: boolean) => {
     if (doneRef.current) return;
     doneRef.current = true;
+    try {
+      webRef.current?.injectJavaScript(`(function(){var v=document.getElementById('v');if(v){v.pause();v.removeAttribute('src');v.load();}})();true;`);
+    } catch {}
     onFinished(skipped);
   };
 
   useEffect(() => {
     onSkipAllowedChanged?.(false);
+    // If no real video frame arrives within 4.5s, unlock Skip immediately so users are never trapped.
+    const unlockTimer = setTimeout(() => {
+      if (!startedRef.current && !doneRef.current) {
+        setForceSkip(true);
+        onSkipAllowedChanged?.(true);
+      }
+    }, 4500);
+    // Auto-close cleanly at 6.5s if the VAST media still hasn't decoded a frame.
     const stallTimer = setTimeout(() => {
       if (!startedRef.current && !doneRef.current) {
         logAdEvent({ event: 'ad_no_fill', placement: `${placement}_stall` });
         finish(false);
       }
-    }, 5000);
-    return () => clearTimeout(stallTimer);
+    }, 6500);
+    return () => {
+      clearTimeout(unlockTimer);
+      clearTimeout(stallTimer);
+    };
   }, [ad.videoUrl]);
 
   useEffect(() => {
@@ -132,79 +147,87 @@ export const VastVideoOverlay: React.FC<VastVideoOverlayProps> = ({
     Linking.openURL(ad.clickUrl).catch(() => {});
   };
 
-  const canSkip = secondsLeft <= 0;
+  const canSkip = forceSkip || secondsLeft <= 0;
+  const bottomPad = Math.max(safeBottom, 12);
+  const topPad = Math.max(safeTop, 8);
 
+  // NOTE: Do NOT wrap Android WebView in renderToHardwareTextureAndroid or force androidLayerType="hardware" —
+  // Chromium SurfaceView/TextureView inside RN Modals renders a black frame on many Android devices.
   return (
-    <View style={styles.root} renderToHardwareTextureAndroid collapsable={false}>
-      <WebView
-        ref={webRef}
-        source={{ html, baseUrl: 'https://movieverse.click' }}
-        originWhitelist={['*']}
-        userAgent={MOBILE_AD_UA}
-        style={styles.webview}
-        containerStyle={styles.webviewContainer}
-        androidLayerType="hardware"
-        javaScriptEnabled
-        domStorageEnabled
-        thirdPartyCookiesEnabled
-        allowsInlineMediaPlayback
-        allowsFullscreenVideo
-        mixedContentMode="compatibility"
-        mediaPlaybackRequiresUserAction={false}
-        scrollEnabled={false}
-        bounces={false}
-        onMessage={(ev) => handleMessage(ev.nativeEvent.data)}
-        onError={() => finish(false)}
-        onHttpError={() => finish(false)}
-        onRenderProcessGone={() => finish(false)}
-        onShouldStartLoadWithRequest={(req) => {
-          const u = req?.url || '';
-          return u === 'about:blank' || u.startsWith('https://movieverse.click') || u === ad.videoUrl;
-        }}
-      />
-
-      {!started ? (
-        <View style={styles.loadingWrap} pointerEvents="none">
-          <Text style={styles.loadingText}>Loading Sponsor…</Text>
-        </View>
-      ) : null}
-
-      {/* Top-left yellow Ad pill */}
-      <View style={[styles.adPill, { top: safeTop + 8 }]}>
-        <Text style={styles.adPillText}>{secondsLeft > 0 ? `Ad · ${secondsLeft}s` : 'Ad'}</Text>
+    <View style={styles.root} collapsable={false}>
+      <View style={styles.videoWrap}>
+        <WebView
+          ref={webRef}
+          source={{ html, baseUrl: 'https://movieverse.click' }}
+          originWhitelist={['*']}
+          userAgent={MOBILE_AD_UA}
+          style={styles.webview}
+          containerStyle={styles.webviewContainer}
+          javaScriptEnabled
+          domStorageEnabled
+          thirdPartyCookiesEnabled
+          allowsInlineMediaPlayback
+          allowsFullscreenVideo={false}
+          mixedContentMode="compatibility"
+          mediaPlaybackRequiresUserAction={false}
+          scrollEnabled={false}
+          bounces={false}
+          onMessage={(ev) => handleMessage(ev.nativeEvent.data)}
+          onError={() => finish(false)}
+          onHttpError={() => finish(false)}
+          onRenderProcessGone={() => finish(false)}
+          onShouldStartLoadWithRequest={(req) => {
+            const u = req?.url || '';
+            return u === 'about:blank' || u.startsWith('https://movieverse.click') || u === ad.videoUrl;
+          }}
+        />
       </View>
 
-      {/* Top-right mute toggle */}
-      <TouchableOpacity style={[styles.muteBtn, { top: safeTop + 8 }]} onPress={toggleMute} activeOpacity={0.8}>
-        <Text style={styles.muteText}>{muted ? '🔇 Unmute' : '🔊 Sound'}</Text>
-      </TouchableOpacity>
+      {/* Sibling overlay layer rendered after WebView so Skip & controls always composite above video */}
+      <View style={styles.overlayLayer} pointerEvents="box-none" collapsable={false}>
+        {!started ? (
+          <View style={styles.loadingWrap} pointerEvents="none">
+            <Text style={styles.loadingText}>Loading Sponsor…</Text>
+          </View>
+        ) : null}
 
-      {/* Bottom-left sponsor link (explicit tap only) */}
-      {ad.clickUrl ? (
-        <TouchableOpacity style={[styles.learnBtn, { bottom: safeBottom + 14 }]} onPress={handleClick} activeOpacity={0.85}>
-          <Text style={styles.learnText}>Learn More ↗</Text>
+        {/* Top-left yellow Ad pill */}
+        <View style={[styles.adPill, { top: topPad }]}>
+          <Text style={styles.adPillText}>{!canSkip ? `Ad · ${secondsLeft}s` : 'Ad'}</Text>
+        </View>
+
+        {/* Top-right mute toggle */}
+        <TouchableOpacity style={[styles.muteBtn, { top: topPad }]} onPress={toggleMute} activeOpacity={0.8}>
+          <Text style={styles.muteText}>{muted ? '🔇 Unmute' : '🔊 Sound'}</Text>
         </TouchableOpacity>
-      ) : null}
 
-      {/* Bottom-right YouTube-style flush Skip button */}
-      <TouchableOpacity
-        style={[styles.skipBtn, { bottom: safeBottom + 14 }, canSkip && styles.skipBtnActive]}
-        disabled={!canSkip}
-        onPress={() => {
-          if (!canSkip) return;
-          fireOnce('skip', ad.tracking?.skip);
-          finish(true);
-        }}
-        activeOpacity={0.85}
-      >
-        <Text style={styles.skipText}>
-          {canSkip ? `${skipLabelPrefix} ▸|` : `Skip in ${secondsLeft}s`}
-        </Text>
-      </TouchableOpacity>
+        {/* Bottom-left sponsor link (explicit tap only) */}
+        {ad.clickUrl ? (
+          <TouchableOpacity style={[styles.learnBtn, { bottom: bottomPad + 10 }]} onPress={handleClick} activeOpacity={0.85}>
+            <Text style={styles.learnText}>Learn More ↗</Text>
+          </TouchableOpacity>
+        ) : null}
 
-      {/* Thin yellow bottom progress bar */}
-      <View style={[styles.progressTrack, { bottom: safeBottom }]}>
-        <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+        {/* Bottom-right YouTube-style Skip button (always visible & composited above WebView) */}
+        <TouchableOpacity
+          style={[styles.skipBtn, { bottom: bottomPad + 10 }, canSkip && styles.skipBtnActive]}
+          disabled={!canSkip}
+          onPress={() => {
+            if (!canSkip) return;
+            fireOnce('skip', ad.tracking?.skip);
+            finish(true);
+          }}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.skipText}>
+            {canSkip ? `${skipLabelPrefix} ▸|` : `Skip in ${secondsLeft}s`}
+          </Text>
+        </TouchableOpacity>
+
+        {/* Thin yellow bottom progress bar */}
+        <View style={[styles.progressTrack, { bottom: bottomPad }]}>
+          <View style={[styles.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
+        </View>
       </View>
     </View>
   );
@@ -215,7 +238,14 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#000',
     zIndex: 100,
-    elevation: 100,
+  },
+  videoWrap: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#000',
+  },
+  overlayLayer: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 110,
   },
   webviewContainer: {
     flex: 1,

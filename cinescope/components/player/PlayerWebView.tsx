@@ -21,6 +21,7 @@ interface PlayerWebViewProps {
   currentTime?: number;
   activeSubtitleUrl?: string;
   activeSubtitleLang?: string;
+  pausedForAd?: boolean;
   onRetry: () => void;
   onBack: () => void;
   onToggleFullscreen: () => void;
@@ -34,7 +35,8 @@ export const buildPlayerHTML = (
   activeSubtitleUrl?: string,
   activeSubtitleLang?: string,
   refererDomain: string = 'https://sflix.film/',
-  isOffline: boolean = false
+  isOffline: boolean = false,
+  startPausedForAd: boolean = false
 ): string => {
   const isHls = videoSrc.includes('.m3u8') || videoSrc.includes('/api/sports/hls') || videoSrc.includes('/api/sports/nuvio');
   const isLiveSports = videoSrc.includes('/api/sports/');
@@ -447,7 +449,12 @@ export const buildPlayerHTML = (
       post({ type: 'error', error: err });
     }
 
+    window.__mvHoldForAd = ${startPausedForAd ? 'true' : 'false'};
     function tryPlay() {
+      if (window.__mvHoldForAd) {
+        try { v.muted = true; v.pause(); } catch(e) {}
+        return;
+      }
       performSeek();
       var p = v.play();
       if (p !== undefined && p.catch) {
@@ -656,6 +663,7 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
   currentTime,
   activeSubtitleUrl,
   activeSubtitleLang,
+  pausedForAd = false,
   onRetry,
   onBack,
   onToggleFullscreen,
@@ -696,10 +704,25 @@ export const PlayerWebView: React.FC<PlayerWebViewProps> = ({
       activeSubtitleUrl,
       activeSubtitleLang,
       refererBase,
-      isOffline
+      isOffline,
+      pausedForAd
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamUrl, refererBase, isOffline]);
+
+  // Synchronously block autoplay + mute/pause HTML5 video whenever an ad overlay is active
+  React.useEffect(() => {
+    if (!webViewRef.current) return;
+    if (pausedForAd) {
+      webViewRef.current.injectJavaScript(
+        `window.__mvHoldForAd = true; if (window.videoEl) { try { window.videoEl.muted = true; window.videoEl.pause(); } catch(e){} } true;`
+      );
+    } else {
+      webViewRef.current.injectJavaScript(
+        `window.__mvHoldForAd = false; if (window.videoEl) { try { window.videoEl.muted = false; window.videoEl.play().catch(function(){}); } catch(e){} } true;`
+      );
+    }
+  }, [pausedForAd, webViewRef]);
 
   // ── Inject subtitle changes without reloading the WebView ─────────────────
   // When activeSubtitleUrl/Lang changes AFTER the HTML has already been loaded,

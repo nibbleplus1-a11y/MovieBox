@@ -196,7 +196,7 @@ export default function PlayerScreen() {
     if ((streamUrl || useIframe) && !loading && !prerollShown) {
       setPrerollShown(true);
       const isLiveSport = String(currentId || '').startsWith('sport_');
-      sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+      sendVideoCommand('window.__mvHoldForAd = true; if(window.videoEl){ window.videoEl.muted = true; window.videoEl.pause(); } true;');
       const runPreroll = async () => {
         if (isLiveSport) {
           const shown = await requestInterstitial('live_preroll', {
@@ -204,7 +204,7 @@ export default function PlayerScreen() {
           });
           if (shown) {
             setShowPrerollAd(false);
-            sendVideoCommand('if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play(); }');
+            sendVideoCommand('window.__mvHoldForAd = false; if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play().catch(function(){}); } true;');
             return;
           }
         }
@@ -213,7 +213,7 @@ export default function PlayerScreen() {
           const vastAd = await (prefetchedVastRef.current || resolveVastIfEligible('preroll'));
           prefetchedVastRef.current = null;
           if (vastAd) {
-            sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+            sendVideoCommand('window.__mvHoldForAd = true; if(window.videoEl){ window.videoEl.muted = true; window.videoEl.pause(); } true;');
             setVastPrerollSkipAllowed(false);
             setVastPrerollAd(vastAd);
             return;
@@ -222,34 +222,35 @@ export default function PlayerScreen() {
         const canShow = await adManager.canShowPreRoll();
         if (canShow) {
           setShowPrerollAd(true);
-          sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+          sendVideoCommand('window.__mvHoldForAd = true; if(window.videoEl){ window.videoEl.muted = true; window.videoEl.pause(); } true;');
         } else {
           setShowPrerollAd(false);
-          sendVideoCommand('if(window.videoEl && window.videoEl.paused){ window.videoEl.play(); }');
+          sendVideoCommand('window.__mvHoldForAd = false; if(window.videoEl){ window.videoEl.muted = false; if(window.videoEl.paused){ window.videoEl.play().catch(function(){}); } } true;');
         }
       };
       runPreroll().catch(() => {
         setShowPrerollAd(false);
         setVastPrerollAd(null);
-        sendVideoCommand('if(window.videoEl && window.videoEl.paused){ window.videoEl.play(); }');
+        sendVideoCommand('window.__mvHoldForAd = false; if(window.videoEl){ window.videoEl.muted = false; if(window.videoEl.paused){ window.videoEl.play().catch(function(){}); } } true;');
       });
     }
   }, [streamUrl, useIframe, loading, isBuffering, currentId, prerollShown, isOffline, sendVideoCommand]);
 
-  // Keep underlying movie paused while VAST pre-roll overlay is active
+  // Keep underlying movie paused & muted while any pre-roll or exit ad overlay is active
   useEffect(() => {
-    if (!vastPrerollAd) return;
-    sendVideoCommand('if(window.videoEl){ window.videoEl.pause(); }');
+    if (!vastPrerollAd && !showPrerollAd && !vastExitAd) return;
+    const lockJs = 'window.__mvHoldForAd = true; if(window.videoEl){ window.videoEl.muted = true; window.videoEl.pause(); } true;';
+    sendVideoCommand(lockJs);
     const iv = setInterval(() => {
-      sendVideoCommand('if(window.videoEl && !window.videoEl.paused){ window.videoEl.pause(); }');
-    }, 600);
+      sendVideoCommand('window.__mvHoldForAd = true; if(window.videoEl && (!window.videoEl.paused || !window.videoEl.muted)){ window.videoEl.muted = true; window.videoEl.pause(); } true;');
+    }, 400);
     return () => clearInterval(iv);
-  }, [vastPrerollAd, sendVideoCommand]);
+  }, [vastPrerollAd, showPrerollAd, vastExitAd, sendVideoCommand]);
 
   const onCompletePreroll = () => {
     setShowPrerollAd(false);
     setVastPrerollAd(null);
-    sendVideoCommand('if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play(); }');
+    sendVideoCommand('window.__mvHoldForAd = false; if(window.videoEl){ window.videoEl.muted = false; window.videoEl.play().catch(function(){}); } true;');
   };
 
   // Reset preroll gate ONLY when user switches movie or episode (not audio/dub)
@@ -514,38 +515,41 @@ export default function PlayerScreen() {
 
       {/* VIDEO PLAYER VIEWPORT */}
       <View style={[styles.playerContainer, playerContainerStyle]}>
-        {/* Hide hardware-accelerated movie WebView surface while VAST pre-roll plays so it cannot punch through */}
-        <View
-          style={[StyleSheet.absoluteFill, vastPrerollAd ? styles.hiddenUnderAd : null]}
-          pointerEvents={vastPrerollAd ? 'none' : 'auto'}
-        >
-          <PlayerWebView
-            streamUrl={streamUrl}
-            referer={streamReferer}
-            isOffline={isOffline}
-            useIframe={useIframe}
-            iframeServerName={iframeServerName}
-            loading={loading}
-            error={error}
-            isBuffering={isBuffering}
-            isFullscreen={isFullscreen}
-            insets={insets}
-            epLabel={epLabel}
-            seasonsCount={seasonsData.length}
-            webViewRef={webViewRef}
-            currentTime={currentTime}
-            activeSubtitleUrl={activeSubtitle?.url}
-            activeSubtitleLang={activeSubtitle?.language}
-            onRetry={() => loadStreams(currentId, currentSeason, currentEpisode)}
-            onBack={handleBackAction}
-            onToggleFullscreen={toggleFullscreen}
-            onOpenBottomSheet={(type) => {
-              setBottomSheet(type);
-              resetControlsTimer();
-            }}
-            onMessage={handleWebViewMessage}
-          />
-        </View>
+        {/* Release hardware video decoder on exit ad, and collapse SurfaceView + hold playback on pre-roll */}
+        {!vastExitAd ? (
+          <View
+            style={[StyleSheet.absoluteFill, (vastPrerollAd || showPrerollAd) ? styles.hiddenUnderAd : null]}
+            pointerEvents={(vastPrerollAd || showPrerollAd) ? 'none' : 'auto'}
+          >
+            <PlayerWebView
+              streamUrl={streamUrl}
+              referer={streamReferer}
+              isOffline={isOffline}
+              useIframe={useIframe}
+              iframeServerName={iframeServerName}
+              loading={loading}
+              error={error}
+              isBuffering={isBuffering}
+              isFullscreen={isFullscreen}
+              insets={insets}
+              epLabel={epLabel}
+              seasonsCount={seasonsData.length}
+              webViewRef={webViewRef}
+              currentTime={currentTime}
+              activeSubtitleUrl={activeSubtitle?.url}
+              activeSubtitleLang={activeSubtitle?.language}
+              pausedForAd={Boolean(vastPrerollAd || showPrerollAd || vastExitAd)}
+              onRetry={() => loadStreams(currentId, currentSeason, currentEpisode)}
+              onBack={handleBackAction}
+              onToggleFullscreen={toggleFullscreen}
+              onOpenBottomSheet={(type) => {
+                setBottomSheet(type);
+                resetControlsTimer();
+              }}
+              onMessage={handleWebViewMessage}
+            />
+          </View>
+        ) : null}
 
         {/* GESTURE TOUCH LAYER FOR TOGGLING CONTROLS */}
         {!vastPrerollAd && !useIframe && !loading && !error && (
@@ -750,7 +754,7 @@ export default function PlayerScreen() {
           visible={true}
           transparent={false}
           hardwareAccelerated={true}
-          statusBarTranslucent={true}
+          statusBarTranslucent={false}
           animationType="fade"
           onRequestClose={() => {
             if (vastExitSkipAllowed) onCompletePostroll();
@@ -791,6 +795,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   hiddenUnderAd: {
+    position: 'absolute',
+    width: 0,
+    height: 0,
+    overflow: 'hidden',
     opacity: 0,
     zIndex: 0,
   },
