@@ -12999,7 +12999,7 @@ kbd {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 278px;
+    min-height: 76px;
     padding: 8px;
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.03);
@@ -13019,7 +13019,7 @@ kbd {
     justify-content: center;
     align-items: center;
     width: 100%;
-    min-height: 250px;
+    min-height: 50px;
 }
 
 .watch-rec-chips {

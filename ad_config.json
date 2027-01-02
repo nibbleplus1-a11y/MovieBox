@@ -24,7 +24,7 @@
   },
   "hilltopads": {
     "enabled": true,
-    "banner_300x250_enabled": true,
+    "banner_300x250_enabled": false,
     "banner_300x250_script_url": "https://burdensome-border.com/b.X/V/s/dPG/ls0oYcWlcl/gesm/9/uWZdUDlUkXPyTJcO4bMSDuQL0TMNzdMGtxNRzFgWw/NaDwQLzVNTwV"
   },
   "video_preroll": {
